@@ -6,13 +6,15 @@
 
 ## 安装到 DSH
 
-在 DSH 的插件管理中选择添加插件，输入下面的完整仓库地址。
+在 DSH Web 打开「插件 → 添加插件」，粘贴下面的完整仓库地址，点击「安装」。
 
 ```text
 https://github.com/junyi-deep/dsh-workflow-studio
 ```
 
-也可使用命令行。下列命令适用于 Web 配置，已使用 DSH `0.3.0-rc.5` 验收。
+看到「已安装」后点击「立即启用」，然后打开左侧栏底部的 **Workflow Studio**。如果已关闭安装窗口，可在「已安装插件」中打开 `dsh-workflow-studio` 的开关。
+
+也可使用命令行。以下命令适用于 Web 配置，图形界面和命令行均已在 DSH `0.3.0-rc.5` 验收。
 
 ```bash
 dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio
@@ -20,7 +22,7 @@ dsh plugin --profile web list
 dsh --profile web
 ```
 
-如果宿主已运行，请重启 Web 配置。在左侧栏底部打开 **Workflow Studio**。仓库已包含 `plugin/index.js` 和 `plugin/ui`，安装时无需克隆源码或自行构建。安装前可查看[宿主版本、浏览器和密钥配置](docs/INSTALLATION.md)。
+如果用命令行安装时宿主已运行，请重启 Web 配置。仓库已包含 `plugin/index.js` 和 `plugin/ui`，安装时无需克隆源码或自行构建。安装前可查看[宿主版本、浏览器和密钥配置](docs/INSTALLATION.md)。
 
 ## 第一次运行
 

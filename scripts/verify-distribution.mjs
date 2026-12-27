@@ -14,6 +14,9 @@ await mkdir(dir, { recursive: true })
 const temp = await mkdtemp(resolve(dir, 'web-profile-'))
 const env = {
   PATH: process.env.PATH,
+  // Isolation applies to DSH accounts and data. Git and pnpm still need the
+  // caller's configured network route to reach public repositories.
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:https?|no)_proxy$/i.test(key))),
   HOME: temp,
   XDG_CACHE_HOME: temp,
   XDG_CONFIG_HOME: temp,

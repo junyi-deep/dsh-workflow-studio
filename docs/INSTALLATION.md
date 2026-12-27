@@ -4,7 +4,12 @@
 
 目标宿主为 DeepSeek Harness Web `0.3.0-rc.5`。该版本的 Node.js 要求为 `^24.22.3 || >=26.13.1`。本项目验收使用 Node.js 26.13.1、pnpm 12.6 和 Git。请确认 DSH 进程可以从 PATH 执行 `git` 和 `pnpm`。
 
-从宿主插件管理的添加入口输入 `https://github.com/junyi-deep/dsh-workflow-studio`。如果所用发行版未提供地址输入框，使用同一安装器的 CLI。
+1. 在 DSH Web 左侧打开「插件」，点击右上角的「添加插件」。
+2. 粘贴 `https://github.com/junyi-deep/dsh-workflow-studio`。确认来源后点击「安装」，等待出现「已安装」及版本号。
+3. 点击「立即启用」。如果已经关闭弹窗，找到「已安装插件」下的 `dsh-workflow-studio` 并打开开关。
+4. 点击左侧栏底部的 **Workflow Studio**。进入工作区后检查左下角是否显示「DSH 已连接」和「实时更新已连接」。
+
+也可以在终端调用同一安装器。使用下面的命令时，若已有运行中的 Web 宿主，请在最后一步前退出该进程。
 
 ```bash
 dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio
@@ -13,7 +18,7 @@ dsh --profile web --dump-config
 dsh --profile web
 ```
 
-安装完成后，插件列表应包含 `dsh-workflow-studio`，最终配置也应出现同名插件行。重启已运行的宿主，进入 DSH 后从侧栏底部打开 **Workflow Studio**。界面通过宿主的 `/workflow-studio/` 访问，API 与实时事件走同源代理。请勿将带访问令牌的启动地址发给他人。若当前网络禁止 GitHub 或 npm 访问，请检查 Git 与 pnpm 的代理配置。
+安装完成后，插件列表应包含 `dsh-workflow-studio`，最终配置也应出现同名插件行。界面通过宿主的 `/workflow-studio/` 访问，API 与实时事件走同源代理。请勿将带访问令牌的启动地址发给他人。若安装失败，先点「查看安装详情」。若无法访问 GitHub 或 npm，请检查 Git 与 pnpm 的代理配置。若遇到 `missing config key GIT_CONFIG_KEY_0`，请从正常登录终端启动 DSH，避免父进程注入的 Git 临时配置被安装器截断。
 
 ## 本地构建包
 
