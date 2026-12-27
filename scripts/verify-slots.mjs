@@ -60,7 +60,12 @@ try {
     await frame.getByRole('heading', { name: '工作区概览' }).waitFor()
     const docked = await iframe.boundingBox()
     assert.ok(docked.width >= 920 && docked.height > 810)
+    // Exercise the desktop title-bar inset even when the test runner is on Linux.
+    await page.evaluate(() => document.documentElement.dataset.platform = 'darwin')
     await page.getByRole('button', { name: '展开工作台' }).click()
+    const title = page.locator('section[aria-label="DSH Workflow Studio"] strong')
+    assert.ok((await title.boundingBox()).x >= 88)
+    await page.evaluate(() => delete document.documentElement.dataset.platform)
     const box = await iframe.boundingBox()
     console.log('Workspace size', box.width, box.height)
     assert.ok(box.width >= 1400 && box.height > 810)

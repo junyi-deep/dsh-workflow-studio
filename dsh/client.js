@@ -108,7 +108,14 @@ window.__ModuleLoader__.load({
       const active = usePanelInfo((state) => state.activePanelId === id)
       const [expanded, setExpanded] = useState(false)
       if (!active) return null
+      // The expanded panel covers the shell's macOS traffic-light gutter.
+      const inset =
+        expanded &&
+        (document.documentElement.dataset.platform === 'darwin' || navigator.platform.startsWith('Mac'))
+          ? 88
+          : 12
       const action = {
+        flexShrink: 0,
         borderRadius: 6,
         fontSize: 13,
         padding: '5px 10px',
@@ -128,23 +135,46 @@ window.__ModuleLoader__.load({
             minHeight: 0,
             height: '100%',
             background: 'var(--background, #fff)',
-            ...(expanded ? { position: 'fixed', inset: 0, zIndex: 1000 } : {}),
+            ...(expanded
+              ? {
+                  position: 'fixed',
+                  inset: 0,
+                  paddingTop: 'var(--dsh-frame-chrome-top, 0px)',
+                  boxSizing: 'border-box',
+                  zIndex: 1000,
+                }
+              : {}),
           },
         },
         h(
           'div',
           {
+            'data-window-drag': '',
             style: {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'flex-end',
-              minHeight: 44,
-              padding: '0 12px',
+              minHeight: 'max(44px, var(--dsh-frame-top-clearance, 0px))',
+              paddingInlineStart: `max(${inset}px, var(--dsh-frame-leading-clearance, 0px))`,
+              paddingInlineEnd: 12,
               gap: 8,
               borderBottom: '1px solid var(--border, #d9dfe2)',
             },
           },
-          h('strong', { style: { marginRight: 'auto', fontWeight: 600, fontSize: 14 } }, label),
+          h(
+            'strong',
+            {
+              style: {
+                marginRight: 'auto',
+                fontWeight: 600,
+                fontSize: 14,
+                overflow: 'hidden',
+                whiteSpace: 'nowrap',
+                textOverflow: 'ellipsis',
+              },
+            },
+            label,
+          ),
           h(
             'button',
             { type: 'button', style: action, 'aria-pressed': expanded, onClick: () => setExpanded(!expanded) },
