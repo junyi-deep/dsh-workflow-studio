@@ -61,7 +61,7 @@
 | 五个示例，包括外网请求 | `npm run test:examples` |
 | 三种语言的 Docker 隔离 | `npm run test:sandbox` |
 | 仓库地址到真实侧栏 | `node scripts/verify-distribution.mjs` |
-| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.1.1.tgz"` |
+| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.1.2.tgz"` |
 | 宿主资源与离线模型 | `npm run test:host` |
 
 真实宿主脚本需要已安装的 DSH CLI、Git 和 pnpm。设 `DSH_TEST_CLI` 为 CLI 可执行文件的绝对路径。模型脚本还需 `DSH_TEST_LLM_MODULE` 指向该宿主安装中 `@deepseek-ai/dsh-llm/lib/index.js` 的绝对路径。脚本在独立配置内加载测试提供方，测试目录随用例清理。离线输出只验证接入逻辑，商业模型质量应由接入方在获准使用的环境中独立评估。

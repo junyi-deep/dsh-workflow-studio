@@ -14,7 +14,7 @@
 https://github.com/junyi-deep/dsh-workflow-studio
 ```
 
-看到「已安装」后点击「立即启用」，然后打开左侧栏底部的 **Workflow Studio**。如果已关闭安装窗口，可在「已安装插件」中打开 `dsh-workflow-studio` 的开关。
+看到「已安装」后点击「立即启用」，然后打开左侧栏的 **Workflow Studio**。如果已关闭安装窗口，可在「已安装插件」中打开 `dsh-workflow-studio` 的开关。工作台使用 DSH 全局面板，点「展开工作台」可临时使用整个窗口。「还原」会保留当前画布和运行结果。
 
 使用命令行安装到 DSH Tauri 时，选择桌面应用实际使用的 `tauri` 配置。
 

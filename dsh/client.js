@@ -1,119 +1,180 @@
-/* DeepSeek Harness browser client: the official ModuleLoader + Slots contract. */
+/* DeepSeek Harness browser client: a global panel in both Web and Tauri. */
 window.__ModuleLoader__.load({
   id: 'dsh-workflow-studio',
   factory(require) {
-    const { createElement: h, useEffect, useRef, useState } = require('react')
+    const { createElement: h, useEffect, useRef, useState, useId } = require('react')
+    const { createPortal } = require('react-dom')
+    const id = 'dsh-workflow-studio'
+    const label = 'Workflow Studio'
 
-    function WorkflowStudioLauncher() {
-      const [open, setOpen] = useState(false)
-      const closeRef = useRef(null)
+    function StudioIcon({ size = 16 }) {
+      const icon = useRef(null)
+      const [anchor, setAnchor] = useState(null)
+      const tipId = useId()
+      // DSH owns the button. The collapsed rail already has a native DSH bubble.
       useEffect(() => {
-        if (!open) return undefined
-        const previous = document.activeElement
-        closeRef.current?.focus()
+        const button = icon.current?.closest('button')
+        if (!button || !button.textContent.trim()) return
+        const show = (event) => {
+          if (event.pointerType === 'touch' || (event.type === 'focus' && !button.matches(':focus-visible')))
+            return
+          setAnchor(button.getBoundingClientRect())
+        }
+        const hide = () => setAnchor(null)
         const onKey = (event) => {
-          if (event.key === 'Escape') setOpen(false)
+          if (event.key === 'Escape') hide()
         }
-        document.addEventListener('keydown', onKey)
+        const events = {
+          pointerenter: show,
+          pointerleave: hide,
+          focus: show,
+          blur: hide,
+          click: hide,
+          keydown: onKey,
+        }
+        for (const [name, handler] of Object.entries(events)) button.addEventListener(name, handler)
         return () => {
-          document.removeEventListener('keydown', onKey)
-          if (previous instanceof HTMLElement) previous.focus()
+          for (const [name, handler] of Object.entries(events)) button.removeEventListener(name, handler)
         }
-      }, [open])
+      }, [])
+      useEffect(() => {
+        if (!anchor) return
+        const button = icon.current.closest('button')
+        const previous = button.getAttribute('aria-describedby')
+        button.setAttribute('aria-describedby', [previous, tipId].filter(Boolean).join(' '))
+        const hide = () => setAnchor(null)
+        window.addEventListener('scroll', hide, true)
+        window.addEventListener('resize', hide)
+        return () => {
+          if (previous === null) button.removeAttribute('aria-describedby')
+          else button.setAttribute('aria-describedby', previous)
+          window.removeEventListener('scroll', hide, true)
+          window.removeEventListener('resize', hide)
+        }
+      }, [anchor, tipId])
 
       return h(
-        'div',
-        { style: { width: '100%' } },
+        'span',
+        { style: { display: 'inline-flex' } },
         h(
-          'button',
+          'svg',
           {
-            type: 'button',
-            onClick: () => setOpen(true),
-            'aria-haspopup': 'dialog',
-            style: {
-              width: '100%',
-              padding: '9px 12px',
-              border: '1px solid var(--border, #d9d9de)',
-              borderRadius: 8,
-              background: 'transparent',
-              color: 'inherit',
-              cursor: 'pointer',
-              textAlign: 'left',
-            },
+            ref: icon,
+            width: size,
+            height: size,
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.8,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': true,
           },
-          'Workflow Studio',
+          h('rect', { x: 3, y: 3, width: 7, height: 7, rx: 2 }),
+          h('rect', { x: 14, y: 14, width: 7, height: 7, rx: 2 }),
+          h('path', { d: 'M10 6.5h4a3.5 3.5 0 0 1 3.5 3.5v4M14 17.5h-4A3.5 3.5 0 0 1 6.5 14v-4' }),
         ),
-        open &&
-          h(
-            'div',
-            {
-              role: 'dialog',
-              'aria-modal': 'true',
-              'aria-label': 'DSH Workflow Studio',
-              style: {
-                position: 'fixed',
-                inset: 0,
-                zIndex: 1000,
-                background: 'var(--background, #fff)',
-                display: 'flex',
-                flexDirection: 'column',
-              },
-            },
+        anchor &&
+          createPortal(
             h(
               'div',
               {
+                role: 'tooltip',
+                id: tipId,
                 style: {
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  minHeight: 44,
-                  padding: '0 12px',
-                  borderBottom: '1px solid var(--border, #d9d9de)',
+                  position: 'fixed',
+                  pointerEvents: 'none',
+                  zIndex: 2147483646,
+                  left: Math.max(8, Math.min(anchor.left + 10, window.innerWidth - 194)),
+                  top:
+                    anchor.bottom + 46 < window.innerHeight ? anchor.bottom + 6 : Math.max(8, anchor.top - 38),
+                  padding: '6px 10px',
+                  maxWidth: 'calc(100vw - 16px)',
+                  borderRadius: 6,
+                  background: '#1b2527',
+                  color: 'white',
+                  fontSize: 12,
+                  lineHeight: '18px',
                 },
               },
-              h('strong', { style: { fontWeight: 600, fontSize: 14 } }, 'DSH Workflow Studio'),
-              h(
-                'button',
-                {
-                  ref: closeRef,
-                  type: 'button',
-                  onClick: () => setOpen(false),
-                  'aria-label': '关闭 Workflow Studio',
-                  style: {
-                    padding: '5px 12px',
-                    fontSize: 13,
-                    fontWeight: 500,
-                    background: 'transparent',
-                    borderRadius: 6,
-                    color: 'inherit',
-                    border: '1px solid var(--border, #d9dfe2)',
-                    cursor: 'pointer',
-                  },
-                },
-                '关闭',
-              ),
+              '设计、运行和排查工作流',
             ),
-            h('iframe', {
-              title: 'DSH Workflow Studio',
-              src: '/workflow-studio/',
-              style: { width: '100%', height: '100%', border: 0, flex: 1, minHeight: 0 },
-            }),
+            document.body,
           ),
       )
     }
 
-    return {
-      inject: ['slots'],
-      apply(ctx) {
-        ctx.slots.inject('sidebar.footer.action', () =>
-          ctx.slots.register(
-            {
-              name: 'sidebar.footer.action',
-              id: 'dsh-workflow-studio',
-              order: 50,
+    function StudioPanel({ usePanelInfo, close }) {
+      const active = usePanelInfo((state) => state.activePanelId === id)
+      const [expanded, setExpanded] = useState(false)
+      if (!active) return null
+      const action = {
+        borderRadius: 6,
+        fontSize: 13,
+        padding: '5px 10px',
+        cursor: 'pointer',
+        color: 'inherit',
+        background: 'transparent',
+        border: '1px solid var(--border, #d9dfe2)',
+      }
+      return h(
+        'section',
+        {
+          'aria-label': 'DSH Workflow Studio',
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            minHeight: 0,
+            height: '100%',
+            background: 'var(--background, #fff)',
+            ...(expanded ? { position: 'fixed', inset: 0, zIndex: 1000 } : {}),
+          },
+        },
+        h(
+          'div',
+          {
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              minHeight: 44,
+              padding: '0 12px',
+              gap: 8,
+              borderBottom: '1px solid var(--border, #d9dfe2)',
             },
-            WorkflowStudioLauncher,
+          },
+          h('strong', { style: { marginRight: 'auto', fontWeight: 600, fontSize: 14 } }, label),
+          h(
+            'button',
+            { type: 'button', style: action, 'aria-pressed': expanded, onClick: () => setExpanded(!expanded) },
+            expanded ? '还原' : '展开工作台',
           ),
+          h(
+            'button',
+            { type: 'button', style: action, 'aria-label': '关闭 Workflow Studio', onClick: close },
+            '关闭',
+          ),
+        ),
+        h('iframe', {
+          title: 'DSH Workflow Studio',
+          src: '/workflow-studio/',
+          style: { width: '100%', height: '100%', border: 0, flex: 1, minHeight: 0 },
+        }),
+      )
+    }
+
+    return {
+      inject: ['slots', 'layout'],
+      apply(ctx) {
+        ctx.slots.inject('main', () =>
+          ctx.slots.register(
+            { name: 'main', key: id, inject: () => ({ close: () => ctx.layout.selectPanel(null) }) },
+            StudioPanel,
+          ),
+        )
+        ctx.slots.inject('sidebar.panellist', () =>
+          ctx.slots.register({ name: 'sidebar.panellist', id, order: 14, label: () => label }, StudioIcon),
         )
       },
     }

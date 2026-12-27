@@ -7,7 +7,7 @@
 1. 在 DSH Tauri 或 DSH Web 打开「插件」，点击「添加插件」。
 2. 粘贴 `https://github.com/junyi-deep/dsh-workflow-studio`。确认来源后点击「安装」，等待出现「已安装」及版本号。
 3. 点击「立即启用」。如果已经关闭弹窗，找到「已安装插件」下的 `dsh-workflow-studio` 并打开开关。
-4. 点击左侧栏底部的 **Workflow Studio**。进入工作区后检查左下角是否显示「DSH 已连接」和「实时更新已连接」。
+4. 点击左侧栏的 **Workflow Studio**。进入工作区后检查左下角是否显示「DSH 已连接」和「实时更新已连接」。
 
 ## 用命令行安装到 DSH Tauri
 
@@ -43,7 +43,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.1.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.2.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。

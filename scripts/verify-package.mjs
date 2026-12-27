@@ -69,18 +69,26 @@ assert.equal(typeof descriptor?.factory, 'function')
 const client = descriptor.factory(() => ({
   createElement() {}, useEffect() {}, useRef() { return { current: null } }, useState(value) { return [value, () => {}] },
 }))
-assert.deepEqual(client.inject, ['slots'])
+assert.deepEqual(client.inject, ['slots', 'layout'])
 assert.equal(typeof client.apply, 'function')
-let registration
+const registrations = new Map()
+let panelId
 client.apply({
+  layout: { selectPanel(id) { panelId = id } },
   slots: {
     inject(_name, contribute) { return contribute() },
-    register(options, component) { registration = { options, component }; return () => {} },
+    register(options, component) { registrations.set(options.name, { options, component }); return () => {} },
   },
 })
-assert.equal(registration.options.name, 'sidebar.footer.action')
+const registration = registrations.get('sidebar.panellist')
 assert.equal(registration.options.id, 'dsh-workflow-studio')
+assert.equal(registration.options.label(), 'Workflow Studio')
 assert.equal(typeof registration.component, 'function')
+const main = registrations.get('main')
+assert.equal(main.options.key, registration.options.id)
+assert.equal(typeof main.component, 'function')
+main.options.inject().close()
+assert.equal(panelId, null)
 
 const guide = await readFile(resolve(installed, 'docs/USER_GUIDE.md'), 'utf8')
 assert.match(guide, /从此失败节点续跑/)
