@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow-studio",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "icon": "./icon.svg",
   "private": true,
   "type": "module",
@@ -18,7 +18,8 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation"
       ],
       "platform": "web"
     }
@@ -44,6 +45,10 @@
     "docs/TECHNICAL_RESEARCH.md",
     "docs/TEST_PLAN.md",
     "docs/USER_GUIDE.md",
+    "docs/images/designer.png",
+    "docs/images/overview.png",
+    "DEVELOPMENT_PROGRESS.md",
+    ".env.example",
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
@@ -71,7 +76,7 @@
     "package": "node scripts/package.mjs",
     "build:runtime": "npm run build -w @dsh-workflow/shared && npm run build -w @dsh-workflow/core && npm run build -w @dsh-workflow/server",
     "bundle": "node scripts/bundle.mjs",
-    "test:ui": "node scripts/verify-ui.mjs && node scripts/verify-workbench.mjs && node scripts/verify-auth-ui.mjs && node scripts/verify-retry-ui.mjs && node scripts/verify-screenshot-ui.mjs && node scripts/verify-recorder-ui.mjs && node scripts/verify-schedules-ui.mjs && node scripts/verify-library-ui.mjs && node scripts/verify-hosted-ui.mjs",
+    "test:ui": "node scripts/verify-ui.mjs && node scripts/verify-workbench.mjs && node scripts/verify-auth-ui.mjs && node scripts/verify-retry-ui.mjs && node scripts/verify-screenshot-ui.mjs && node scripts/verify-recorder-ui.mjs && node scripts/verify-schedules-ui.mjs && node scripts/verify-library-ui.mjs && node scripts/verify-hosted-ui.mjs && node scripts/verify-canvas-ui.mjs && node scripts/verify-theme-ui.mjs && node scripts/verify-slots.mjs --simulated",
     "test:package": "npm run package && node scripts/verify-package.mjs",
     "test:sandbox": "node scripts/verify-sandbox.mjs",
     "test:host": "node scripts/verify-host-agents.mjs",

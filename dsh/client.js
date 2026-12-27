@@ -1,4 +1,4 @@
-/* DeepSeek Harness browser client: a global panel in both Web and Tauri. */
+/* DeepSeek Harness 0.3.x client, shared by Web and Tauri. */
 window.__ModuleLoader__.load({
   id: 'dsh-workflow-studio',
   factory(require) {
@@ -6,16 +6,29 @@ window.__ModuleLoader__.load({
     const { createPortal } = require('react-dom')
     const id = 'dsh-workflow-studio'
     const label = 'Workflow Studio'
+    const frameStyle = { display: 'block', width: '100%', height: '100%', border: 0, flex: 1, minHeight: 0 }
+    const panelStyle = {
+      display: 'flex',
+      flexDirection: 'column',
+      minWidth: 0,
+      minHeight: 0,
+      height: '100%',
+      background: 'var(--dsw-alias-bg-base, Canvas)',
+      color: 'var(--dsw-alias-label-primary, CanvasText)',
+    }
+    const border = '1px solid var(--dsw-alias-border-l3, color-mix(in srgb, currentColor 14%, transparent))'
 
-    function StudioIcon({ size = 16 }) {
-      const icon = useRef(null)
+    // The sidebar owns the button, so listen on the whole row (including its label).
+    // A portal keeps both the rail and the toolbar tooltips outside clipping ancestors.
+    function useButtonTip(target, text, sidebar = false) {
       const [anchor, setAnchor] = useState(null)
       const tipId = useId()
-      // DSH owns the button. The collapsed rail already has a native DSH bubble.
       useEffect(() => {
-        const button = icon.current?.closest('button')
-        if (!button || !button.textContent.trim()) return
+        const button = target.current?.closest('button')
+        if (!button) return
         const show = (event) => {
+          // The collapsed rail already has a DSH tooltip.
+          if (sidebar && !button.textContent.trim()) return
           if (event.pointerType === 'touch' || (event.type === 'focus' && !button.matches(':focus-visible')))
             return
           setAnchor(button.getBoundingClientRect())
@@ -36,10 +49,10 @@ window.__ModuleLoader__.load({
         return () => {
           for (const [name, handler] of Object.entries(events)) button.removeEventListener(name, handler)
         }
-      }, [])
+      }, [target, sidebar])
       useEffect(() => {
         if (!anchor) return
-        const button = icon.current.closest('button')
+        const button = target.current.closest('button')
         const previous = button.getAttribute('aria-describedby')
         button.setAttribute('aria-describedby', [previous, tipId].filter(Boolean).join(' '))
         const hide = () => setAnchor(null)
@@ -51,8 +64,44 @@ window.__ModuleLoader__.load({
           window.removeEventListener('scroll', hide, true)
           window.removeEventListener('resize', hide)
         }
-      }, [anchor, tipId])
+      }, [anchor, tipId, target])
 
+      if (!anchor) return null
+      return createPortal(
+        h(
+          'div',
+          {
+            role: 'tooltip',
+            id: tipId,
+            style: {
+              position: 'fixed',
+              pointerEvents: 'none',
+              zIndex: 2147483646,
+              ...(sidebar
+                ? { left: Math.max(8, Math.min(anchor.left + 10, window.innerWidth - 210)) }
+                : { right: Math.max(8, Math.min(window.innerWidth - anchor.right, window.innerWidth - 216)) }),
+              ...(anchor.bottom + 54 < window.innerHeight
+                ? { top: anchor.bottom + 6 }
+                : { bottom: window.innerHeight - anchor.top + 6 }),
+              padding: '3px 7px',
+              boxSizing: 'border-box',
+              maxWidth: 'min(208px, calc(100vw - 16px))',
+              borderRadius: 'var(--dsw-radius-sm, 6px)',
+              background: 'var(--dsw-alias-tooltip-bg, CanvasText)',
+              color: 'var(--dsw-alias-tooltip-label, Canvas)',
+              fontSize: 13,
+              lineHeight: '20px',
+            },
+          },
+          text,
+        ),
+        document.body,
+      )
+    }
+
+    function StudioIcon({ size = 16 }) {
+      const icon = useRef(null)
+      const tip = useButtonTip(icon, '设计、运行和排查工作流', true)
       return h(
         'span',
         { style: { display: 'inline-flex' } },
@@ -70,33 +119,33 @@ window.__ModuleLoader__.load({
           h('path', { d: 'M12 50V28a20 20 0 0 1 40 0v22l-6-4V28a14 14 0 0 0-28 0v18z' }),
           h('path', { d: 'M22 53l8-25h4l8 25-10-5z' }),
         ),
-        anchor &&
-          createPortal(
-            h(
-              'div',
-              {
-                role: 'tooltip',
-                id: tipId,
-                style: {
-                  position: 'fixed',
-                  pointerEvents: 'none',
-                  zIndex: 2147483646,
-                  left: Math.max(8, Math.min(anchor.left + 10, window.innerWidth - 194)),
-                  top:
-                    anchor.bottom + 46 < window.innerHeight ? anchor.bottom + 6 : Math.max(8, anchor.top - 38),
-                  padding: '6px 10px',
-                  maxWidth: 'calc(100vw - 16px)',
-                  borderRadius: 6,
-                  background: '#1b2527',
-                  color: 'white',
-                  fontSize: 12,
-                  lineHeight: '18px',
-                },
-              },
-              '设计、运行和排查工作流',
-            ),
-            document.body,
-          ),
+        tip,
+      )
+    }
+
+    function ToolbarAction({ name, description, icon, children, ...props }) {
+      const ref = useRef(null)
+      const tip = useButtonTip(ref, description)
+      return h(
+        'button',
+        { ref, type: 'button', 'aria-label': name, ...props },
+        h(
+          'svg',
+          {
+            width: 16,
+            height: 16,
+            viewBox: '0 0 24 24',
+            stroke: 'currentColor',
+            strokeWidth: 1.8,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            fill: 'none',
+            'aria-hidden': true,
+          },
+          h('path', { d: icon }),
+        ),
+        children,
+        tip,
       )
     }
 
@@ -110,27 +159,12 @@ window.__ModuleLoader__.load({
         (document.documentElement.dataset.platform === 'darwin' || navigator.platform.startsWith('Mac'))
           ? 88
           : 12
-      const action = {
-        flexShrink: 0,
-        borderRadius: 6,
-        fontSize: 13,
-        padding: '5px 10px',
-        cursor: 'pointer',
-        color: 'inherit',
-        background: 'transparent',
-        border: '1px solid var(--border, #d9dfe2)',
-      }
       return h(
         'section',
         {
           'aria-label': 'DSH Workflow Studio',
           style: {
-            display: 'flex',
-            flexDirection: 'column',
-            minWidth: 0,
-            minHeight: 0,
-            height: '100%',
-            background: 'var(--background, #fff)',
+            ...panelStyle,
             ...(expanded
               ? {
                   position: 'fixed',
@@ -146,6 +180,7 @@ window.__ModuleLoader__.load({
           'div',
           {
             'data-window-drag': '',
+            className: 'dsh-workflow-studio-tools',
             style: {
               display: 'flex',
               alignItems: 'center',
@@ -153,10 +188,29 @@ window.__ModuleLoader__.load({
               minHeight: 'max(44px, var(--dsh-frame-top-clearance, 0px))',
               paddingInlineStart: `max(${inset}px, var(--dsh-frame-leading-clearance, 0px))`,
               paddingInlineEnd: 12,
-              gap: 8,
-              borderBottom: '1px solid var(--border, #d9dfe2)',
+              gap: 4,
+              borderBottom: border,
             },
           },
+          h(
+            'style',
+            null,
+            `
+            .dsh-workflow-studio-tools > button {
+              -webkit-app-region: no-drag;
+              display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; min-height: 32px;
+              border: 0; border-radius: var(--dsw-radius-sm, 6px); padding: 4px 9px; cursor: pointer;
+              font: inherit; font-size: 13px; color: var(--dsw-alias-label-secondary, inherit); background: transparent;
+            }
+            .dsh-workflow-studio-tools > button:is(:hover, :focus-visible) {
+              color: var(--dsw-alias-label-primary, inherit);
+              background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 8%, transparent));
+            }
+            .dsh-workflow-studio-tools > button:focus-visible {
+              outline: 2px solid var(--dsw-alias-state-business-primary, Highlight); outline-offset: 1px;
+            }
+          `,
+          ),
           h(
             'strong',
             {
@@ -172,20 +226,93 @@ window.__ModuleLoader__.load({
             label,
           ),
           h(
-            'button',
-            { type: 'button', style: action, 'aria-pressed': expanded, onClick: () => setExpanded(!expanded) },
+            ToolbarAction,
+            {
+              name: expanded ? '还原' : '展开工作台',
+              description: expanded ? '恢复 DSH 侧栏和面板' : '隐藏 DSH 侧栏，扩大工作区',
+              icon: expanded ? 'M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6',
+              'aria-pressed': expanded,
+              onClick: () => setExpanded(!expanded),
+            },
             expanded ? '还原' : '展开工作台',
           ),
           h(
-            'button',
-            { type: 'button', style: action, 'aria-label': '关闭 Workflow Studio', onClick: close },
+            ToolbarAction,
+            {
+              name: '关闭 Workflow Studio',
+              description: '关闭工作台，返回 DSH',
+              icon: 'M6 6l12 12M6 18 18 6',
+              onClick: close,
+            },
             '关闭',
           ),
         ),
+        h('iframe', { title: 'DSH Workflow Studio', src: '/workflow-studio/', style: frameStyle }),
+      )
+    }
+
+    // Resolve the retained Session at the time of the action. Never expose its id,
+    // messages or composer contents to the iframe. The user submits via DSH.
+    function fillDraft(sessions, sessionId, allowed, text) {
+      if (!allowed) return '当前会话没有输入权限。'
+      if (typeof text !== 'string' || !text.trim()) return '草稿内容为空。'
+      if (text.length > 64_000) return '草稿过长，请精简至 64,000 个字符以内。'
+      const scope = sessions.scope(sessionId)
+      const binding = sessions.binding(sessionId)
+      const resolver = scope?.get('conversation', false)?.input
+      const input = resolver?.for(scope)
+      if (!binding || !input) return '当前 DSH 会话不可用，请重新打开工作流标签。'
+      const state = input.state.getSnapshot()
+      if (state.phase !== 'plain' || !input.canInsertReferences()) return '当前会话暂时无法输入，请稍后重试。'
+      const occupied = 'DSH 输入框已有内容，请先处理原草稿。'
+      if (state.draft || state.attachmentIds.length || state.occurrences.length) return occupied
+      const status = resolver.requestDraftInitialization(binding, { prompt: text, whenDraftExists: 'keep' })
+      if (status === 'preserved') return occupied
+      if (status !== 'applied') return 'DSH 输入框忙，请稍后重试。'
+      input.focus()
+    }
+
+    function SessionStudio({ sessions, sessionId, allowed }) {
+      const frame = useRef(null)
+      useEffect(() => {
+        const origin = window.location.origin
+        const receive = (event) => {
+          const source = frame.current?.contentWindow
+          if (!source || event.origin !== origin || event.source !== source) return
+          const data = event.data
+          if (
+            data?.type !== id + ':draft' ||
+            typeof data.id !== 'string' ||
+            !data.id.trim() ||
+            data.id.length > 128
+          )
+            return
+          let error
+          try {
+            error = fillDraft(sessions, sessionId, allowed, data.text)
+          } catch {
+            error = '无法写入 DSH 草稿，请检查当前会话是否可用。'
+          }
+          source.postMessage(
+            { type: id + ':draft-result', id: data.id, ok: !error, ...(error ? { error } : {}) },
+            origin,
+          )
+        }
+        window.addEventListener('message', receive)
+        return () => window.removeEventListener('message', receive)
+      }, [sessions, sessionId, allowed])
+      return h(
+        'section',
+        {
+          'aria-label': '工作流',
+          style: { ...panelStyle, isolation: 'isolate', flex: 1 },
+        },
         h('iframe', {
-          title: 'DSH Workflow Studio',
-          src: '/workflow-studio/',
-          style: { width: '100%', height: '100%', border: 0, flex: 1, minHeight: 0 },
+          ref: frame,
+          title: 'DSH 会话工作流',
+          name: id + ':session',
+          src: '/workflow-studio/?dshSession=1',
+          style: frameStyle,
         }),
       )
     }
@@ -201,6 +328,17 @@ window.__ModuleLoader__.load({
         )
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register({ name: 'sidebar.panellist', id, order: 14, label: () => label }, StudioIcon),
+        )
+        ctx.inject(['sessions'], (scope) =>
+          scope.slots.inject('conversation.view', () =>
+            scope.slots.register(
+              { name: 'conversation.view', id, order: 28, label: () => '工作流' },
+              function WorkflowView({ sessionId, useAccess }) {
+                const allowed = useAccess('session/prompt') === true
+                return h(SessionStudio, { key: sessionId, sessions: scope.sessions, sessionId, allowed })
+              },
+            ),
+          ),
         )
       },
     }

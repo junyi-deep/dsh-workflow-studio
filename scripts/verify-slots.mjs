@@ -1,11 +1,175 @@
 // Use an isolated DSH web profile. Read the launch link privately from its log.
 import { readFile, mkdir } from 'node:fs/promises'
 import { chromium } from '@playwright/test'
+import { build } from 'esbuild'
 import assert from 'node:assert/strict'
-const launch = (await readFile(process.argv[2], 'utf8')).match(/http:\/\/127.0.0.1:\d+\/\?token=\S+/)?.[0]
-assert.ok(launch, 'Missing web launch URL')
+const simulated = process.argv[2] === '--simulated'
+const launch = simulated
+  ? undefined
+  : (await readFile(process.argv[2], 'utf8')).match(/http:\/\/127.0.0.1:\d+\/\?token=\S+/)?.[0]
+assert.ok(simulated || launch, 'Missing web launch URL')
 const browser = await chromium.launch({ headless: true })
 try {
+  await verifySessionView(browser)
+  if (launch) await verifyHost(browser, launch)
+} finally {
+  await browser.close()
+}
+
+// A real cross-window postMessage round trip, with an isolated DSH composer
+// double. This test never opens a user session or sends a model request.
+async function verifySessionView(browser) {
+  const page = await browser.newPage()
+  const errors = []
+  page.setDefaultTimeout(4000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.route('http://studio.test/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<main></main><textarea></textarea>' }),
+  )
+  await page.goto('http://studio.test/')
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `import * as React from 'react'
+        import * as ReactDOM from 'react-dom'
+        import { createRoot } from 'react-dom/client'
+        window.__ModuleLoader__ = { load(d) { window.client = d.factory(m => m === 'react' ? React : ReactDOM) } }
+        window.mount = createRoot(document.querySelector('main'))
+        window.h = React.createElement`,
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    write: false,
+  })
+  await page.addScriptTag({ content: outputFiles[0].text })
+  await page.addScriptTag({ content: await readFile(new URL('../dsh/client.js', import.meta.url), 'utf8') })
+  await page.evaluate(() => {
+    const slots = {}
+    const editor = document.querySelector('textarea')
+    window.state = { phase: 'plain', attachmentIds: [], occurrences: [] }
+    window.writes = []
+    const input = {
+      state: { getSnapshot: () => ({ ...window.state, draft: editor.value }) },
+      focus: () => editor.focus(),
+      canInsertReferences: () => true,
+      submit() {
+        throw new Error('No automatic submission')
+      },
+    }
+    const resolver = {
+      for: () => input,
+      requestDraftInitialization(binding, options) {
+        if (options.whenDraftExists !== 'keep') throw new Error('Missing draft protection')
+        if (editor.value) return 'preserved'
+        editor.value = options.prompt
+        window.writes.push(binding.sessionId)
+        return 'applied'
+      },
+    }
+    window.client.apply({
+      sessions: {
+        scope: () => ({ get: (key) => key === 'conversation' && { input: resolver } }),
+        binding: (sessionId) => ({ sessionId }),
+      },
+      inject(_names, callback) {
+        callback(this)
+      },
+      slots: {
+        inject(_name, callback) {
+          callback()
+        },
+        register(options, component) {
+          slots[options.name] = component
+        },
+      },
+    })
+    window.show = (sessionId, allowed = true) =>
+      window.mount.render(
+        window.h(slots['conversation.view'], {
+          sessionId,
+          useAccess: (key) => allowed && key === 'session/prompt',
+        }),
+      )
+    window.show('first')
+  })
+  const frame = page.locator('iframe[name="dsh-workflow-studio:session"]')
+  const first = await frame.elementHandle()
+  assert.equal(await frame.getAttribute('src'), '/workflow-studio/?dshSession=1')
+  const editor = page.locator('textarea')
+  const send = async (text) =>
+    frame
+      .contentFrame()
+      .locator('body')
+      .evaluate(
+        (_, text) =>
+          new Promise((resolve, reject) => {
+            const id = crypto.randomUUID?.() ?? String(Math.random())
+            const timer = setTimeout(() => reject(new Error('No draft reply')), 2000)
+            const receive = (event) => {
+              if (
+                event.source !== parent ||
+                event.origin !== location.origin ||
+                event.data?.id !== id ||
+                event.data.type !== 'dsh-workflow-studio:draft-result'
+              )
+                return
+              clearTimeout(timer)
+              removeEventListener('message', receive)
+              resolve(event.data)
+            }
+            addEventListener('message', receive)
+            parent.postMessage(
+              { type: 'dsh-workflow-studio:draft', id, text, sessionId: 'forged' },
+              location.origin,
+            )
+          }),
+        text,
+      )
+  await frame
+    .contentFrame()
+    .locator('body')
+    .evaluate(() => history.pushState({}, '', '/workflow-studio/designer/new'))
+  await page.evaluate(() => {
+    const data = { type: 'dsh-workflow-studio:draft', id: 'invalid', text: 'wrong source' }
+    window.postMessage(data, location.origin)
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: document.querySelector('iframe').contentWindow,
+        origin: 'https://other.test',
+        data,
+      }),
+    )
+  })
+  assert.equal((await send('  ')).ok, false)
+  assert.equal((await send('a'.repeat(64_001))).ok, false)
+  assert.equal(await editor.inputValue(), '')
+  assert.equal((await send('检查工作流')).ok, true)
+  assert.equal(await editor.evaluate((el) => document.activeElement === el), true)
+  assert.equal((await send('替换')).ok, false)
+  assert.equal(await editor.inputValue(), '检查工作流')
+  await editor.fill('')
+  for (const state of [{ attachmentIds: ['file'] }, { occurrences: [{}] }, { phase: 'sending' }]) {
+    await page.evaluate((state) => {
+      window.state = { phase: 'plain', attachmentIds: [], occurrences: [], ...state }
+    }, state)
+    assert.equal((await send('替换')).ok, false)
+  }
+  await page.evaluate(() => {
+    window.state.phase = 'plain'
+    window.show('readonly', false)
+  })
+  await first.waitForElementState('hidden')
+  assert.equal((await send('只读会话')).ok, false)
+  const second = await frame.elementHandle()
+  await page.evaluate(() => window.show('another'))
+  await second.waitForElementState('hidden')
+  assert.equal((await send('新会话草稿')).ok, true)
+  assert.deepEqual(await page.evaluate(() => window.writes), ['first', 'another'])
+  assert.deepEqual(errors, [])
+  await page.close()
+  console.log('Session view, route changes, draft isolation and input guards passed.')
+}
+
+async function verifyHost(browser, launch) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   const errors = []
   page.setDefaultTimeout(12000)
@@ -27,14 +191,14 @@ try {
   const account = page.getByText(/^(Get started|开始使用)$/).first()
   // A fresh profile displays two host dialogs asynchronously after the sidebar.
   if (
-    await welcome.waitFor({ timeout: 4500 }).then(
+    await welcome.waitFor({ timeout: 12000 }).then(
       () => true,
       () => false,
     )
   )
     await welcome.click()
   if (
-    await account.waitFor({ timeout: 4000 }).then(
+    await account.waitFor({ timeout: 15000 }).then(
       () => true,
       () => false,
     )
@@ -62,14 +226,21 @@ try {
     await frame.getByRole('heading', { name: '工作区概览' }).waitFor()
     const brand = await frame.locator('.studio-brand img').evaluate(async (image) => {
       await image.decode()
-      return [image.naturalWidth, image.naturalHeight, document.querySelector('link[rel="icon"]')?.href === image.src]
+      return [
+        image.naturalWidth,
+        image.naturalHeight,
+        document.querySelector('link[rel="icon"]')?.href === image.src,
+      ]
     })
     assert.deepEqual(brand, [64, 64, true])
     const docked = await iframe.boundingBox()
     assert.ok(docked.width >= 920 && docked.height > 810)
     // Exercise the desktop title-bar inset even when the test runner is on Linux.
-    await page.evaluate(() => document.documentElement.dataset.platform = 'darwin')
-    await page.getByRole('button', { name: '展开工作台' }).click()
+    await page.evaluate(() => (document.documentElement.dataset.platform = 'darwin'))
+    const expand = page.getByRole('button', { name: '展开工作台' })
+    await expand.hover()
+    await page.getByRole('tooltip').filter({ hasText: '隐藏 DSH 侧栏' }).waitFor()
+    await expand.click()
     const title = page.locator('section[aria-label="DSH Workflow Studio"] strong')
     assert.ok((await title.boundingBox()).x >= 88)
     await page.evaluate(() => delete document.documentElement.dataset.platform)
@@ -94,7 +265,11 @@ try {
     await page.getByRole('button', { name: '还原', exact: true }).click()
     await frame.getByText('成功', { exact: true }).first().waitFor()
     assert.equal((await iframe.boundingBox()).width, docked.width)
-    await page.getByRole('button', { name: '关闭 Workflow Studio' }).click()
+    const close = page.getByRole('button', { name: '关闭 Workflow Studio' })
+    await page.keyboard.press('Tab')
+    await close.focus()
+    await page.getByRole('tooltip').filter({ hasText: '关闭工作台，返回 DSH' }).waitFor()
+    await close.click()
     await iframe.waitFor({ state: 'detached' })
     assert.deepEqual(errors, [])
     console.log('DSH Slots open, host session, WebSocket, import, save, execute and close passed.')
@@ -103,6 +278,4 @@ try {
     await page.screenshot({ path: root + 'issue.png' })
     throw e
   }
-} finally {
-  await browser.close()
 }

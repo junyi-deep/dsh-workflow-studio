@@ -55,7 +55,10 @@ test('requires a finish event and valid JSON when requested', async () => {
       },
     },
   }
-  await assert.rejects(createDshModelAdapter(invalidJson).generate(request({ outputFormat: 'json' })), /valid JSON/)
+  await assert.rejects(
+    createDshModelAdapter(invalidJson).generate(request({ outputFormat: 'json' })),
+    /valid JSON/,
+  )
 })
 
 test('Copilot discovers an actual provider model and validates no fake fallback', async () => {
@@ -133,7 +136,9 @@ test('reads optional Cordis services at request time and forwards the same cance
 })
 
 test('Copilot sends the action protocol and preserves structured responses for server validation', async () => {
-  const result = { actions: [{ tool: 'update_workflow', changes: { name: 'New' } }, { tool: 'validate_workflow' }] }
+  const result = {
+    actions: [{ tool: 'update_workflow', changes: { name: 'New' } }, { tool: 'validate_workflow' }],
+  }
   const ctx = {
     llm: {
       listProviders: () => [{ id: 'fixture' }],
@@ -148,4 +153,36 @@ test('Copilot sends the action protocol and preserves structured responses for s
   }
   const copilot = createDshCopilotServices(ctx, createDshModelAdapter(ctx))
   assert.deepEqual(await copilot.modify({ workflow: { name: 'Original' }, prompt: 'rename' }), result)
+})
+
+test('Copilot prefers DSH default selection and never streams to a session-only bridge', async () => {
+  const streams = []
+  let providers = ['acp-codex', 'first', 'regular']
+  const ctx = {
+    agentDefaultModel: { currentSelection: () => ({ provider: 'regular', model: 'chosen' }) },
+    llm: {
+      listProviders: () => providers.map((id) => ({ id })),
+      listModels: async (provider) => {
+        assert.ok(!provider.startsWith('acp-'))
+        return [{ id: 'other' }, { id: 'chosen' }]
+      },
+      async *stream({ provider, model }) {
+        streams.push([provider, model])
+        yield { type: 'text-delta', text: 'ok' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  }
+  const adapter = createDshModelAdapter(ctx)
+  const copilot = createDshCopilotServices(ctx, adapter)
+  await copilot.explain({ workflow: {} })
+  ctx.llm.listModels = async () => []
+  await assert.rejects(copilot.explain({ workflow: {} }), /No DSH model/)
+  providers = ['acp-codex']
+  await assert.rejects(copilot.explain({ workflow: {} }), /No DSH model/)
+  await assert.rejects(
+    adapter.generate({ input: { provider: 'acp-codex', model: 'test', userPrompt: 'hello' } }),
+    /DSH 会话/,
+  )
+  assert.deepEqual(streams, [['regular', 'chosen']])
 })

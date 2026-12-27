@@ -66,6 +66,8 @@ try {
 }
 assert.equal(descriptor?.id, 'dsh-workflow-studio')
 assert.equal(typeof descriptor?.factory, 'function')
+const manifest = JSON.parse(await readFile(resolve(installed, 'package.json'), 'utf8'))
+assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-conversation'))
 const client = descriptor.factory(() => ({
   createElement() {}, useEffect() {}, useRef() { return { current: null } }, useState(value) { return [value, () => {}] },
 }))
@@ -74,6 +76,10 @@ assert.equal(typeof client.apply, 'function')
 const registrations = new Map()
 let panelId
 client.apply({
+  inject(names, contribute) {
+    assert.deepEqual(names, ['sessions'])
+    return contribute(this)
+  },
   layout: { selectPanel(id) { panelId = id } },
   slots: {
     inject(_name, contribute) { return contribute() },
@@ -89,6 +95,10 @@ assert.equal(main.options.key, registration.options.id)
 assert.equal(typeof main.component, 'function')
 main.options.inject().close()
 assert.equal(panelId, null)
+const session = registrations.get('conversation.view')
+assert.equal(session.options.id, registration.options.id)
+assert.equal(session.options.label(), '工作流')
+assert.equal(typeof session.component, 'function')
 
 const guide = await readFile(resolve(installed, 'docs/USER_GUIDE.md'), 'utf8')
 assert.match(guide, /从此失败节点续跑/)
@@ -101,5 +111,6 @@ console.log(JSON.stringify({
   routes: routes.map((route) => route.path),
   upgrades: upgrades.map((route) => route.path),
   clientFactory: true,
+  conversationView: session.options.label(),
   latestDocs: true,
 }, null, 2))

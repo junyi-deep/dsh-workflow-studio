@@ -12,16 +12,22 @@ import {
   copilotExplainSchema,
   copilotGenerateSchema,
   copilotModifySchema,
+  copilotReviewSchema,
 } from './schemas.js'
 import type { CopilotDebugInput, StudioServices, StudioServerOptions } from './types.js'
 import { invalidAdapterResponse, parseInput } from './validation.js'
+
+interface ProposalTarget {
+  workflowId: string
+  expectedVersion: number
+}
 
 interface PendingProposal {
   definition: WorkflowDefinition
   diff: JsonPatchOperation[]
   expiresAt: number
   applying?: boolean
-  target?: { workflowId: string; expectedVersion: number }
+  target?: ProposalTarget
 }
 
 function definitionIssues(input: unknown): unknown {
@@ -84,7 +90,7 @@ export function registerCopilotRoutes(
     definition: WorkflowDefinition,
     before: WorkflowDefinition | null,
     summary?: string,
-    target?: { workflowId: string; expectedVersion: number },
+    target?: ProposalTarget,
     structured?: ReturnType<typeof compileActions>,
   ) {
     const checked = await services.preflight?.(definition)
@@ -124,6 +130,44 @@ export function registerCopilotRoutes(
     }
   }
 
+  async function checkedTarget({ workflowId, expectedVersion }: Partial<ProposalTarget>) {
+    if (workflowId === undefined || expectedVersion === undefined) return undefined
+    const current = await services.workflows.get(workflowId)
+    if (current.version !== expectedVersion)
+      throw new StudioError(409, 'VERSION_CONFLICT', '工作流已更新，请重新加载后生成提案。')
+    return { workflowId, expectedVersion }
+  }
+
+  function actionProposal(
+    output: unknown,
+    workflow: WorkflowDefinition | undefined,
+    mode: 'generate' | 'modify',
+    target?: ProposalTarget,
+  ) {
+    const preview = compileActions(output, workflow, mode)
+    return proposal(
+      validatedDefinition(preview.definition),
+      preview.creation ? null : (workflow ?? null),
+      preview.summary,
+      target,
+      preview,
+    )
+  }
+
+  // Pasted actions are untrusted input. Compile and preflight locally without
+  // discovering providers, calling an adapter, or accepting a raw definition.
+  app.post('/api/copilot/review', async (request) => {
+    const input = parseInput(copilotReviewSchema, request.body)
+    const target = await checkedTarget(input)
+    try {
+      return await actionProposal(input.output, input.workflow, input.workflow ? 'modify' : 'generate', target)
+    } catch (error) {
+      if (error instanceof StudioError && error.code === 'INVALID_ADAPTER_RESPONSE')
+        throw new StudioError(400, 'VALIDATION_ERROR', '会话返回的操作未通过校验，请检查 JSON 和工作流配置。', error.details)
+      throw error
+    }
+  })
+
   async function generated(operation: () => unknown, signal: AbortSignal) {
     try {
       signal.throwIfAborted()
@@ -145,16 +189,8 @@ export function registerCopilotRoutes(
       () => copilot().generate({ ...(redactSensitive(input) as typeof input), nodes, signal }),
       signal,
     )
-    if (output && typeof output === 'object' && 'actions' in output) {
-      const preview = compileActions(output, input.workflow, 'generate')
-      return proposal(
-        validatedDefinition(preview.definition),
-        preview.creation ? null : (input.workflow ?? null),
-        preview.summary,
-        undefined,
-        preview,
-      )
-    }
+    if (output && typeof output === 'object' && 'actions' in output)
+      return actionProposal(output, input.workflow, 'generate')
     const definition = validatedDefinition(output)
     const summary =
       output && typeof output === 'object' && 'summary' in output && typeof output.summary === 'string'
@@ -166,24 +202,14 @@ export function registerCopilotRoutes(
   app.post('/api/copilot/modify', async (request, reply) => {
     const signal = responseSignal(reply)
     const input = parseInput(copilotModifySchema, request.body)
-    const target =
-      input.workflowId && input.expectedVersion
-        ? { workflowId: input.workflowId, expectedVersion: input.expectedVersion }
-        : undefined
-    if (target) {
-      const current = await services.workflows.get(target.workflowId)
-      if (current.version !== target.expectedVersion)
-        throw new StudioError(409, 'VERSION_CONFLICT', '工作流已更新，请重新加载后生成提案。')
-    }
+    const target = await checkedTarget(input)
     const nodes = await services.nodes()
     const output = await generated(
       () => copilot().modify({ ...(redactSensitive(input) as typeof input), nodes, signal }),
       signal,
     )
-    if (output && typeof output === 'object' && 'actions' in output) {
-      const preview = compileActions(output, input.workflow, 'modify')
-      return proposal(validatedDefinition(preview.definition), input.workflow, preview.summary, target, preview)
-    }
+    if (output && typeof output === 'object' && 'actions' in output)
+      return actionProposal(output, input.workflow, 'modify', target)
     let candidate: unknown
     if (Array.isArray(output)) candidate = applyJsonPatch(input.workflow, output)
     else if (output && typeof output === 'object' && 'patch' in output)

@@ -5,6 +5,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { Tips } from '@/components/tips'
 import { AppShell } from '@/components/app-shell'
 import { PageLoading } from '@/components/page-state'
+import { useStudioStore } from '@/lib/studio-store'
 
 const Dashboard = lazy(() => import('@/pages/Dashboard'))
 const WorkflowLibrary = lazy(() => import('@/pages/WorkflowLibrary'))
@@ -19,6 +20,7 @@ const Schedules = lazy(() => import('@/pages/Schedules'))
 const Settings = lazy(() => import('@/pages/Settings'))
 
 export default function App() {
+  const theme = useStudioStore((state) => state.resolvedTheme)
   return (
     <TooltipProvider delayDuration={180}>
       <Tips />
@@ -46,7 +48,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
-      <Toaster position="bottom-right" richColors={false} closeButton />
+      <Toaster theme={theme} position="bottom-right" richColors={false} closeButton />
     </TooltipProvider>
   )
 }

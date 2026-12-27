@@ -6,6 +6,7 @@ import { ErrorState, PageLoading } from '@/components/page-state'
 import { useApiData } from '@/hooks/use-api'
 import { api, API_BASE, authToken, setToken } from '@/lib/api'
 import { useStudioStore } from '@/lib/studio-store'
+import { followsDshTheme } from '@/lib/studio-theme'
 import type { Capabilities, DshResource } from '@/lib/types'
 
 type AgentInfo = { parents?: DshResource[]; presets?: DshResource[]; reason?: string }
@@ -31,7 +32,7 @@ async function resources() {
   return { caps, models, skills, agents, browser, errors }
 }
 export default function Settings() {
-  const { theme, setTheme } = useStudioStore()
+  const { theme, resolvedTheme, setTheme } = useStudioStore()
   const { online } = useOutletContext<{ online: boolean }>()
   const { data, loading, error, refresh } = useApiData(resources)
   const [zone, setZone] = useState(
@@ -90,11 +91,21 @@ export default function Settings() {
         <div className="form-grid px-5 pb-5">
           <label className="field">
             界面主题
-            <select aria-label="界面主题" value={theme} onChange={(e) => setTheme(e.target.value as typeof theme)}>
-              <option value="system">跟随系统</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
+            {followsDshTheme ? (
+              <output className="host-theme">
+                跟随 DSH（{resolvedTheme === 'dark' ? '深色' : '浅色'}），可在 DSH 设置中调整
+              </output>
+            ) : (
+              <select
+                aria-label="界面主题"
+                value={theme}
+                onChange={(e) => setTheme(e.target.value as typeof theme)}
+              >
+                <option value="system">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            )}
           </label>
           <label className="field">
             工作区时区

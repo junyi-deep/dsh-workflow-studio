@@ -34,6 +34,16 @@ dsh --profile web
 
 安装完成后，插件列表应包含 `dsh-workflow-studio`，最终配置也应出现同名插件行。界面通过宿主的 `/workflow-studio/` 访问，API 与实时事件走同源代理。请勿将带访问令牌的启动地址发给他人。若安装失败，先点「查看安装详情」。若无法访问 GitHub 或 npm，请检查 Git 与 pnpm 的代理配置。若遇到 `missing config key GIT_CONFIG_KEY_0`，请从正常登录终端启动 DSH，避免父进程注入的 Git 临时配置被安装器截断。
 
+## 安装指定版本
+
+从 [v0.1.5 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.1.5) 下载 `dsh-workflow-studio-0.1.5.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
+
+```bash
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.1.5.tgz"
+```
+
+独立的 DSH Web 实例将 `tauri` 换成 `web`。在插件列表中确认版本和启用状态。
+
 ## 本地构建包
 
 在仓库根目录运行以下命令，最后一条中的文件名以打包日志为准。
@@ -43,7 +53,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.4.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.5.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。

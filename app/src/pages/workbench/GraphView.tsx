@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -29,6 +29,8 @@ import {
   FileInput,
   FileOutput,
   Filter,
+  Activity,
+  CircleAlert,
   GitBranch,
   GitFork,
   GitMerge,
@@ -55,9 +57,11 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { ActionButton } from '@/components/action-button'
-import { stateLabels } from '@/lib/format'
-import { cardSize, ports, type GraphNode } from './graph'
+import { formatDuration, stateLabels } from '@/lib/format'
+import { cardSize, categories, names, ports, type GraphNode } from './graph'
 import './workbench.css'
+import './canvas.css'
+export { ConnectionPreview } from './FlowEdge'
 
 const icons: Record<string, LucideIcon> = {
   trigger: Zap,
@@ -122,7 +126,7 @@ const portTitles: Record<string, string> = {
   default: '默认',
 }
 
-export function FlowCard({ data, selected, id }: NodeProps<GraphNode>) {
+export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectable }: NodeProps<GraphNode>) {
   const { node, category, record, inspect, invalid } = data
   const outputs = ports(node)
   const hasReturn = ['loop', 'while', 'for'].includes(node.type)
@@ -133,7 +137,13 @@ export function FlowCard({ data, selected, id }: NodeProps<GraphNode>) {
   }, [id, signature, update])
   const state = record?.state
   const multiPort = outputs.length > 1 || hasReturn
-  const description = node.type === 'http' ? String(node.config.method || 'GET') + ' · HTTP' : node.type
+  const kind = names[node.type]
+  const description =
+    node.type === 'http'
+      ? String(node.config.method || 'GET') + ' · HTTP'
+      : (node.name !== kind && kind) || categories[category ?? ''] || node.type
+  const connectable = isConnectable && !inspect
+  const title = node.name || '未命名节点'
   return (
     <div
       className="graph-card"
@@ -148,8 +158,9 @@ export function FlowCard({ data, selected, id }: NodeProps<GraphNode>) {
           type="target"
           position={Position.Left}
           aria-label="输入"
+          data-tip={connectable ? '输入 · 连接上游节点' : undefined}
           style={hasReturn ? { top: '30%' } : undefined}
-          isConnectable={!inspect}
+          isConnectable={connectable}
         />
       )}
       {hasReturn && (
@@ -158,19 +169,31 @@ export function FlowCard({ data, selected, id }: NodeProps<GraphNode>) {
           type="target"
           position={Position.Left}
           aria-label="下一轮"
+          data-tip={connectable ? '回边 · 进入下一轮循环' : undefined}
           style={{ top: '74%' }}
-          isConnectable={!inspect}
+          isConnectable={connectable}
         >
           <span className="port-title port-left">回边</span>
         </Handle>
       )}
       <NodeIcon category={category} type={node.type} />
       <div className={'min-w-0 flex-1 ' + (multiPort ? 'pr-7' : '')}>
-        <div className="truncate text-[13px] font-semibold">{node.name || '未命名节点'}</div>
-        <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
-          {inspect ? <span className="graph-state">{stateLabels[state ?? 'PENDING']}</span> : description}
+        <div className="graph-card-title truncate" data-tip={title + ' · ' + node.type}>
+          {title}
+        </div>
+        <div className="graph-card-caption truncate">
+          {inspect ? (
+            <>
+              <span className="graph-state">{stateLabels[state ?? 'PENDING']}</span>
+              {record?.durationMs != null && ' · ' + formatDuration(record.durationMs)}
+            </>
+          ) : (
+            description
+          )}
+          {!inspect && description !== node.type && <span className="sr-only"> {node.type}</span>}
         </div>
       </div>
+      {invalid && <CircleAlert className="graph-done" aria-label="配置异常" />}
       {inspect && state === 'SUCCESS' && <CircleCheck className="graph-done" aria-hidden />}
       {outputs.map((output, index) => (
         <Handle
@@ -179,8 +202,9 @@ export function FlowCard({ data, selected, id }: NodeProps<GraphNode>) {
           aria-label={(portTitles[output] || output) + '输出'}
           type="source"
           position={Position.Right}
-          isConnectable={!inspect}
+          isConnectable={connectable}
           data-output={output}
+          data-tip={connectable ? (portTitles[output] || output) + '输出 · 拖动连线' : undefined}
           style={{ top: ((index + 0.5) / outputs.length) * 100 + '%' }}
         >
           {multiPort && <span className="port-title">{portTitles[output] || output}</span>}
@@ -188,6 +212,14 @@ export function FlowCard({ data, selected, id }: NodeProps<GraphNode>) {
       ))}
     </div>
   )
+})
+
+function miniMapColor(node: GraphNode) {
+  return node.data.invalid || node.data.record?.state === 'FAILED'
+    ? 'var(--yi-danger)'
+    : node.selected || node.data.record?.state === 'RUNNING'
+      ? 'var(--graph-accent)'
+      : 'var(--graph-line)'
 }
 
 type ToolsProps = {
@@ -201,42 +233,115 @@ type ToolsProps = {
 }
 
 export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, compact, children }: ToolsProps) {
-  const { fitView, zoomIn, zoomOut, getNodes, getNodesBounds, setCenter } = useReactFlow()
+  const { fitView, zoomIn, zoomOut, zoomTo, getNodes, getNodesBounds, getViewport, setViewport } =
+    useReactFlow<GraphNode>()
   const initialized = useNodesInitialized()
   const zoom = useStore((state) => Math.round(state.transform[2] * 100))
   const width = useStore((state) => state.width)
   const height = useStore((state) => state.height)
+  const canvas = useStore((state) => state.domNode)
   const [showMap, setMap] = useState(true)
+  const [motion, setMotion] = useState(() => localStorage.getItem('studio:flow-motion') !== 'off')
+  const [reduced, setReduced] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const duration = reduced ? 0 : 180
+  const canMap = !compact && width > 515 && height > 360
   const fit = useCallback(() => {
-    void fitView({ padding: 0.18, minZoom: 0.14, maxZoom: 1.15, duration: 150 })
-  }, [fitView])
-  const fitted = useRef('')
+    void fitView({ padding: 0.14, minZoom: 0.1, maxZoom: 1.15, duration })
+  }, [fitView, duration])
+  const fullSize = useCallback(() => void zoomTo(1, { duration }), [zoomTo, duration])
+
   useEffect(() => {
+    const query = matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReduced(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  useEffect(() => {
+    if (!canvas) return
+    canvas.setAttribute('data-motion', motion && !reduced ? (count > 80 ? 'focused' : 'on') : 'off')
+    canvas.toggleAttribute('data-locked', Boolean(locked))
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))
+      )
+        return
+      // React Flow's box selection handles arrow keys separately from individual cards.
+      if (
+        locked &&
+        event.key.startsWith('Arrow') &&
+        event.target instanceof Element &&
+        event.target.closest('.react-flow__node, .react-flow__nodesselection-rect')
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.key === '+' || event.key === '=') void zoomIn({ duration })
+      else if (event.key === '-') void zoomOut({ duration })
+      else if (event.key === '0') fit()
+      else if (event.key === '1') fullSize()
+      else return
+      event.preventDefault()
+    }
+    canvas.addEventListener('keydown', shortcut, true)
+    return () => {
+      canvas.removeEventListener('keydown', shortcut, true)
+      canvas.removeAttribute('data-motion')
+      canvas.removeAttribute('data-locked')
+    }
+  }, [canvas, motion, reduced, count, duration, fit, fullSize, zoomIn, zoomOut, locked])
+
+  const previous = useRef<{ width: number; height: number; fitToken?: number } | null>(null)
+  useEffect(() => {
+    if (!count) previous.current = null
     if (!initialized || !count || !width || !height) return
-    const key = [width, height, fitToken, count].join('/')
-    if (fitted.current === key) return
+    // Wait for panels to finish resizing. Preserve manual pan/zoom during edits.
     const timer = setTimeout(() => {
-      fitted.current = key
+      const last = previous.current
+      previous.current = { width, height, fitToken }
+      const arrange = !last || last.fitToken !== fitToken
       const nodes = getNodes()
+      const selected = nodes.find((n) => n.selected)
       const bounds = getNodesBounds(nodes)
-      const focus = nodes.find((n) => n.selected) ?? nodes.find((n) => n.position.x === bounds.x)
-      // Keep the active step readable on compact screens. The fit button still shows the full graph.
-      if (focus && width < 540 && width / bounds.width < 0.86) {
-        void setCenter(focus.position.x + 93, focus.position.y + 34, { zoom: 1, duration: 150 })
-      } else fit()
-    }, 75)
+      const current = getViewport()
+      const available = Math.min((width - 56) / bounds.width, (height - 100) / bounds.height)
+      const scale = arrange ? Math.min(1.12, Math.max(0.8, available)) : current.zoom
+      let x = arrange
+        ? (width - bounds.width * scale) / 2 - bounds.x * scale
+        : current.x + (width - last.width) / 2
+      let y = arrange
+        ? (height - bounds.height * scale) / 2 - bounds.y * scale
+        : current.y + (height - last.height) / 2
+      const focus = selected ?? (arrange ? nodes.find((n) => n.position.x === bounds.x) : undefined)
+      if (focus) {
+        // Keep the focused node fully on screen even when the complete flow is too wide to read.
+        const size = cardSize(focus.data.node)
+        const left = focus.position.x * scale
+        const top = focus.position.y * scale
+        x = Math.max(26 - left, Math.min(x, width - 26 - left - size.width * scale))
+        y = Math.max(34 - top, Math.min(y, height - 76 - top - size.height * scale))
+      }
+      if (x !== current.x || y !== current.y || scale !== current.zoom)
+        void setViewport({ x, y, zoom: scale }, { duration: last ? duration : 0 })
+    }, 55)
     return () => clearTimeout(timer)
-  }, [initialized, width, height, fit, count, fitToken, getNodes, getNodesBounds, setCenter])
+  }, [initialized, width, height, count, fitToken, getNodes, getNodesBounds, getViewport, setViewport, duration])
   return (
     <>
-      <Background variant={BackgroundVariant.Dots} gap={18} size={1.15} color="var(--graph-dots)" />
-      {count > 0 && showMap && !compact && width > 525 && height > 410 && (
+      <Background variant={BackgroundVariant.Dots} gap={24} size={1.25} color="var(--graph-dots)" />
+      {count > 0 && showMap && canMap && (
         <MiniMap
           pannable
           zoomable
-          nodeColor="var(--graph-line)"
+          ariaLabel="工作流小地图"
+          nodeColor={miniMapColor}
+          nodeBorderRadius={10}
+          maskStrokeColor="var(--graph-accent)"
+          maskStrokeWidth={1.4}
           maskColor="var(--graph-mask)"
-          style={{ width: 126, height: 78 }}
+          style={{ width: 142, height: 90 }}
         />
       )}
       <Panel position="bottom-left" className="graph-tools">
@@ -244,22 +349,38 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
           variant="ghost"
           size="icon-sm"
           label="缩小"
-          tooltip="缩小画布"
-          onClick={() => void zoomOut()}
+          tooltip="缩小画布 (−)"
+          disabled={zoom <= 10}
+          onClick={() => void zoomOut({ duration })}
         >
           <Minus aria-hidden />
         </ActionButton>
         <button
           className="min-w-10 rounded text-[11px] font-medium tabular-nums hover:bg-accent"
           aria-label="适配画布缩放"
-          onClick={fit}
+          data-tip="恢复 100% 缩放 (1)"
+          onClick={fullSize}
         >
           {zoom}%
         </button>
-        <ActionButton variant="ghost" size="icon-sm" label="放大" tooltip="放大画布" onClick={() => void zoomIn()}>
+        <ActionButton
+          variant="ghost"
+          size="icon-sm"
+          label="放大"
+          tooltip="放大画布 (+)"
+          disabled={zoom >= 250}
+          onClick={() => void zoomIn({ duration })}
+        >
           <Plus aria-hidden />
         </ActionButton>
-        <ActionButton variant="ghost" size="icon-sm" label="适应画布" tooltip="显示全部节点" onClick={fit}>
+        <ActionButton
+          variant="ghost"
+          size="icon-sm"
+          label="适应画布"
+          tooltip="显示全部节点 (0)"
+          disabled={!count}
+          onClick={fit}
+        >
           <Maximize aria-hidden />
         </ActionButton>
         {onArrange && (
@@ -274,19 +395,34 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
             <AlignHorizontalDistributeCenter aria-hidden />
           </ActionButton>
         )}
-        {!compact && width > 525 && height > 410 && (
+        {!reduced && (
+          <ActionButton
+            variant="ghost"
+            size="icon-sm"
+            label="连线流光"
+            tooltip={motion ? '暂停连线流光' : '开启连线流光'}
+            aria-pressed={motion}
+            onClick={() => {
+              localStorage.setItem('studio:flow-motion', motion ? 'off' : 'on')
+              setMotion(!motion)
+            }}
+          >
+            <Activity aria-hidden />
+          </ActionButton>
+        )}
+        {canMap && (
           <ActionButton
             variant="ghost"
             size="icon-sm"
             label="小地图"
-            tooltip={showMap ? '隐藏小地图' : '显示小地图'}
+            tooltip={showMap ? '隐藏小地图（可拖动平移、滚轮缩放）' : '显示小地图'}
             aria-pressed={showMap}
             onClick={() => setMap(!showMap)}
           >
             <Map aria-hidden />
           </ActionButton>
         )}
-        {toggleLock && !compact && (
+        {toggleLock && (
           <ActionButton
             variant="ghost"
             size="icon-sm"

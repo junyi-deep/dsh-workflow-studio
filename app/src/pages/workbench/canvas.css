@@ -1,0 +1,349 @@
+.graph-icon {
+  --tone: var(--graph-accent);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--tone);
+  background: color-mix(in srgb, currentColor 11%, var(--yi-panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 7%, transparent);
+}
+.graph-icon:is([data-kind='logic'], [data-kind='ai']) {
+  --tone: var(--tone-violet);
+}
+.graph-icon[data-kind='control'] {
+  --tone: var(--yi-warning);
+}
+.graph-icon:is([data-kind='data'], [data-kind='browser']) {
+  --tone: var(--tone-blue);
+}
+.graph-icon[data-kind='code'] {
+  --tone: var(--yi-ink);
+}
+.graph-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.9;
+}
+.graph-library-item .graph-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.graph-stage {
+  --graph-board: var(--yi-rail);
+  --graph-line: color-mix(in srgb, var(--yi-muted) 66%, var(--graph-board));
+  --graph-dots: color-mix(in srgb, var(--yi-muted) 28%, var(--graph-board));
+  --graph-mask: color-mix(in srgb, var(--yi-rail) 59%, transparent);
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background: var(--graph-board);
+}
+.graph-stage .react-flow {
+  --xy-edge-stroke: var(--graph-line);
+  --xy-edge-stroke-selected: var(--graph-accent);
+  --xy-edge-stroke-width: 1.7;
+  --xy-background-color: var(--graph-board);
+  --xy-minimap-background-color: var(--yi-panel);
+  --xy-selection-background-color: color-mix(in srgb, var(--graph-accent) 8%, transparent);
+  --xy-selection-border: 1px solid var(--graph-accent);
+  background: var(--graph-board);
+}
+.graph-stage .react-flow__minimap {
+  border: 1px solid var(--yi-line);
+  border-radius: 11px;
+  box-shadow: var(--graph-shadow);
+  overflow: hidden;
+}
+.graph-stage .react-flow__minimap-svg {
+  cursor: grab;
+}
+.graph-stage .react-flow__minimap-svg:active {
+  cursor: grabbing;
+}
+.graph-stage .react-flow__panel {
+  margin: clamp(10px, 1.3cqw, 16px);
+}
+.graph-stage .react-flow__attribution {
+  margin: 0 3px;
+  font-size: 8px;
+  background: transparent;
+  color: var(--yi-muted);
+}
+.graph-stage .graph-tools {
+  gap: 2px;
+  max-width: calc(100% - 26px);
+  flex-wrap: wrap;
+  color: var(--yi-muted);
+}
+@container (max-width: 350px) {
+  .graph-workspace .graph-tools [data-slot='button'] {
+    width: clamp(30px, 10cqw, 35px);
+    min-width: 0;
+    padding: 0;
+  }
+}
+.graph-tools button[aria-label='适配画布缩放'] {
+  font-size: 12px;
+  height: 32px;
+  color: var(--yi-ink);
+  cursor: pointer;
+}
+.graph-card {
+  --node-state: var(--graph-accent);
+  background: var(--yi-panel);
+  color: var(--yi-ink);
+  position: relative;
+  border: 1px solid var(--yi-control-border);
+  border-radius: 13px;
+  box-shadow: var(--graph-shadow);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  transition:
+    box-shadow 0.16s ease,
+    border-color 0.16s ease;
+}
+.graph-card-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.graph-card-caption {
+  font-size: 11.5px;
+  line-height: 17px;
+  margin-top: 2px;
+  color: var(--yi-muted);
+}
+.graph-card:hover {
+  border-color: color-mix(in srgb, var(--graph-accent) 65%, var(--yi-line));
+  box-shadow:
+    0 2px 3px rgb(0 0 0 / 5%),
+    0 6px 18px rgb(0 0 0 / 7%);
+}
+.graph-card:is([data-invalid='true'], [data-state='FAILED']) {
+  --node-state: var(--yi-danger);
+  border-color: var(--node-state);
+}
+.graph-card:is([data-state='SKIPPED'], [data-state='CANCELLED']) {
+  opacity: 0.68;
+  border-style: dashed;
+}
+.graph-card:is([data-state='RETRYING'], [data-state='WAITING']) {
+  --node-state: var(--yi-warning);
+  border-color: var(--node-state);
+}
+.graph-card:is([data-state='RUNNING'], [data-state='SUCCESS']) {
+  border-color: color-mix(in srgb, var(--node-state) 58%, var(--yi-line));
+}
+.graph-card:is([data-state='RUNNING'], [data-state='RETRYING']) {
+  animation: graph-processing 2s ease-in-out infinite;
+}
+@keyframes graph-processing {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--node-state) 14%, transparent);
+  }
+}
+.graph-card[data-selected='true'],
+.react-flow__node:focus-visible .graph-card {
+  border-color: var(--node-state);
+  box-shadow:
+    0 0 0 0.5px var(--node-state),
+    0 0 0 4px color-mix(in srgb, var(--node-state) 13%, transparent),
+    var(--graph-shadow);
+}
+.graph-card:is(
+    [data-state='RUNNING'],
+    [data-state='RETRYING'],
+    [data-state='WAITING'],
+    [data-state='SUCCESS'],
+    [data-state='FAILED']
+  )
+  .graph-state {
+  color: var(--node-state);
+}
+.graph-done {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  color: var(--node-state);
+  background: var(--yi-panel);
+}
+.graph-card .react-flow__handle {
+  --port-color: var(--graph-accent);
+  width: 11px;
+  height: 11px;
+  background: var(--yi-panel);
+  border: 2px solid var(--graph-line);
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s,
+    background 0.12s;
+}
+/* Enlarge the hit area without moving the measured endpoint. */
+.graph-card .react-flow__handle.connectionindicator::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+}
+.graph-card .react-flow__handle[data-output] {
+  border-color: var(--port-color);
+}
+.graph-card
+  .react-flow__handle:is(
+    [data-output='false'],
+    [data-output='rejected'],
+    [data-output='error'],
+    .connectingto:not(.valid)
+  ) {
+  --port-color: var(--yi-danger);
+}
+.graph-card:hover .react-flow__handle,
+.graph-card[data-selected='true'] .react-flow__handle {
+  border-color: var(--port-color);
+}
+.graph-card .react-flow__handle:is(.connectionindicator:hover, .connectingfrom, .connectingto) {
+  border-color: var(--port-color);
+  background: var(--port-color);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--port-color) 16%, transparent);
+}
+.port-title {
+  pointer-events: none;
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--port-color);
+  white-space: nowrap;
+  max-width: 32px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.port-left {
+  left: 9px;
+  right: auto;
+  top: 12px;
+  font-size: 9px;
+}
+.flow-link,
+.flow-preview {
+  --signal: var(--graph-accent);
+  --xy-edge-stroke: var(--graph-line);
+}
+.flow-link:is([data-port='false'], [data-port='rejected'], [data-port='error']),
+.flow-preview[data-status='invalid'] {
+  --signal: var(--yi-danger);
+}
+.flow-link[data-inactive='true'] {
+  opacity: 0.6;
+}
+.flow-link .react-flow__edge-path {
+  transition:
+    stroke-width 0.14s,
+    stroke 0.14s;
+}
+.graph-stage .react-flow__edge.animated .react-flow__edge-path {
+  animation: none;
+  stroke-dasharray: none;
+}
+.graph-stage :is(.flow-link, .flow-preview) .flow-glow {
+  fill: none;
+  pointer-events: none;
+  stroke: var(--signal);
+  stroke-width: 8;
+  opacity: 0;
+  transition: opacity 0.14s;
+  animation: none;
+  stroke-dasharray: none;
+}
+.graph-stage .flow-link .flow-pulse {
+  fill: none;
+  pointer-events: none;
+  stroke: var(--signal);
+  stroke-linecap: round;
+  stroke-width: 4;
+  stroke-dasharray: 1.5 98.5;
+  animation: graph-stream 2.4s -0.15s linear infinite;
+}
+.graph-stage .flow-link .flow-trail {
+  stroke-dasharray: 7.5 92.5;
+  stroke-width: 3;
+  opacity: 0.54;
+  animation-delay: 0s;
+}
+@keyframes graph-stream {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+.flow-link[data-related='true'] {
+  --xy-edge-stroke: color-mix(in srgb, var(--signal) 58%, var(--graph-line));
+}
+.graph-stage .react-flow__edge:is(.animated, .selected, :hover, :focus-visible) .flow-glow,
+.flow-preview .flow-glow {
+  opacity: 0.13;
+}
+.graph-stage .react-flow__edge:is(.animated, .selected, :hover, :focus-visible) .flow-pulse {
+  stroke-width: 5;
+}
+.graph-stage .react-flow__edge:is(.animated, .selected, :hover, :focus-visible) .flow-trail {
+  stroke-width: 3.5;
+}
+.graph-stage .react-flow__edge:is(.selected, :hover, :focus-visible) .react-flow__edge-path {
+  stroke: var(--signal) !important;
+  stroke-width: 2.2 !important;
+}
+.graph-stage .react-flow__edge-textbg {
+  fill: var(--yi-panel);
+  stroke: var(--yi-line);
+}
+.graph-stage .react-flow__edge-text {
+  fill: var(--yi-ink);
+  font-size: 11px;
+}
+.graph-stage .flow-preview .react-flow__connection-path {
+  stroke: var(--signal);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+.flow-preview circle {
+  fill: var(--signal);
+}
+.graph-stage [data-locked] .react-flow__nodesselection-rect {
+  pointer-events: none;
+}
+.graph-stage [data-motion='off'] .flow-pulse,
+.graph-stage
+  [data-motion='focused']
+  .react-flow__edge:not(.animated, .selected, :hover, :focus-visible)
+  .flow-link:not([data-related='true'])
+  .flow-pulse {
+  display: none;
+  animation: none;
+}
+.graph-stage [data-motion='off'] .graph-card {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .graph-stage .flow-link .flow-pulse {
+    display: none;
+    animation: none;
+  }
+  .graph-stage .graph-card {
+    animation: none;
+  }
+  .graph-stage * {
+    transition: none;
+  }
+}

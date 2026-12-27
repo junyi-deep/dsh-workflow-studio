@@ -23,6 +23,7 @@ import gateway from '../../../icon.svg?inline'
 import { api, authToken, eventsSocket, setToken } from '@/lib/api'
 import { useApiData } from '@/hooks/use-api'
 import { useStudioStore } from '@/lib/studio-store'
+import { followsDshTheme } from '@/lib/studio-theme'
 import type { Capabilities } from '@/lib/types'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -137,13 +138,14 @@ function AuthPrompt() {
 
 export function AppShell() {
   const { pathname } = useLocation()
-  const { theme, setTheme } = useStudioStore()
+  const { resolvedTheme, setTheme } = useStudioStore()
   const [mobile, setMobile] = useState(() => innerWidth < 760)
   const [compact, setCompact] = useState(
     () => innerWidth < 1160 || localStorage.getItem('studio:rail') === 'compact',
   )
   const [drawer, setDrawer] = useState(false)
-  const [dark, setDark] = useState(false)
+  const dark = resolvedTheme === 'dark'
+  const themeLabel = dark ? '切换到浅色模式' : '切换到深色模式'
   const [online, setOnline] = useState(false)
   const [token, setAuth] = useState(authToken)
   const { data: caps, error, refresh } = useApiData<Capabilities>(() => api('/capabilities'))
@@ -167,17 +169,6 @@ export function AppShell() {
       window.removeEventListener('studio:token', changed)
     }
   }, [refresh])
-  useEffect(() => {
-    const mode = matchMedia('(prefers-color-scheme: dark)')
-    const apply = () => {
-      const isDark = theme === 'dark' || (theme === 'system' && mode.matches)
-      document.documentElement.dataset.theme = isDark ? 'dark' : 'light'
-      setDark(isDark)
-    }
-    apply()
-    mode.addEventListener('change', apply)
-    return () => mode.removeEventListener('change', apply)
-  }, [theme])
   useEffect(() => {
     let socket: WebSocket | undefined,
       timer = 0,
@@ -284,14 +275,17 @@ export function AppShell() {
               <i data-on={!!caps && !error} />
               {error ? 'API 离线' : caps ? 'API 在线' : '连接中'}
             </Link>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={dark ? '切换到浅色模式' : '切换到深色模式'}
-              onClick={() => setTheme(dark ? 'light' : 'dark')}
-            >
-              {dark ? <Sun /> : <Moon />}
-            </Button>
+            {!followsDshTheme && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={themeLabel}
+                data-tip={themeLabel}
+                onClick={() => setTheme(dark ? 'light' : 'dark')}
+              >
+                {dark ? <Sun /> : <Moon />}
+              </Button>
+            )}
           </div>
         </header>
         <main className={'studio-content' + (wide ? ' workbench' : '')}>

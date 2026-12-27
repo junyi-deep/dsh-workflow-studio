@@ -31,7 +31,7 @@ import { useApiData } from '@/hooks/use-api'
 import { api, downloadText, jsonBody } from '@/lib/api'
 import { formatDuration, formatFullDate, stateLabels } from '@/lib/format'
 import type { NodeDefinition, NodeRun, WorkflowRun } from '@/lib/types'
-import { graphNodeTypes } from './workbench/nodeTypes'
+import { graphNodeTypes, graphEdgeTypes } from './workbench/nodeTypes'
 import { CanvasTools } from './workbench/GraphView'
 import { Choice } from './workbench/NodeSettings'
 import { DataPair, LogPanel, NodeDetails } from './workbench/ExecutionDetails'
@@ -78,7 +78,7 @@ function Inspector({ id }: { id: string }) {
         const active = executed.has(edge.source) && executed.has(edge.target)
         return {
           ...edge,
-          style: active ? { stroke: 'var(--graph-green)', strokeWidth: 1.8 } : { strokeDasharray: '4 4' },
+          style: active ? { stroke: 'var(--graph-accent)', strokeWidth: 1.8 } : { strokeDasharray: '4 4' },
           animated:
             active &&
             run.state === 'RUNNING' &&
@@ -316,6 +316,7 @@ function Inspector({ id }: { id: string }) {
             nodes={graph.nodes}
             edges={graph.edges}
             nodeTypes={graphNodeTypes}
+            edgeTypes={graphEdgeTypes}
             onNodeClick={(_, n) => {
               if (!n.data.record) {
                 toast.info('该节点尚无运行记录')

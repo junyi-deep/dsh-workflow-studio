@@ -9,6 +9,11 @@ function service(ctx, name) {
   return typeof ctx.get === 'function' ? ctx.get(name) : ctx[name]
 }
 
+// Agent Bridge providers require a bound DSH conversation and its approval lifecycle.
+function needsSession(provider) {
+  return typeof provider === 'string' && provider.startsWith('acp-')
+}
+
 export function createDshModelAdapter(ctx, { dynamic = false } = {}) {
   if (!dynamic && typeof service(ctx, 'llm')?.stream !== 'function') return undefined
   return {
@@ -25,6 +30,8 @@ export function createDshModelAdapter(ctx, { dynamic = false } = {}) {
       } = request.input
       const { signal } = request
       signal?.throwIfAborted()
+      if (needsSession(provider))
+        throw new Error('此模型需要 DSH 会话。请从会话的「工作流」视图使用 Agent Bridge。')
       if (typeof model !== 'string' || model.length === 0) throw new Error('A model id is required')
       if (typeof userPrompt !== 'string') throw new Error('A user prompt is required')
       const options = {
@@ -54,7 +61,10 @@ export function createDshModelAdapter(ctx, { dynamic = false } = {}) {
           if (usage && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens)) {
             tokens = Number.isFinite(usage.totalTokens)
               ? usage.totalTokens
-              : usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+              : usage.inputTokens +
+                usage.outputTokens +
+                (usage.cacheReadTokens ?? 0) +
+                (usage.cacheWriteTokens ?? 0)
           }
         } else if (chunk?.type === 'finish') {
           finished = true
@@ -82,12 +92,21 @@ async function selectModel(ctx, signal) {
   if (typeof llm?.stream !== 'function' || typeof llm.listProviders !== 'function') return undefined
   const preferredProvider = process.env.DSH_WORKFLOW_PROVIDER
   const preferredModel = process.env.DSH_WORKFLOW_MODEL
-  for (const { id: provider } of llm.listProviders()) {
+  const providers = llm.listProviders().filter(({ id }) => !needsSession(id))
+  const selected =
+    !preferredProvider && !preferredModel ? service(ctx, 'agentDefaultModel')?.currentSelection?.() : undefined
+  // A fresh DSH profile has a saved default even when no account is connected.
+  // Always verify discovery before advertising the default as usable.
+  if (selected?.provider)
+    providers.sort((a, b) => Number(b.id === selected.provider) - Number(a.id === selected.provider))
+  for (const { id: provider } of providers) {
     if (preferredProvider && provider !== preferredProvider) continue
     signal?.throwIfAborted()
     if (preferredModel) return { provider, model: preferredModel }
     try {
       const models = await llm.listModels(provider)
+      if (selected?.provider === provider && selected.model && models.some((entry) => entry.id === selected.model))
+        return { provider, model: selected.model }
       const model = models.find((entry) => typeof entry.id === 'string' && entry.id)?.id
       if (model) return { provider, model }
     } catch {
@@ -176,12 +195,17 @@ export function createDshCatalogServices(ctx, { directory } = {}) {
     async availability() {
       const live = directory?.available()
       const model = await selectModel(ctx)
-      return { models: !!model, copilot: !!model, agents: !!model && !!live?.agents, skills: !!model && !!live?.skills }
+      return {
+        models: !!model,
+        copilot: !!model,
+        agents: !!model && !!live?.agents,
+        skills: !!model && !!live?.skills,
+      }
     },
     async listModels() {
       const llm = service(ctx, 'llm')
       if (typeof llm?.listProviders !== 'function') return []
-      const providers = llm.listProviders()
+      const providers = llm.listProviders().filter(({ id }) => !needsSession(id))
       const groups = await Promise.all(
         providers.map(async (provider) => {
           try {

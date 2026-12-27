@@ -3871,11 +3871,12 @@ var schedulePatchSchema = scheduleCreateInputSchema.omit({ timezone: true, enabl
   enabled: z3.boolean()
 }).partial();
 var copilotGenerateSchema = copilotInputSchema;
-var copilotModifySchema = copilotInputSchema.extend({
-  workflow: workflowDefinitionSchema,
+var proposalTarget = {
   workflowId: z3.string().uuid().optional(),
   expectedVersion: expectedVersion.optional()
-}).refine((value2) => Boolean(value2.workflowId) === Boolean(value2.expectedVersion), "\u5DE5\u4F5C\u6D41 ID \u4E0E\u57FA\u7840\u7248\u672C\u5FC5\u987B\u540C\u65F6\u63D0\u4F9B");
+};
+var copilotModifySchema = copilotInputSchema.extend({ workflow: workflowDefinitionSchema, ...proposalTarget }).refine((value2) => Boolean(value2.workflowId) === Boolean(value2.expectedVersion), "\u5DE5\u4F5C\u6D41 ID \u4E0E\u57FA\u7840\u7248\u672C\u5FC5\u987B\u540C\u65F6\u63D0\u4F9B");
+var copilotReviewSchema = z3.strictObject({ output: z3.unknown(), workflow: workflowDefinitionSchema.optional(), ...proposalTarget }).refine(({ workflow, workflowId, expectedVersion: expectedVersion2 }) => workflowId === void 0 && expectedVersion2 === void 0 || workflow !== void 0 && workflowId !== void 0 && expectedVersion2 !== void 0, "\u6307\u5B9A\u4FEE\u6539\u76EE\u6807\u65F6\u9700\u8981\u540C\u65F6\u63D0\u4F9B\u57FA\u7840\u5DE5\u4F5C\u6D41\u3001\u5DE5\u4F5C\u6D41 ID \u548C\u57FA\u7840\u7248\u672C");
 var copilotApplySchema = z3.object({
   confirmToken: z3.string().min(32).max(256),
   draftOnly: z3.boolean().optional()
@@ -4223,6 +4224,29 @@ function registerCopilotRoutes(app, services, options2) {
       ...target
     };
   }
+  async function checkedTarget({ workflowId, expectedVersion: expectedVersion2 }) {
+    if (workflowId === void 0 || expectedVersion2 === void 0)
+      return void 0;
+    const current = await services.workflows.get(workflowId);
+    if (current.version !== expectedVersion2)
+      throw new StudioError(409, "VERSION_CONFLICT", "\u5DE5\u4F5C\u6D41\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u52A0\u8F7D\u540E\u751F\u6210\u63D0\u6848\u3002");
+    return { workflowId, expectedVersion: expectedVersion2 };
+  }
+  function actionProposal(output, workflow, mode, target) {
+    const preview = compileActions(output, workflow, mode);
+    return proposal(validatedDefinition(preview.definition), preview.creation ? null : workflow ?? null, preview.summary, target, preview);
+  }
+  app.post("/api/copilot/review", async (request) => {
+    const input = parseInput(copilotReviewSchema, request.body);
+    const target = await checkedTarget(input);
+    try {
+      return await actionProposal(input.output, input.workflow, input.workflow ? "modify" : "generate", target);
+    } catch (error) {
+      if (error instanceof StudioError && error.code === "INVALID_ADAPTER_RESPONSE")
+        throw new StudioError(400, "VALIDATION_ERROR", "\u4F1A\u8BDD\u8FD4\u56DE\u7684\u64CD\u4F5C\u672A\u901A\u8FC7\u6821\u9A8C\uFF0C\u8BF7\u68C0\u67E5 JSON \u548C\u5DE5\u4F5C\u6D41\u914D\u7F6E\u3002", error.details);
+      throw error;
+    }
+  });
   async function generated(operation, signal) {
     try {
       signal.throwIfAborted();
@@ -4242,10 +4266,8 @@ function registerCopilotRoutes(app, services, options2) {
     const input = parseInput(copilotGenerateSchema, request.body);
     const nodes = await services.nodes();
     const output = await generated(() => copilot().generate({ ...redactSensitive(input), nodes, signal }), signal);
-    if (output && typeof output === "object" && "actions" in output) {
-      const preview = compileActions(output, input.workflow, "generate");
-      return proposal(validatedDefinition(preview.definition), preview.creation ? null : input.workflow ?? null, preview.summary, void 0, preview);
-    }
+    if (output && typeof output === "object" && "actions" in output)
+      return actionProposal(output, input.workflow, "generate");
     const definition3 = validatedDefinition(output);
     const summary = output && typeof output === "object" && "summary" in output && typeof output.summary === "string" ? output.summary : void 0;
     return proposal(definition3, input.workflow ?? null, summary);
@@ -4253,18 +4275,11 @@ function registerCopilotRoutes(app, services, options2) {
   app.post("/api/copilot/modify", async (request, reply) => {
     const signal = responseSignal(reply);
     const input = parseInput(copilotModifySchema, request.body);
-    const target = input.workflowId && input.expectedVersion ? { workflowId: input.workflowId, expectedVersion: input.expectedVersion } : void 0;
-    if (target) {
-      const current = await services.workflows.get(target.workflowId);
-      if (current.version !== target.expectedVersion)
-        throw new StudioError(409, "VERSION_CONFLICT", "\u5DE5\u4F5C\u6D41\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u52A0\u8F7D\u540E\u751F\u6210\u63D0\u6848\u3002");
-    }
+    const target = await checkedTarget(input);
     const nodes = await services.nodes();
     const output = await generated(() => copilot().modify({ ...redactSensitive(input), nodes, signal }), signal);
-    if (output && typeof output === "object" && "actions" in output) {
-      const preview = compileActions(output, input.workflow, "modify");
-      return proposal(validatedDefinition(preview.definition), input.workflow, preview.summary, target, preview);
-    }
+    if (output && typeof output === "object" && "actions" in output)
+      return actionProposal(output, input.workflow, "modify", target);
     let candidate;
     if (Array.isArray(output))
       candidate = applyJsonPatch(input.workflow, output);
@@ -5941,6 +5956,9 @@ if (process.argv[1] && resolve2(process.argv[1]) === resolve2(new URL(import.met
 function service(ctx, name2) {
   return typeof ctx.get === "function" ? ctx.get(name2) : ctx[name2];
 }
+function needsSession(provider) {
+  return typeof provider === "string" && provider.startsWith("acp-");
+}
 function createDshModelAdapter(ctx, { dynamic = false } = {}) {
   if (!dynamic && typeof service(ctx, "llm")?.stream !== "function") return void 0;
   return {
@@ -5957,6 +5975,8 @@ function createDshModelAdapter(ctx, { dynamic = false } = {}) {
       } = request.input;
       const { signal } = request;
       signal?.throwIfAborted();
+      if (needsSession(provider))
+        throw new Error("\u6B64\u6A21\u578B\u9700\u8981 DSH \u4F1A\u8BDD\u3002\u8BF7\u4ECE\u4F1A\u8BDD\u7684\u300C\u5DE5\u4F5C\u6D41\u300D\u89C6\u56FE\u4F7F\u7528 Agent Bridge\u3002");
       if (typeof model2 !== "string" || model2.length === 0) throw new Error("A model id is required");
       if (typeof userPrompt !== "string") throw new Error("A user prompt is required");
       const options2 = {
@@ -6012,12 +6032,18 @@ async function selectModel(ctx, signal) {
   if (typeof llm?.stream !== "function" || typeof llm.listProviders !== "function") return void 0;
   const preferredProvider = process.env.DSH_WORKFLOW_PROVIDER;
   const preferredModel = process.env.DSH_WORKFLOW_MODEL;
-  for (const { id: provider } of llm.listProviders()) {
+  const providers = llm.listProviders().filter(({ id }) => !needsSession(id));
+  const selected = !preferredProvider && !preferredModel ? service(ctx, "agentDefaultModel")?.currentSelection?.() : void 0;
+  if (selected?.provider)
+    providers.sort((a, b) => Number(b.id === selected.provider) - Number(a.id === selected.provider));
+  for (const { id: provider } of providers) {
     if (preferredProvider && provider !== preferredProvider) continue;
     signal?.throwIfAborted();
     if (preferredModel) return { provider, model: preferredModel };
     try {
       const models = await llm.listModels(provider);
+      if (selected?.provider === provider && selected.model && models.some((entry) => entry.id === selected.model))
+        return { provider, model: selected.model };
       const model2 = models.find((entry) => typeof entry.id === "string" && entry.id)?.id;
       if (model2) return { provider, model: model2 };
     } catch {
@@ -6093,12 +6119,17 @@ function createDshCatalogServices(ctx, { directory } = {}) {
     async availability() {
       const live = directory?.available();
       const model2 = await selectModel(ctx);
-      return { models: !!model2, copilot: !!model2, agents: !!model2 && !!live?.agents, skills: !!model2 && !!live?.skills };
+      return {
+        models: !!model2,
+        copilot: !!model2,
+        agents: !!model2 && !!live?.agents,
+        skills: !!model2 && !!live?.skills
+      };
     },
     async listModels() {
       const llm = service(ctx, "llm");
       if (typeof llm?.listProviders !== "function") return [];
-      const providers = llm.listProviders();
+      const providers = llm.listProviders().filter(({ id }) => !needsSession(id));
       const groups = await Promise.all(
         providers.map(async (provider) => {
           try {

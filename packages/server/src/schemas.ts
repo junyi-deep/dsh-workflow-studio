@@ -93,13 +93,21 @@ export const schedulePatchSchema = scheduleCreateInputSchema
   })
   .partial()
 export const copilotGenerateSchema = copilotInputSchema
+const proposalTarget = {
+  workflowId: z.string().uuid().optional(),
+  expectedVersion: expectedVersion.optional(),
+}
 export const copilotModifySchema = copilotInputSchema
-  .extend({
-    workflow: workflowDefinitionSchema,
-    workflowId: z.string().uuid().optional(),
-    expectedVersion: expectedVersion.optional(),
-  })
+  .extend({ workflow: workflowDefinitionSchema, ...proposalTarget })
   .refine((value) => Boolean(value.workflowId) === Boolean(value.expectedVersion), '工作流 ID 与基础版本必须同时提供')
+export const copilotReviewSchema = z
+  .strictObject({ output: z.unknown(), workflow: workflowDefinitionSchema.optional(), ...proposalTarget })
+  .refine(
+    ({ workflow, workflowId, expectedVersion }) =>
+      (workflowId === undefined && expectedVersion === undefined) ||
+      (workflow !== undefined && workflowId !== undefined && expectedVersion !== undefined),
+    '指定修改目标时需要同时提供基础工作流、工作流 ID 和基础版本',
+  )
 export const copilotApplySchema = z.object({
   confirmToken: z.string().min(32).max(256),
   draftOnly: z.boolean().optional(),

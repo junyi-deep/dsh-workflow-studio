@@ -2,9 +2,11 @@
 
 在 DeepSeek Harness 中设计、运行和排查自动化工作流。设计器、执行中心和浏览器录制也可以在本机独立使用。
 
-![真实工作流设计器，示例使用数组循环、模板与完成分支](docs/images/designer.png)
+![真实工作流设计器，示例使用并行分支、模板和汇合节点](docs/images/designer.png)
 
 ## 安装到 DSH
+
+[下载正式版本与 SHA-256 校验文件](https://github.com/junyi-deep/dsh-workflow-studio/releases/latest) · [安装指定版本](docs/INSTALLATION.md#安装指定版本)
 
 插件支持 DSH 核心 `0.3.*`，包含该系列的预发布版。DSH Tauri 的桌面应用版本号与内置核心版本号相互独立。可通过桌面应用提供的 `dsh --version` 查询核心版本。
 
@@ -15,6 +17,10 @@ https://github.com/junyi-deep/dsh-workflow-studio
 ```
 
 看到「已安装」后点击「立即启用」，然后打开左侧栏的 **Workflow Studio**。如果已关闭安装窗口，可在「已安装插件」中打开 `dsh-workflow-studio` 的开关。工作台使用 DSH 全局面板，点「展开工作台」可临时使用整个窗口。「还原」会保留当前画布和运行结果。
+
+工作台跟随 DSH 的配色和字体。双击画布快速添加节点，拖线到空白处可续接下一步，双击连线可插入节点。底部工具栏提供自动布局、小地图和流光开关。
+
+也可以从已有 DSH 会话的「工作流」标签进入。使用 [Copilot 的会话模式](docs/COPILOT.md) 可将需求填入 DSH 草稿，手动交给当前会话的 Claude Code、Codex 等模型处理，再粘贴提案并审阅差异。
 
 使用命令行安装到 DSH Tauri 时，选择桌面应用实际使用的 `tauri` 配置。
 
@@ -49,7 +55,7 @@ dsh --profile web
 | 手动、Cron、间隔、文件、事件与 Webhook 触发 | 保存后按版本显式启用，手动运行无需启用 |
 | HTTP、数据转换、文件与 SQLite 节点 | 本机服务，文件访问限制在数据目录下的 `triggers` |
 | 浏览器录制、回放、截图和步骤插入 | 独立 Playwright Chromium，需要本机浏览器二进制文件 |
-| 模型、AI 判断、Copilot | DSH 配置可用的模型提供方 |
+| 模型、AI 判断、Copilot 直连 | DSH 配置可用的模型提供方 |
 | Agent 与 Skill | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
 | 加密凭据与跨进程恢复敏感输入 | 启动前提供稳定的 `DSH_WORKFLOW_MASTER_KEY` |
 | JavaScript、TypeScript、Python | 显式开启 Docker 沙箱并准备两张本地镜像 |

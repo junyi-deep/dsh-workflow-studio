@@ -22,12 +22,13 @@ export function mount(
       getWorker: (_, label) => (label === 'json' ? new JsonWorker() : new EditorWorker()),
     }
   }
+  const theme = () => (document.documentElement.dataset.theme === 'dark' ? 'vs-dark' : 'vs')
   const instance = editor.create(host, {
     language,
     value,
     ariaLabel: title + ' 高级编辑器',
     automaticLayout: true,
-    theme: document.documentElement.dataset.theme === 'dark' ? 'vs-dark' : 'vs',
+    theme: theme(),
     minimap: { enabled: false },
     wordWrap: 'on',
     fontSize: 14,
@@ -40,6 +41,9 @@ export function mount(
     padding: { top: 10, bottom: 10 },
     stickyScroll: { enabled: false },
   })
+  // Keep the open model, selection and undo history when DSH changes mode.
+  const themeObserver = new MutationObserver(() => editor.setTheme(theme()))
+  themeObserver.observe(document.documentElement, { attributeFilter: ['data-theme'] })
   const listener = instance.onDidChangeModelContent(() => change(instance.getValue()))
   instance.focus()
   return {
@@ -49,6 +53,7 @@ export function mount(
       instance.focus()
     },
     dispose() {
+      themeObserver.disconnect()
       listener.dispose()
       instance.dispose()
     },

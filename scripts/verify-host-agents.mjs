@@ -8,7 +8,7 @@ import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const cli = resolve(process.env.DSH_TEST_CLI ?? resolve(root, '.verification/production/cli'))
@@ -36,6 +36,78 @@ const env = {
   DSH_TEST_LLM_MODULE_URL: pathToFileURL(modulePath).href,
 }
 const options = { cwd: runDir, env }
+
+// This runs only after the disposable profile reports a single studio-fixture
+// provider. The two short setup messages go to the fixture. Never send a draft.
+async function verifyConversation(page) {
+  await page.setViewportSize({ width: 1590, height: 1030 })
+  const notice = page.getByRole('button', { name: /^(Continue|继续)$/ }).first()
+  if (await notice.waitFor({ timeout: 4500 }).then(() => true, () => false)) {
+    await notice.click()
+    await notice.waitFor({ state: 'hidden' })
+  }
+  const account = page.getByText(/^(Get started|开始使用)$/).first()
+  if (await account.waitFor({ timeout: 4000 }).then(() => true, () => false)) {
+    await page.keyboard.press('Escape')
+    await account.waitFor({ state: 'hidden' })
+  }
+
+  const editor = page.locator('[contenteditable=true][role=textbox]')
+  const tab = page.getByRole('tab', { name: '工作流', exact: true })
+  const frame = page.locator('iframe[name="dsh-workflow-studio:session"]')
+  const studio = frame.contentFrame()
+  const openCopilot = () => studio.getByRole('link', { name: 'AI Copilot', exact: true }).click()
+  const fill = async (prompt) => {
+    await studio.getByLabel('描述工作流需求').fill(prompt)
+    await studio.getByRole('button', { name: '填入当前会话' }).click()
+  }
+  async function start(seed, prompt) {
+    await expect(editor).toHaveText('')
+    await expect(page.getByRole('button', { name: /Isolated test model/ })).toBeVisible()
+    await editor.fill(seed)
+    await page.getByRole('button', { name: /^(Send message|发送消息)$/ }).click()
+    await tab.click()
+    await openCopilot()
+    await fill(prompt)
+    await expect(editor).toContainText(prompt)
+    await expect(editor).toBeFocused()
+    return editor.innerText()
+  }
+  const first = await start('Studio offline demo', '整理日报，自动检查遗漏。')
+  await fill('这条不能覆盖已有草稿')
+  await expect(studio.getByRole('alert')).toContainText('请先处理原草稿')
+  assert.equal(await editor.innerText(), first)
+  await page.getByRole('tab', { name: /^(Chat|对话|聊天)$/ }).click()
+  await frame.waitFor({ state: 'detached' })
+  assert.equal(await editor.innerText(), first)
+  await page.getByRole('button', { name: /^(New session|新建会话)$/i }).last().click()
+  const second = await start('Second isolated conversation', '另一个工作流')
+  const sessions = page.getByRole('treeitem', { name: /OFFLINE_MODEL_OK/ })
+  await expect(sessions).toHaveCount(2)
+  await sessions.last().click()
+  await expect(editor).toContainText('整理日报')
+  assert.equal(await editor.innerText(), first)
+  await tab.click()
+  const previous = await frame.elementHandle()
+  await sessions.first().click()
+  await expect(editor).toContainText('另一个工作流')
+  assert.equal(await editor.innerText(), second)
+  await previous.waitForElementState('hidden')
+  await openCopilot()
+  await studio.getByRole('button', { name: '粘贴提案' }).click()
+  const definition = {
+    name: '每日汇总',
+    nodes: [{ id: 'start', name: '开始', type: 'manual-trigger', position: { x: 0, y: 0 } }],
+    edges: [],
+  }
+  const actions = [{ tool: 'create_workflow', definition }, { tool: 'validate_workflow' }]
+  await studio.getByLabel('会话提案 JSON').fill(JSON.stringify({ actions }))
+  await studio.getByRole('button', { name: '校验提案' }).click()
+  await expect(studio.getByRole('heading', { name: '每日汇总 · 1 个节点' })).toBeVisible()
+  await studio.getByRole('button', { name: '取消提案' }).click()
+  assert.equal(await editor.innerText(), second)
+  console.log('Native conversation view, protected drafts, session switching and local review passed.')
+}
 
 async function verify(browser, offlineModel) {
   const reservation = createServer()
@@ -121,6 +193,7 @@ async function verify(browser, offlineModel) {
     const explanation = await post('copilot/explain', { workflow: applied.definition })
     assert.equal(explanation.explanation, 'OFFLINE_MODEL_OK')
     console.log('Copilot generate, apply and explain passed with the isolated provider.')
+    await verifyConversation(page)
   } finally {
     await page.close()
     if (child.exitCode === null && child.signalCode === null) {

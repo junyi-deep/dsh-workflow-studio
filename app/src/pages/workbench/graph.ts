@@ -226,22 +226,50 @@ export function autoArrange(doc: Drawing): Drawing {
       if (!incoming.get(target)) roots.push(target)
     }
   }
-  const heights = doc.nodes.map((n) => Math.max(142, ports(n.data.node).length * 22 + 75))
-  const totals = new Map<number, number>()
-  const slots = doc.nodes.map((n, i) => {
-    const level = levels.get(n.id) ?? 0
-    const offset = totals.get(level) ?? 0
-    totals.set(level, offset + heights[i])
-    return { level, offset }
-  })
-  const height = Math.max(0, ...totals.values())
-  return {
-    ...doc,
-    nodes: doc.nodes.map((n, i) => {
-      const { level, offset } = slots[i]
-      return { ...n, position: { x: 80 + level * 286, y: 60 + (height - totals.get(level)!) / 2 + offset } }
-    }),
+  // Keep siblings in port order. At joins use the mean of incoming rows
+  // so branches need not cross when a workflow is imported in reverse order.
+  const rows = new Map<string, number>()
+  const incomingEdges = new Map<string, Edge[]>()
+  const columns = new Map<number, GraphNode[]>()
+  const outputs = new Map(doc.nodes.map((n) => [n.id, ports(n.data.node)]))
+  for (const edge of doc.edges) {
+    if (edge.targetHandle === 'next') continue
+    const links = incomingEdges.get(edge.target) ?? []
+    links.push(edge)
+    incomingEdges.set(edge.target, links)
   }
+  for (const node of doc.nodes) {
+    const level = levels.get(node.id) ?? 0
+    const column = columns.get(level) ?? []
+    column.push(node)
+    columns.set(level, column)
+  }
+  const positions = new Map<string, { x: number; y: number }>()
+  const gap = 76
+  const height = (column: GraphNode[]) => column.reduce((sum, n) => sum + cardSize(n.data.node).height + gap, 0)
+  const maxHeight = Math.max(0, ...Array.from(columns.values(), height))
+  for (const [level, column] of [...columns].sort(([a], [b]) => a - b)) {
+    const score = (node: GraphNode) => {
+      const inputs = incomingEdges.get(node.id) ?? []
+      if (!level || !inputs.length) return node.position.y
+      return (
+        inputs.reduce((sum, edge) => {
+          const names = outputs.get(edge.source) ?? []
+          const port = names.indexOf(edge.sourceHandle ?? 'default')
+          return sum + (rows.get(edge.source) ?? 0) + (port - (names.length - 1) / 2) * 2
+        }, 0) / inputs.length
+      )
+    }
+    column.sort((a, b) => score(a) - score(b) || a.position.y - b.position.y)
+    let top = 60 + (maxHeight - height(column)) / 2
+    for (const n of column) {
+      const h = cardSize(n.data.node).height
+      positions.set(n.id, { x: 80 + level * 286, y: top })
+      rows.set(n.id, top + h / 2)
+      top += h + gap
+    }
+  }
+  return { ...doc, nodes: doc.nodes.map((n) => ({ ...n, position: positions.get(n.id)! })) }
 }
 
 export function inspectDrawing(doc: Drawing, catalog: NodeDefinition[]): Issue[] {

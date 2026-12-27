@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   addEdge,
+  SelectionMode,
+  type XYPosition,
   applyEdgeChanges,
   applyNodeChanges,
   ReactFlow,
@@ -39,8 +41,8 @@ import { useApiData } from '@/hooks/use-api'
 import { api, downloadText, jsonBody, readTextFile } from '@/lib/api'
 import { redactDefinition } from '@/lib/workflow'
 import type { NodeDefinition, WorkflowNode, WorkflowRecord, WorkflowRun } from '@/lib/types'
-import { graphNodeTypes } from './workbench/nodeTypes'
-import { CanvasTools, PropertiesToggle } from './workbench/GraphView'
+import { graphNodeTypes, graphEdgeTypes } from './workbench/nodeTypes'
+import { CanvasTools, ConnectionPreview, PropertiesToggle } from './workbench/GraphView'
 import { Choice, NodeSettings, Palette, WorkflowSettings } from './workbench/NodeSettings'
 import { RunDialog, type RunInput } from './workbench/RunDialog'
 import {
@@ -49,7 +51,7 @@ import {
   checkConnection,
   drawing,
   inspectDrawing,
-  names,
+  cardSize,
   parseDefinition,
   ports,
   toEdge,
@@ -58,13 +60,12 @@ import {
   type Inspection,
   type Definition,
 } from './workbench/graph'
+import { QuickInsert } from './workbench/QuickInsert'
+import { copySelection, insertNode, nextId, pasteSelection, type Placement } from './workbench/insert'
 import { draftKey, problem, putDraft, useDocument } from './workbench/editor'
 
 const CopilotPanel = lazy(() => import('./Copilot').then((module) => ({ default: module.CopilotPanel })))
 
-function nextId(type: string) {
-  return type.replace(/[^a-zA-Z0-9]/g, '_') + '_' + crypto.randomUUID().slice(0, 8)
-}
 const clearSelection = <T extends { selected?: boolean }>(item: T) =>
   item.selected ? { ...item, selected: false } : item
 
@@ -94,6 +95,11 @@ function Editor({
   const [checking, setChecking] = useState(false)
   const [report, setReport] = useState<{ revision: number; data: Inspection }>()
   const host = useRef<HTMLDivElement>(null)
+  const stage = useRef<HTMLElement>(null)
+  const [placement, setPlacement] = useState<Placement>()
+  const [dragging, setDragging] = useState<NodeChange<GraphNode>[]>([])
+  const reconnecting = useRef<string | null>(null)
+  const clipboard = useRef<{ clip: ReturnType<typeof copySelection>; step: number } | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const selection = nodes.filter((n) => n.selected)
   const selected = selection.length === 1 ? selection[0] : undefined
@@ -102,12 +108,15 @@ function Editor({
   const definition = useMemo(() => asDefinition(doc), [doc])
   const issues = useMemo(() => inspectDrawing(doc, catalog), [doc, catalog])
   const currentIssues = report?.revision === revision ? report.data.errors : issues
-  const badIds = new Set(currentIssues.map((issue) => issue.nodeId))
-  const categories = new Map(catalog.map((item) => [item.type, item.category]))
-  const displayNodes = nodes.map((n) => ({
-    ...n,
-    data: { ...n.data, category: categories.get(n.data.node.type), invalid: badIds.has(n.id) },
-  }))
+  const marked = useMemo(() => {
+    const badIds = new Set(currentIssues.map((issue) => issue.nodeId))
+    const categories = new Map(catalog.map((item) => [item.type, item.category]))
+    return nodes.map((n) => ({
+      ...n,
+      data: { ...n.data, category: categories.get(n.data.node.type), invalid: badIds.has(n.id) },
+    }))
+  }, [nodes, catalog, currentIssues])
+  const displayNodes = dragging.length ? applyNodeChanges(dragging, marked) : marked
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -128,6 +137,7 @@ function Editor({
     !recovered &&
     !error &&
     !saving &&
+    !dragging.length &&
     !preview &&
     !issues.length &&
     !editor.localError &&
@@ -154,37 +164,47 @@ function Editor({
     )
     openProperties()
     const item = nodes.find((n) => n.id === id)
-    if (item) void graph.setCenter(item.position.x + 90, item.position.y + 36, { zoom: 1, duration: 150 })
+    if (item) {
+      const size = cardSize(item.data.node)
+      void graph.setCenter(item.position.x + size.width / 2, item.position.y + size.height / 2, {
+        zoom: 1,
+        duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160,
+      })
+    }
   }
 
-  function add(item: NodeDefinition, point?: { x: number; y: number }) {
+  function center() {
+    const bounds = stage.current!.getBoundingClientRect()
+    return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
+  }
+
+  function pick(screen: XYPosition, from?: Placement['from'], split?: Edge) {
+    if (locked) return
+    const at = graph.screenToFlowPosition(screen)
+    const point = {
+      x: Math.round((at.x - (from && !split ? 0 : 93)) / 12) * 12,
+      y: Math.round((at.y - 34) / 12) * 12,
+    }
+    setPlacement({ point, screen, from, split })
+  }
+
+  function splitEdge(edge: Edge, screen = center()) {
+    pick(screen, { source: edge.source, sourceHandle: edge.sourceHandle ?? 'default' }, edge)
+  }
+
+  function add(item: NodeDefinition, where?: Placement) {
     if (!item.available || locked) {
       toast.info('请先解锁画布或检查节点可用性')
       return
     }
-    const position = point ?? {
+    const point = {
       x: Math.max(-210, ...nodes.map((n) => n.position.x)) + 270,
       y: nodes.at(-1)?.position.y ?? 100,
     }
-    const node: WorkflowNode = {
-      id: nextId(item.type),
-      name: names[item.type] || item.name,
-      type: item.type,
-      position,
-      config: structuredClone(item.defaultConfig),
-      timeoutMs: 30000,
-      retry: { maxAttempts: 1, delayMs: 0, backoff: 'fixed' },
-      onError: 'fail',
-      risk: item.risk,
-    }
-    update((current) => ({
-      ...current,
-      nodes: [
-        ...current.nodes.map(clearSelection),
-        { id: node.id, data: { node }, type: 'workflow', position, selected: true },
-      ],
-      edges: current.edges.map(clearSelection),
-    }))
+    const destination = where ?? { point, screen: center() }
+    const ids = [nextId(item.type), nextId('edge')]
+    update((current) => insertNode(current, item, destination, ids))
+    setPlacement(undefined)
     if (compact) {
       showPalette(false)
       showPanel(null)
@@ -193,27 +213,7 @@ function Editor({
 
   function duplicate() {
     if (!selection.length || locked) return
-    const ids = new Map(selection.map((item) => [item.id, nextId(item.data.node.type)]))
-    const copies = selection.map((item) => {
-      const id = ids.get(item.id)!
-      const position = { x: item.position.x + 32, y: item.position.y + 96 }
-      const node = { ...structuredClone(item.data.node), id, name: item.data.node.name + ' 副本', position }
-      return { ...item, id, position, data: { node }, selected: true }
-    })
-    const copiedEdges = edges
-      .filter((e) => ids.has(e.source) && ids.has(e.target))
-      .map((e) => ({
-        ...e,
-        id: nextId('edge'),
-        source: ids.get(e.source)!,
-        target: ids.get(e.target)!,
-        selected: false,
-      }))
-    update((current) => ({
-      ...current,
-      nodes: [...current.nodes.map(clearSelection), ...copies],
-      edges: [...current.edges.map(clearSelection), ...copiedEdges],
-    }))
+    update(pasteSelection(copySelection(selection, edges, doc.fields), 1))
   }
 
   function remove() {
@@ -230,29 +230,57 @@ function Editor({
 
   const changeNodes = useCallback(
     (changes: NodeChange<GraphNode>[]) => {
-      const moves = changes.filter((c) => c.type === 'position' && c.position)
+      const moves = changes.filter((c) => c.type === 'position')
+      // A gesture is one edit. Don't serialize, validate or persist each pointer frame.
+      if (moves.some((c) => c.dragging) && !locked) {
+        setDragging(moves)
+        changes = changes.filter((c) => c.type !== 'position')
+      } else if (moves.length) setDragging([])
+      if (locked) changes = changes.filter((c) => c.type === 'select' || c.type === 'dimensions')
+      if (!changes.length) return
       update(
         (current) => ({ ...current, nodes: applyNodeChanges(changes, current.nodes) }),
-        moves.length ? 'drag' : 'view',
+        changes.some((c) => c.type === 'position' && c.position) ? undefined : 'view',
       )
     },
-    [update],
+    [update, locked],
   )
 
-  function connect(link: Connection) {
-    const message = checkConnection(link, nodes, catalog)
+  function connectionError(link: Connection, ignore?: string | null) {
+    if (
+      edges.some(
+        (e) =>
+          e.id !== ignore &&
+          e.source === link.source &&
+          e.target === link.target &&
+          (e.sourceHandle ?? 'default') === (link.sourceHandle ?? 'default') &&
+          (e.targetHandle ?? 'default') === (link.targetHandle ?? 'default'),
+      )
+    )
+      return '这两个端口已连接'
+    return checkConnection(link, nodes, catalog)
+  }
+
+  function connect(link: Connection, old?: Edge) {
+    if (locked) return
+    const message = connectionError(link, old?.id)
     if (message) {
       toast.error(message)
       return
     }
-    if (locked) return
     const item = toEdge({
       ...link,
       sourceHandle: link.sourceHandle ?? 'default',
       targetHandle: link.targetHandle ?? 'default',
-      id: nextId('edge'),
+      id: old?.id ?? nextId('edge'),
+      condition: typeof old?.label === 'string' ? old.label : undefined,
     })
-    update((current) => ({ ...current, edges: addEdge(item, current.edges) }))
+    update((current) => ({
+      ...current,
+      edges: old
+        ? current.edges.map((e) => (e.id === old.id ? { ...item, selected: e.selected } : e))
+        : addEdge(item, current.edges),
+    }))
   }
 
   async function importFile(source?: File) {
@@ -337,7 +365,55 @@ function Editor({
         void save()
         return
       }
-      if ((event.target as HTMLElement).closest('input, textarea, [contenteditable=true], [role=combobox]')) return
+      if (
+        (event.target as HTMLElement).closest(
+          'input, textarea, select, [contenteditable=true], [role=combobox], [role=menu], [role=listbox], .graph-assistant',
+        )
+      )
+        return
+      if (event.altKey || dragging.length) return
+      if (command && key === 'a') {
+        event.preventDefault()
+        update(
+          (current) => ({
+            ...current,
+            nodes: current.nodes.map((n) => ({ ...n, selected: true })),
+            edges: current.edges.map(clearSelection),
+          }),
+          'view',
+        )
+        showPanel(null)
+        return
+      }
+      if (command && key === 'c' && selection.length && !window.getSelection()?.toString()) {
+        event.preventDefault()
+        clipboard.current = { clip: copySelection(selection, edges, doc.fields), step: 0 }
+        toast.success('已复制 ' + selection.length + ' 个节点，可在当前画布粘贴')
+        return
+      }
+      if (key === 'escape') {
+        showPanel(null)
+        if (compact) showPalette(false)
+        update(
+          (current) => ({
+            ...current,
+            nodes: current.nodes.map(clearSelection),
+            edges: current.edges.map(clearSelection),
+          }),
+          'view',
+        )
+      }
+      if (locked) return
+      if (!command && key === 'a' && !event.repeat) {
+        event.preventDefault()
+        pick(center())
+        return
+      }
+      if (command && key === 'v' && clipboard.current) {
+        event.preventDefault()
+        update(pasteSelection(clipboard.current.clip, ++clipboard.current.step))
+        return
+      }
       if (command && key === 'z') {
         event.preventDefault()
         if (event.shiftKey) editor.redo()
@@ -354,10 +430,6 @@ function Editor({
       if (['delete', 'backspace'].includes(key)) {
         event.preventDefault()
         remove()
-      }
-      if (key === 'escape') {
-        showPanel(null)
-        if (compact) showPalette(false)
       }
     }
     window.addEventListener('keydown', handler)
@@ -403,7 +475,7 @@ function Editor({
             size="icon-sm"
             label="撤销"
             tooltip="撤销上次修改（⌘/Ctrl Z）"
-            disabled={!state.past.length}
+            disabled={locked || !state.past.length}
             onClick={editor.undo}
           >
             <Undo2 aria-hidden />
@@ -413,7 +485,7 @@ function Editor({
             size="icon-sm"
             label="重做"
             tooltip="恢复撤销的修改（⌘/Ctrl Shift Z）"
-            disabled={!state.future.length}
+            disabled={locked || !state.future.length}
             onClick={editor.redo}
           >
             <Redo2 aria-hidden />
@@ -571,11 +643,20 @@ function Editor({
           />
         )}
         {palette && <Palette catalog={catalog} add={add} error={catalogError} close={() => showPalette(false)} />}
-        <section className="graph-stage" aria-label="工作流无限画布">
+        <section
+          className="graph-stage"
+          aria-label="工作流无限画布"
+          ref={stage}
+          onDoubleClick={(event) => {
+            if ((event.target as Element).closest('.react-flow__pane'))
+              pick({ x: event.clientX, y: event.clientY })
+          }}
+        >
           <ReactFlow<GraphNode, Edge>
             nodes={displayNodes}
             edges={edges}
             nodeTypes={graphNodeTypes}
+            edgeTypes={graphEdgeTypes}
             onNodesChange={changeNodes}
             onEdgesChange={(changes) =>
               update(
@@ -583,8 +664,57 @@ function Editor({
                 changes.some((c) => c.type === 'remove') ? undefined : 'view',
               )
             }
+            connectionLineComponent={ConnectionPreview}
             onConnect={connect}
-            onNodeClick={() => openProperties()}
+            isValidConnection={(link) =>
+              !locked &&
+              !connectionError(
+                { ...link, sourceHandle: link.sourceHandle ?? null, targetHandle: link.targetHandle ?? null },
+                reconnecting.current,
+              )
+            }
+            onConnectEnd={(event, state) => {
+              if (locked || reconnecting.current || state.isValid || !state.fromHandle || !state.fromNode) return
+              if (state.toHandle && state.toNode) {
+                const from = state.fromHandle.type === 'source' ? state.fromHandle : state.toHandle
+                const to = state.fromHandle.type === 'source' ? state.toHandle : state.fromHandle
+                const message = connectionError({
+                  source: from.nodeId,
+                  sourceHandle: from.id ?? null,
+                  target: to.nodeId,
+                  targetHandle: to.id ?? null,
+                })
+                if (message) toast.error(message)
+                return
+              }
+              const cursor = 'changedTouches' in event ? event.changedTouches[0] : event
+              if (
+                state.fromHandle.type !== 'source' ||
+                !cursor ||
+                !document.elementFromPoint(cursor.clientX, cursor.clientY)?.closest('.react-flow__pane')
+              )
+                return
+              pick(
+                { x: cursor.clientX, y: cursor.clientY },
+                { source: state.fromNode.id, sourceHandle: state.fromHandle.id ?? 'default' },
+              )
+            }}
+            onReconnectStart={(_, edge) => {
+              reconnecting.current = edge.id
+            }}
+            onReconnectEnd={() => {
+              reconnecting.current = null
+            }}
+            onReconnect={(old, link) => connect(link, old)}
+            onPaneContextMenu={(event) => {
+              if (locked) return
+              event.preventDefault()
+              pick({ x: event.clientX, y: event.clientY })
+            }}
+            onEdgeDoubleClick={(event, edge) => splitEdge(edge, { x: event.clientX, y: event.clientY })}
+            onNodeClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey && !event.shiftKey) openProperties()
+            }}
             onEdgeClick={() => openProperties()}
             onPaneClick={() => {
               if (panel !== 'copilot') showPanel(null)
@@ -593,7 +723,11 @@ function Editor({
               event.preventDefault()
               const type = event.dataTransfer.getData('application/dsh-node')
               const item = catalog.find((item) => item.type === type)
-              if (item) add(item, graph.screenToFlowPosition({ x: event.clientX - 90, y: event.clientY - 34 }))
+              if (item) {
+                const screen = { x: event.clientX, y: event.clientY }
+                const at = graph.screenToFlowPosition(screen)
+                add(item, { screen, point: { x: at.x - 93, y: at.y - 34 } })
+              }
             }}
             onDragOver={(event) => {
               event.preventDefault()
@@ -602,7 +736,10 @@ function Editor({
             onNodeDoubleClick={(_, item) => focusNode(item.id)}
             nodesDraggable={!locked}
             nodesConnectable={!locked}
-            edgesReconnectable={false}
+            edgesReconnectable={!locked}
+            reconnectRadius={9}
+            zoomOnDoubleClick={false}
+            selectionMode={SelectionMode.Partial}
             deleteKeyCode={null}
             multiSelectionKeyCode={['Meta', 'Control']}
             selectionKeyCode="Shift"
@@ -617,6 +754,7 @@ function Editor({
             <CanvasTools
               count={nodes.length}
               onArrange={() => {
+                if (locked) return
                 update(autoArrange)
                 refit((v) => v + 1)
               }}
@@ -626,6 +764,15 @@ function Editor({
               fitToken={fit}
             />
           </ReactFlow>
+          {placement && (
+            <QuickInsert
+              placement={placement}
+              nodes={nodes}
+              catalog={catalog}
+              insert={(item) => add(item, placement)}
+              close={() => setPlacement(undefined)}
+            />
+          )}
           <div className="graph-float">
             {!palette && (
               <ActionButton
@@ -643,7 +790,19 @@ function Editor({
                 节点库
               </ActionButton>
             )}
-            {(selection.length > 0 || edge) && (
+            {!locked && (
+              <ActionButton
+                label="快速添加节点"
+                tooltip="在画布中心添加节点（A）"
+                variant="outline"
+                className="graph-float-button"
+                size="icon-sm"
+                onClick={() => pick(center())}
+              >
+                <Plus aria-hidden />
+              </ActionButton>
+            )}
+            {(selection.length > 0 || selectedEdges.length > 0) && (
               <div className="graph-tools">
                 {selection.length > 0 && (
                   <ActionButton
@@ -794,6 +953,7 @@ function Editor({
                     <Textarea
                       className="graph-json"
                       aria-label="连线条件"
+                      disabled={locked}
                       placeholder="例如 input.status == 200"
                       value={String(edge.label ?? '')}
                       onChange={(e) => {
@@ -810,6 +970,17 @@ function Editor({
                       }}
                     />
                   </label>
+                  <ActionButton
+                    variant="outline"
+                    size="sm"
+                    label="插入节点"
+                    tooltip="保留连线条件，在两端之间插入节点"
+                    disabled={locked}
+                    onClick={() => splitEdge(edge)}
+                  >
+                    <Plus aria-hidden />
+                    插入节点
+                  </ActionButton>
                   <Button variant="outline" size="sm" disabled={locked} onClick={remove}>
                     删除连线
                   </Button>
@@ -826,7 +997,7 @@ function Editor({
           {nodes.length} 个节点 · {edges.length} 条连线
         </span>
         <span>{base?.enabled ? '自动触发已开启' : '自动触发已停用'}</span>
-        <span className="ml-auto hidden lg:block">拖动画布平移 · Shift + 拖动框选 · 滚轮缩放</span>
+        <span className="ml-auto hidden lg:block">双击添加 · 拖线到空白处续接 · Shift 拖动框选 · 滚轮缩放</span>
       </footer>
       {preview && (
         <RunDialog

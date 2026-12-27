@@ -1,11 +1,7 @@
 .graph-workspace {
-  --graph-line: #92a09d;
-  --graph-dots: #d0d9d6;
-  --graph-green: #08785f;
-  --graph-board: #f8faf9;
-  --graph-mask: #eef3f199;
-  --graph-subtle: #edf8f4;
-  --graph-shadow: 0 1px 3px #0e362212, 0 4px 14px #0e362208;
+  --graph-accent: var(--yi-brand, var(--yi-accent));
+  --graph-subtle: color-mix(in srgb, var(--graph-accent) 10%, var(--yi-panel));
+  --graph-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 4px 14px rgb(0 0 0 / 4%);
   container-type: inline-size;
   display: flex;
   flex-direction: column;
@@ -15,21 +11,13 @@
   overflow: hidden;
   background: var(--background);
 }
-[data-theme='dark'] .graph-workspace {
-  --graph-line: #869895;
-  --graph-dots: #394340;
-  --graph-board: #151b1a;
-  --graph-green: #50d9af;
-  --graph-subtle: #153930;
-  --graph-mask: #1b242690;
-}
 .graph-workspace .graph-primary,
 .graph-primary[data-slot] {
-  color: white;
-  background: #08785f;
+  color: var(--yi-on-accent);
+  background: var(--yi-accent);
 }
 .graph-workspace .graph-primary:hover {
-  background: #076b55;
+  background: color-mix(in srgb, var(--yi-accent) 86%, var(--yi-panel));
 }
 .graph-workspace [data-slot='button'] {
   font-size: 12px;
@@ -40,7 +28,7 @@
   height: 15px;
 }
 .graph-workspace [data-slot='button'][aria-pressed='true'] {
-  color: var(--graph-green);
+  color: var(--graph-accent);
   background: var(--graph-subtle);
 }
 .graph-bar,
@@ -67,7 +55,7 @@
   gap: 6px;
 }
 .graph-document > svg {
-  color: var(--graph-green);
+  color: var(--graph-accent);
   flex: none;
 }
 .graph-document .graph-name {
@@ -205,167 +193,6 @@
 .graph-library-item[draggable='true']:active {
   cursor: grabbing;
 }
-.graph-icon {
-  --tone: #098060;
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 10%, var(--card));
-}
-.graph-icon[data-kind='logic'] {
-  --tone: #7c50b8;
-}
-.graph-icon[data-kind='control'] {
-  --tone: #bb5c25;
-}
-.graph-icon[data-kind='data'] {
-  --tone: #2874c5;
-}
-.graph-icon[data-kind='browser'] {
-  --tone: #237b8c;
-}
-.graph-icon[data-kind='integration'] {
-  --tone: #345cd4;
-}
-.graph-icon[data-kind='ai'] {
-  --tone: #ad448d;
-}
-.graph-icon[data-kind='code'] {
-  --tone: #766748;
-}
-[data-theme='dark'] .graph-icon {
-  color: color-mix(in srgb, var(--tone) 55%, white);
-  background: color-mix(in srgb, var(--tone) 22%, var(--card));
-}
-.graph-icon svg {
-  width: 18px;
-  height: 18px;
-  stroke-width: 1.9;
-}
-.graph-library-item .graph-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-}
-.graph-stage {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-  background: var(--graph-board);
-}
-.graph-stage .react-flow {
-  --xy-edge-stroke: var(--graph-line);
-  --xy-edge-stroke-selected: var(--graph-green);
-  --xy-edge-stroke-width: 1.6;
-  --xy-minimap-background-color: var(--card);
-  background: var(--graph-board);
-}
-.graph-stage .react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--graph-green);
-  stroke-width: 2.5;
-}
-.graph-stage .react-flow__minimap {
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  box-shadow: var(--graph-shadow);
-  overflow: hidden;
-}
-.graph-stage .react-flow__panel {
-  margin: 14px;
-}
-.graph-stage .react-flow__attribution {
-  margin: 0 3px;
-  font-size: 8px;
-}
-.graph-card {
-  width: 186px;
-  background: var(--card);
-  color: var(--card-foreground);
-  position: relative;
-  border: 1px solid color-mix(in srgb, var(--graph-line) 50%, var(--card));
-  border-radius: 12px;
-  box-shadow: var(--graph-shadow);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-}
-.graph-card[data-selected='true'] {
-  border-color: var(--graph-green);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--graph-green) 16%, transparent);
-}
-.graph-card[data-invalid='true'],
-.graph-card[data-state='FAILED'] {
-  border-color: var(--yi-danger);
-}
-.graph-card[data-state='SUCCESS'] {
-  border-color: color-mix(in srgb, var(--graph-green) 65%, transparent);
-}
-.graph-card[data-state='SKIPPED'] {
-  opacity: 0.65;
-  border-style: dashed;
-}
-.graph-card:is([data-state='RUNNING'], [data-state='RETRYING'], [data-state='WAITING']) {
-  border-color: var(--yi-warning);
-}
-.graph-card:is([data-state='RUNNING'], [data-state='RETRYING']) {
-  animation: graph-processing 1.4s infinite;
-}
-@keyframes graph-processing {
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--yi-warning) 22%, transparent);
-  }
-}
-.graph-card[data-state='FAILED'] .graph-state {
-  color: var(--yi-danger);
-}
-.graph-card[data-state='SUCCESS'] .graph-state {
-  color: var(--graph-green);
-}
-.graph-done {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  position: absolute;
-  top: -5px;
-  right: -4px;
-  color: var(--graph-green);
-  background: var(--card);
-}
-.graph-card .react-flow__handle {
-  width: 11px;
-  height: 11px;
-  background: var(--card);
-  border: 2px solid var(--graph-line);
-}
-.graph-card .react-flow__handle:hover,
-.graph-card .react-flow__handle[data-output='true'] {
-  border-color: var(--graph-green);
-}
-.graph-card .react-flow__handle[data-output='false'],
-.graph-card .react-flow__handle[data-output='error'] {
-  border-color: var(--yi-danger);
-}
-.port-title {
-  pointer-events: none;
-  position: absolute;
-  right: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  font: 10px/1.1 system-ui;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-}
-.port-left {
-  left: 12px;
-  right: auto;
-  top: 13px;
-  font-size: 8px;
-}
 .graph-tools,
 .graph-float-button {
   background: var(--card);
@@ -404,7 +231,7 @@
   height: 46px;
   border-radius: 14px;
   margin-bottom: 12px;
-  color: var(--graph-green);
+  color: var(--graph-accent);
   border: 1px dashed currentColor;
   background: var(--graph-subtle);
 }
@@ -468,13 +295,13 @@
   border-bottom: 2px solid transparent;
 }
 .graph-tabs [data-slot='button'][aria-pressed='true'] {
-  border-color: var(--graph-green);
-  color: var(--graph-green);
+  border-color: var(--graph-accent);
+  color: var(--graph-accent);
 }
 .graph-shade {
   position: absolute;
   inset: 0;
-  background: #13251f38;
+  background: rgb(0 0 0 / 22%);
   z-index: 9;
 }
 @container (max-width: 859px) {

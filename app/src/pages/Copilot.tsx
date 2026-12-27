@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { WorkflowDiff } from '@/components/diff'
 import { ErrorState, PageLoading } from '@/components/page-state'
+import { inConversation } from '@/lib/session-draft'
+import { SessionComposer } from './SessionComposer'
 import { redactDefinition } from '@/lib/workflow'
 
 type Proposal = {
@@ -33,10 +35,11 @@ function cancel(p: Proposal) {
 }
 
 export function CopilotPanel({ definition, workflowId, version, onApply, onSaved }: Props) {
+  const [sessionMode, setSessionMode] = useState(inConversation)
   const [prompt, setPrompt] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [pending, setPending] = useState<Proposal | null>(null)
-  const [busy, setBusy] = useState<'thinking' | 'saving' | ''>('')
+  const [busy, setBusy] = useState<'thinking' | 'reviewing' | 'saving' | ''>('')
   const [error, setError] = useState('')
   const [edit, setEdit] = useState<Edit>()
   const [confirmUndo, setConfirmUndo] = useState(false)
@@ -122,6 +125,29 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
     } catch (e) {
       setError(controller.signal.aborted ? '已停止生成。' : (e as Error).message)
       if (!explain) setPrompt(input)
+    } finally {
+      setBusy('')
+    }
+  }
+  async function review(output: unknown) {
+    const original = JSON.stringify(definition ?? null)
+    setBusy('reviewing')
+    setError('')
+    try {
+      const response = await post<Proposal & { readOnly?: boolean }>('/copilot/review', {
+        output,
+        workflow: definition,
+        ...(definition ? { workflowId, expectedVersion: version } : {}),
+      })
+      if (!response.readOnly) {
+        if (pending) void cancel(pending)
+        base.current = original
+        setPending(response)
+      }
+      const text = response.readOnly
+        ? [response.summary, ...(response.plan ?? [])].join('\n')
+        : response.summary || '会话提案已通过校验，请检查变更。'
+      setTurns((current) => [...current, { role: 'assistant', text }])
     } finally {
       setBusy('')
     }
@@ -266,49 +292,83 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
         <div ref={last} />
       </div>
       <div className="composer">
-        {offline && (
-          <p className="notice">
-            {caps.error?.message ?? '未连接可用模型。请在 DSH 宿主中配置模型。'}{' '}
-            <Link className="text-link" to="/settings">
-              查看连接
-            </Link>
-          </p>
-        )}
-        <Textarea
-          aria-label="描述工作流需求"
-          placeholder="描述步骤、条件和预期结果…"
-          maxLength={16000}
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) void send()
-          }}
-        />
-        <div className="toolbar">
-          {definition && (
-            <Button variant="ghost" size="sm" disabled={disabled} onClick={() => void send(true)}>
-              <TextSearch />
-              解释流程
-            </Button>
-          )}
-          <span className="flex-1" />
-          {busy === 'thinking' ? (
-            <Button size="sm" variant="outline" onClick={() => abort.current?.abort()}>
-              <Square />
-              停止
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              data-tip="发送需求（⌘ / Ctrl + Enter）"
-              disabled={disabled || !prompt.trim()}
-              onClick={() => void send()}
-            >
-              <ArrowUp />
-              发送
-            </Button>
-          )}
+        <div className="mb-1 flex flex-wrap gap-1" role="group" aria-label="选择助手来源">
+          <Button
+            size="sm"
+            variant={sessionMode ? 'ghost' : 'secondary'}
+            aria-pressed={!sessionMode}
+            disabled={!!busy}
+            data-tip="通过 DSH 模型服务生成和校验提案，独立于会话"
+            onClick={() => setSessionMode(false)}
+          >
+            模型直连
+          </Button>
+          <Button
+            size="sm"
+            variant={sessionMode ? 'secondary' : 'ghost'}
+            aria-pressed={sessionMode}
+            disabled={!!busy}
+            data-tip="在 DSH 中手动发送，并粘贴返回的提案"
+            onClick={() => setSessionMode(true)}
+          >
+            {inConversation ? '当前会话' : 'DSH 会话'}
+          </Button>
         </div>
+        {sessionMode ? (
+          <SessionComposer
+            definition={definition}
+            prompt={prompt}
+            setPrompt={setPrompt}
+            review={review}
+            blocked={!!busy}
+          />
+        ) : (
+          <>
+            {offline && (
+              <p className="notice">
+                {caps.error?.message ?? '未连接可直调的模型。可切换到 DSH 会话。'}{' '}
+                <Link className="text-link" to="/settings">
+                  查看连接
+                </Link>
+              </p>
+            )}
+            <Textarea
+              aria-label="描述工作流需求"
+              placeholder="描述步骤、条件和预期结果…"
+              maxLength={16000}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) void send()
+              }}
+            />
+            <div className="toolbar">
+              {definition && (
+                <Button variant="ghost" size="sm" disabled={disabled} onClick={() => void send(true)}>
+                  <TextSearch />
+                  解释流程
+                </Button>
+              )}
+              <span className="flex-1" />
+              {busy === 'thinking' ? (
+                <Button size="sm" variant="outline" onClick={() => abort.current?.abort()}>
+                  <Square />
+                  停止
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  data-tip="发送需求（⌘ / Ctrl + Enter）"
+                  disabled={disabled || !prompt.trim()}
+                  onClick={() => void send()}
+                >
+                  <ArrowUp />
+                  发送
+                </Button>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </section>
   )
