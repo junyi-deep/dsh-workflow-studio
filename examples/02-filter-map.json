@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1.0",
+  "name": "Filter and map priorities",
+  "description": "Run with an array input such as [{\"priority\":4,\"title\":\"A\"},{\"priority\":2,\"title\":\"B\"}]. Keeps priority > 3 and extracts titles.",
+  "tags": ["filter", "map", "data"],
+  "category": "examples",
+  "favorite": false,
+  "exampleInput": [{ "priority": 5, "title": "Release workflow" }, { "priority": 2, "title": "Archive notes" }, { "priority": 4, "title": "Review credentials" }],
+  "nodes": [
+    { "id": "manual", "type": "manual-trigger", "name": "Array input", "position": { "x": 0, "y": 120 }, "config": {} },
+    { "id": "filter", "type": "filter", "name": "High priority", "position": { "x": 260, "y": 120 }, "config": { "condition": "item.priority > 3" } },
+    { "id": "map", "type": "map", "name": "Extract titles", "position": { "x": 520, "y": 120 }, "config": { "expression": "item.title" } },
+    { "id": "end", "type": "end", "name": "Result", "position": { "x": 780, "y": 120 }, "config": {} }
+  ],
+  "edges": [
+    { "id": "manual-filter", "source": "manual", "target": "filter" },
+    { "id": "filter-map", "source": "filter", "target": "map" },
+    { "id": "map-end", "source": "map", "target": "end" }
+  ]
+}

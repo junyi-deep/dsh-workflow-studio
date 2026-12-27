@@ -1,0 +1,107 @@
+{
+  "name": "dsh-workflow-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./plugin/index.js",
+  "exports": {
+    ".": "./plugin/index.js",
+    "./client": "./dsh/client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "slots",
+        "locale"
+      ],
+      "platform": "web"
+    }
+  },
+  "files": [
+    "dsh/client.js",
+    "plugin/index.js",
+    "plugin/ui/index.html",
+    "plugin/ui/THIRD-PARTY-NOTICES.md",
+    "plugin/ui/assets/*.js",
+    "plugin/ui/assets/*.css",
+    "schemas/workflow-v1.schema.json",
+    "examples/01-http-condition.json",
+    "examples/02-filter-map.json",
+    "examples/03-loop-items.json",
+    "examples/04-parallel-join.json",
+    "examples/05-csv-transform.json",
+    "docs/ARCHITECTURE.md",
+    "docs/COPILOT.md",
+    "docs/INSTALLATION.md",
+    "docs/NODE_SDK.md",
+    "docs/TECHNICAL_RESEARCH.md",
+    "docs/TEST_PLAN.md",
+    "docs/USER_GUIDE.md",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "CREDITS.md"
+  ],
+  "description": "AI-native deterministic workflow automation for DeepSeek Harness",
+  "license": "MIT",
+  "workspaces": [
+    "app",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.5.0",
+    "dsh": ">=0.3.0-rc.5 <0.4.0"
+  },
+  "scripts": {
+    "dev": "npm run build:runtime && node scripts/dev.mjs",
+    "build": "npm run build:runtime && npm run build -w dsh-workflow-studio-app && npm run bundle",
+    "test": "npm run test -w @dsh-workflow/shared && npm run test -w @dsh-workflow/core && npm run test -w @dsh-workflow/server && npm run test:dsh",
+    "test:dsh": "node --test tests/*.test.mjs",
+    "typecheck": "npm run typecheck -w @dsh-workflow/shared && npm run typecheck -w @dsh-workflow/core && npm run typecheck -w @dsh-workflow/server && npm run typecheck -w dsh-workflow-studio-app",
+    "lint": "npm run lint -w dsh-workflow-studio-app",
+    "test:examples": "node scripts/validate-examples.mjs && node scripts/run-examples.mjs",
+    "schema": "node scripts/generate-schema.mjs",
+    "package": "node scripts/package.mjs",
+    "build:runtime": "npm run build -w @dsh-workflow/shared && npm run build -w @dsh-workflow/core && npm run build -w @dsh-workflow/server",
+    "bundle": "node scripts/bundle.mjs",
+    "test:ui": "node scripts/verify-ui.mjs && node scripts/verify-workbench.mjs && node scripts/verify-auth-ui.mjs && node scripts/verify-retry-ui.mjs && node scripts/verify-screenshot-ui.mjs && node scripts/verify-recorder-ui.mjs && node scripts/verify-schedules-ui.mjs && node scripts/verify-library-ui.mjs && node scripts/verify-hosted-ui.mjs",
+    "test:package": "npm run package && node scripts/verify-package.mjs",
+    "test:sandbox": "node scripts/verify-sandbox.mjs",
+    "test:host": "node scripts/verify-host-agents.mjs",
+    "verify": "npm run build && npm run schema && npm run typecheck && npm run lint && npm test && npm run test:ui && npm run test:package"
+  },
+  "dependencies": {
+    "playwright": "1.66.1",
+    "jsep": "^1.4.0",
+    "zod": "^4.3.5",
+    "@fastify/cors": "^11.2.0",
+    "@fastify/websocket": "^11.2.0",
+    "fastify": "^5.7.4",
+    "cron-parser": "^5.4.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "tsx": "^4.21.0",
+    "esbuild": "^0.28.2",
+    "@playwright/test": "^1.66.1",
+    "prettier": "^3.6.2"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "workflow",
+    "automation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/junyi-deep/dsh-workflow-studio.git"
+  },
+  "homepage": "https://github.com/junyi-deep/dsh-workflow-studio#readme",
+  "bugs": {
+    "url": "https://github.com/junyi-deep/dsh-workflow-studio/issues"
+  }
+}

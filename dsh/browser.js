@@ -1,0 +1,1225 @@
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, realpath } from 'node:fs/promises'
+import { basename, dirname, resolve, sep } from 'node:path'
+import { generatePlaywrightScript, recordingToBrowserCommands } from '@dsh-workflow/core'
+
+const REDACTED = '[REDACTED]'
+const OPERATIONS = new Set([
+  'open',
+  'navigate',
+  'click',
+  'double-click',
+  'type',
+  'fill',
+  'select',
+  'check',
+  'wait',
+  'screenshot',
+  'extract-text',
+  'extract-elements',
+  'evaluate',
+  'scroll',
+  'upload-file',
+  'download-file',
+  'close-page',
+])
+const LOCATOR_KINDS = new Set(['getByRole', 'getByText', 'getByLabel', 'locator', 'getByPlaceholder'])
+const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const SENSITIVE_FIELD = /(pass(word)?|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key)/i
+
+export class BrowserSidecarError extends Error {
+  constructor(message, code = 'BROWSER_ERROR', details) {
+    super(message)
+    this.name = 'BrowserSidecarError'
+    this.code = code
+    if (details !== undefined) this.details = details
+  }
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function plainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function objectOption(value, name) {
+  if (value === undefined) return {}
+  if (!plainObject(value)) throw new BrowserSidecarError(`${name} must be an object`, 'INVALID_BROWSER_COMMAND')
+  return value
+}
+
+function checkedId(value, fallback, name) {
+  const id = value ?? fallback
+  if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
+    throw new BrowserSidecarError(
+      `${name} must contain only letters, numbers, dots, underscores or dashes`,
+      'INVALID_BROWSER_ID',
+    )
+  }
+  return id
+}
+
+function httpUrl(value) {
+  if (typeof value !== 'string' || value.length > 8192) {
+    throw new BrowserSidecarError('An HTTP(S) URL is required', 'INVALID_BROWSER_URL')
+  }
+  let parsed
+  try {
+    parsed = new URL(value)
+  } catch {
+    throw new BrowserSidecarError('Invalid browser URL', 'INVALID_BROWSER_URL')
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new BrowserSidecarError('Only HTTP(S) browser URLs are allowed', 'BROWSER_URL_BLOCKED')
+  }
+  if (parsed.username || parsed.password) {
+    throw new BrowserSidecarError('Credentials in browser URLs are not allowed', 'BROWSER_URL_BLOCKED')
+  }
+  return parsed.href
+}
+
+function visibleUrl(value) {
+  if (!value) return value
+  try {
+    const url = new URL(value)
+    for (const name of [...url.searchParams.keys()])
+      if (SENSITIVE_FIELD.test(name)) url.searchParams.set(name, REDACTED)
+    if (SENSITIVE_FIELD.test(url.hash)) url.hash = ''
+    return url.href
+  } catch {
+    return undefined
+  }
+}
+
+function abortReason(signal) {
+  return signal?.reason ?? new BrowserSidecarError('Browser operation was aborted', 'BROWSER_ABORTED')
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw abortReason(signal)
+}
+
+/** Playwright cannot reliably undo a click or interrupt every protocol call. The
+ * race stops waiting and reports cancellation, but an already dispatched remote
+ * side effect may still finish. Callers must treat timed-out actions as unknown. */
+async function controlled(action, signal, timeoutMs) {
+  throwIfAborted(signal)
+  let timer
+  let listener
+  const cancellation = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new BrowserSidecarError(`Browser operation timed out after ${timeoutMs} ms`, 'BROWSER_TIMEOUT')),
+      timeoutMs,
+    )
+    timer.unref?.()
+    if (signal) {
+      listener = () => reject(abortReason(signal))
+      signal.addEventListener('abort', listener, { once: true })
+    }
+  })
+  try {
+    return await Promise.race([Promise.resolve().then(action), cancellation])
+  } finally {
+    clearTimeout(timer)
+    if (signal && listener) signal.removeEventListener('abort', listener)
+  }
+}
+
+function serializable(value) {
+  if (value === undefined) return null
+  const seen = new WeakSet()
+  function visit(item) {
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return item
+    if (typeof item === 'number') return Number.isFinite(item) ? item : null
+    if (typeof item === 'bigint') return item.toString()
+    if (typeof item === 'undefined' || typeof item === 'function' || typeof item === 'symbol') return null
+    if (item instanceof Error)
+      return { name: item.name, message: item.message, ...(item.code ? { code: item.code } : {}) }
+    if (item instanceof Date) return item.toISOString()
+    if (typeof item !== 'object') return String(item)
+    if (seen.has(item))
+      throw new BrowserSidecarError(
+        'Browser returned a circular, non-serializable value',
+        'BROWSER_RESULT_NOT_SERIALIZABLE',
+      )
+    seen.add(item)
+    const result = Array.isArray(item)
+      ? item.map(visit)
+      : Object.fromEntries(Object.entries(item).map(([key, child]) => [key, visit(child)]))
+    seen.delete(item)
+    return result
+  }
+  return visit(value)
+}
+
+function timeoutFor(input, options) {
+  const timeout = input.timeoutMs ?? options.timeoutMs ?? 30_000
+  const maximum = options.maxTimeoutMs ?? 120_000
+  if (!Number.isFinite(timeout) || timeout <= 0 || timeout > maximum) {
+    throw new BrowserSidecarError(`timeoutMs must be between 1 and ${maximum}`, 'INVALID_BROWSER_TIMEOUT')
+  }
+  return Math.floor(timeout)
+}
+
+function locatorOptions(kind, options) {
+  const source = objectOption(options, 'locator.options')
+  const allowed =
+    kind === 'getByRole'
+      ? ['name', 'exact', 'checked', 'disabled', 'expanded', 'includeHidden', 'level', 'pressed', 'selected']
+      : kind === 'locator'
+        ? ['hasText', 'hasNotText', 'visible']
+        : ['exact']
+  return Object.fromEntries(
+    allowed.filter((key) => source[key] !== undefined).map((key) => [key, serializable(source[key])]),
+  )
+}
+
+function makeLocator(page, descriptor) {
+  if (
+    !plainObject(descriptor) ||
+    !LOCATOR_KINDS.has(descriptor.kind) ||
+    typeof descriptor.value !== 'string' ||
+    !descriptor.value ||
+    descriptor.value.length > 4096
+  ) {
+    throw new BrowserSidecarError(
+      'A supported locator kind and non-empty value are required',
+      'INVALID_BROWSER_LOCATOR',
+    )
+  }
+  return page[descriptor.kind](descriptor.value, locatorOptions(descriptor.kind, descriptor.options))
+}
+
+function requiredLocator(page, input) {
+  if (!input.locator) throw new BrowserSidecarError(`${input.operation} requires a locator`, 'INVALID_BROWSER_COMMAND')
+  return makeLocator(page, input.locator)
+}
+
+function stringValue(value, name = 'value') {
+  if (typeof value !== 'string') throw new BrowserSidecarError(`${name} must be a string`, 'INVALID_BROWSER_COMMAND')
+  if (value.length > 1_000_000)
+    throw new BrowserSidecarError(`${name} exceeds the 1 MB limit`, 'INVALID_BROWSER_COMMAND')
+  return value
+}
+
+function pick(source, keys) {
+  return Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]))
+}
+
+function pathContained(base, candidate) {
+  return candidate === base || candidate.startsWith(`${base}${sep}`)
+}
+
+/** Every browser file read/write is rooted at dataDirectory. Absolute paths are
+ * accepted only when they remain inside that root. Existing symlinks are
+ * resolved before I/O; as with most filesystem APIs, a hostile concurrent
+ * symlink swap cannot be fully eliminated without OS-level sandboxing. */
+async function confinedPath(baseDirectory, requested, forWrite) {
+  if (typeof requested !== 'string' || !requested || requested.length > 4096 || requested.includes('\0')) {
+    throw new BrowserSidecarError('A non-empty artifact path is required', 'INVALID_ARTIFACT_PATH')
+  }
+  const base = resolve(baseDirectory)
+  await mkdir(base, { recursive: true })
+  const baseReal = await realpath(base)
+  const candidate = resolve(base, requested)
+  if (!pathContained(base, candidate)) {
+    throw new BrowserSidecarError('Path escapes the browser data directory', 'PATH_TRAVERSAL_BLOCKED')
+  }
+  if (!forWrite) {
+    let existing
+    try {
+      existing = await realpath(candidate)
+    } catch {
+      throw new BrowserSidecarError(`Browser artifact does not exist: ${requested}`, 'BROWSER_FILE_NOT_FOUND')
+    }
+    if (!pathContained(baseReal, existing)) {
+      throw new BrowserSidecarError(
+        'Path traverses a symlink outside the browser data directory',
+        'PATH_TRAVERSAL_BLOCKED',
+      )
+    }
+    return existing
+  }
+  let ancestor = dirname(candidate)
+  while (true) {
+    try {
+      await lstat(ancestor)
+      break
+    } catch {
+      const parent = dirname(ancestor)
+      if (parent === ancestor || !pathContained(base, ancestor)) {
+        throw new BrowserSidecarError('Artifact parent cannot be resolved safely', 'PATH_TRAVERSAL_BLOCKED')
+      }
+      ancestor = parent
+    }
+  }
+  const ancestorReal = await realpath(ancestor)
+  if (!pathContained(baseReal, ancestorReal)) {
+    throw new BrowserSidecarError(
+      'Path traverses a symlink outside the browser data directory',
+      'PATH_TRAVERSAL_BLOCKED',
+    )
+  }
+  await mkdir(dirname(candidate), { recursive: true })
+  const parentReal = await realpath(dirname(candidate))
+  if (!pathContained(baseReal, parentReal)) {
+    throw new BrowserSidecarError(
+      'Path traverses a symlink outside the browser data directory',
+      'PATH_TRAVERSAL_BLOCKED',
+    )
+  }
+  try {
+    const existing = await realpath(candidate)
+    if (!pathContained(baseReal, existing)) {
+      throw new BrowserSidecarError(
+        'Path traverses a symlink outside the browser data directory',
+        'PATH_TRAVERSAL_BLOCKED',
+      )
+    }
+  } catch (error) {
+    if (error instanceof BrowserSidecarError) throw error
+    // A new output file is expected not to exist yet.
+  }
+  return candidate
+}
+
+function recorderInitScript({ bindingName }) {
+  const send = (payload) => {
+    try {
+      const binding = window[bindingName]
+      if (typeof binding === 'function') Promise.resolve(binding(payload)).catch(() => {})
+    } catch {
+      /* Page scripts must not break when recording is unavailable. */
+    }
+  }
+  const sensitive = (element) => {
+    const text = [
+      element.type,
+      element.name,
+      element.id,
+      element.autocomplete,
+      ...Array.from(element.labels ?? [], (label) => label.textContent),
+    ].join(' ')
+    return (
+      element.type === 'password' ||
+      /(pass(word)?|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key|current-password|new-password)/i.test(
+        text,
+      )
+    )
+  }
+  const cssPath = (element) => {
+    const parts = []
+    let current = element
+    while (current && current.nodeType === 1 && parts.length < 6) {
+      const tag = current.tagName.toLowerCase()
+      if (current.id) {
+        parts.unshift(`#${CSS.escape(current.id)}`)
+        break
+      }
+      const siblings = Array.from(current.parentElement?.children ?? []).filter(
+        (item) => item.tagName === current.tagName,
+      )
+      parts.unshift(siblings.length > 1 ? `${tag}:nth-of-type(${siblings.indexOf(current) + 1})` : tag)
+      current = current.parentElement
+    }
+    return parts.join(' > ')
+  }
+  const locator = (element) => {
+    const labels = Array.from(element.labels ?? [])
+      .map((label) => label.textContent?.trim())
+      .filter(Boolean)
+    if (labels[0]) return { kind: 'getByLabel', value: labels[0], options: { exact: true } }
+    if (element.getAttribute('placeholder'))
+      return { kind: 'getByPlaceholder', value: element.getAttribute('placeholder'), options: { exact: true } }
+    const explicitRole = element.getAttribute('role')
+    const implicitRole = element.tagName === 'BUTTON' ? 'button' : element.tagName === 'A' ? 'link' : undefined
+    const role = explicitRole || implicitRole
+    const text = element.innerText?.trim().replace(/\s+/g, ' ').slice(0, 500)
+    if (role && text) return { kind: 'getByRole', value: role, options: { name: text, exact: true } }
+    if (element.id) return { kind: 'locator', value: `#${CSS.escape(element.id)}` }
+    if (text && ['click', 'double-click'].includes(element.__dshOperation))
+      return { kind: 'getByText', value: text, options: { exact: true } }
+    return { kind: 'locator', value: cssPath(element) }
+  }
+  const emit = (event, operation) => {
+    if (!event.isTrusted || !(event.target instanceof Element)) return
+    const element = event.target
+    if (operation === 'click') element.__dshOperation = 'click'
+    if (operation === 'double-click') element.__dshOperation = 'double-click'
+    const isSensitive = operation === 'fill' && sensitive(element)
+    let value
+    if (element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type)) value = element.checked
+    else if (element instanceof HTMLSelectElement && element.multiple)
+      value = Array.from(element.selectedOptions).map((option) => option.value)
+    else if (operation === 'fill' && 'value' in element)
+      value = isSensitive ? '[REDACTED]' : String(element.value).slice(0, 10000)
+    else if (operation === 'select') value = String(element.value)
+    send({
+      kind: 'interaction',
+      operation,
+      locator: locator(element),
+      value,
+      sensitive: isSensitive,
+      url: location.href,
+    })
+  }
+  const pending = new WeakMap()
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (event.button === 0 && event.detail < 2) emit(event, 'click')
+    },
+    true,
+  )
+  document.addEventListener('dblclick', (event) => emit(event, 'double-click'), true)
+  document.addEventListener(
+    'input',
+    (event) => {
+      if (!event.isTrusted || !(event.target instanceof Element)) return
+      clearTimeout(pending.get(event.target))
+      pending.set(
+        event.target,
+        setTimeout(() => {
+          pending.delete(event.target)
+          const operation =
+            event.target instanceof HTMLSelectElement
+              ? 'select'
+              : event.target instanceof HTMLInputElement && ['checkbox', 'radio'].includes(event.target.type)
+                ? 'check'
+                : 'fill'
+          emit(event, operation)
+        }, 250),
+      )
+    },
+    true,
+  )
+  document.addEventListener(
+    'change',
+    (event) => {
+      if (!event.isTrusted || !(event.target instanceof Element)) return
+      clearTimeout(pending.get(event.target))
+      pending.delete(event.target)
+      const operation =
+        event.target instanceof HTMLSelectElement
+          ? 'select'
+          : event.target instanceof HTMLInputElement && ['checkbox', 'radio'].includes(event.target.type)
+            ? 'check'
+            : 'fill'
+      emit(event, operation)
+    },
+    true,
+  )
+  let lastUrl = ''
+  const navigation = () => {
+    if (location.href === lastUrl || !/^https?:$/.test(location.protocol)) return
+    lastUrl = location.href
+    send({ kind: 'navigation', operation: 'navigate', url: location.href })
+  }
+  navigation()
+  addEventListener('popstate', navigation)
+  addEventListener('hashchange', navigation)
+  for (const method of ['pushState', 'replaceState']) {
+    const original = history[method]
+    history[method] = function (...args) {
+      const result = original.apply(this, args)
+      navigation()
+      return result
+    }
+  }
+}
+
+/**
+ * Independent Playwright sidecar. It does not register or emulate ctx.browserUse.
+ *
+ * Security/side effects: launching a browser executes local Chromium and browsing
+ * can mutate remote services. HTTP(S), including loopback/private hosts, is
+ * deliberately supported, so transport authentication remains the caller's job.
+ * Arbitrary page evaluation is disabled unless allowEvaluate === true. Screenshots,
+ * downloads and upload reads are confined to dataDirectory. Recorded secrets are
+ * never retained. Workflow session names are scoped to one run unless the
+ * operator explicitly grants sharing for a named session.
+ */
+export function createPlaywrightBrowserServices(options = {}) {
+  const dataDirectory = resolve(options.dataDirectory ?? resolve(process.cwd(), '.data', 'browser-artifacts'))
+  const sessions = new Map()
+  const pendingSessions = new Map()
+  const runSessions = new Map()
+  const shared = new Set(options.sharedSessionIds ?? [])
+
+  function resolveRunSession(runId, alias) {
+    if (options.allowRecorderControl && sessions.get(alias)?.recorder) return alias
+    if (alias !== 'default' && shared.has(alias)) return alias
+    if (!runSessions.has(runId)) runSessions.set(runId, new Map())
+    const aliases = runSessions.get(runId)
+    if (!aliases.has(alias)) aliases.set(alias, randomUUID())
+    return aliases.get(alias)
+  }
+
+  async function closeRun(runId) {
+    const ids = Array.from(runSessions.get(runId)?.values() ?? [])
+    runSessions.delete(runId)
+    await Promise.allSettled(ids.map((id) => pendingSessions.get(id)))
+    await Promise.all(ids.map((id) => (sessions.has(id) ? closeSession(sessions.get(id)) : undefined)))
+  }
+
+  let injectedDriver = options.driver
+  let driverPromise
+  let unavailableReason
+
+  async function loadDriver() {
+    if (injectedDriver) return injectedDriver
+    if (options.loadDriver) return options.loadDriver()
+    // Optional runtime dependency: importing this module never installs Playwright.
+    return import('playwright')
+  }
+
+  async function getDriver() {
+    if (injectedDriver) return injectedDriver
+    if (!driverPromise) {
+      driverPromise = Promise.resolve()
+        .then(loadDriver)
+        .then((driver) => {
+          if (!driver?.chromium || typeof driver.chromium.launch !== 'function') {
+            throw new BrowserSidecarError(
+              'The loaded Playwright driver has no Chromium launcher',
+              'BROWSER_UNAVAILABLE',
+            )
+          }
+          injectedDriver = driver
+          unavailableReason = undefined
+          return driver
+        })
+        .catch((error) => {
+          unavailableReason = `Playwright is unavailable: ${errorMessage(error)}`
+          throw new BrowserSidecarError(unavailableReason, 'BROWSER_UNAVAILABLE')
+        })
+    }
+    return driverPromise
+  }
+
+  async function status() {
+    try {
+      await getDriver()
+      return { available: true, reason: null, backend: 'playwright-chromium', sessions: sessions.size }
+    } catch (error) {
+      return {
+        available: false,
+        reason: unavailableReason ?? errorMessage(error),
+        backend: 'playwright-chromium',
+        sessions: sessions.size,
+      }
+    }
+  }
+
+  async function closeSession(session) {
+    sessions.delete(session.id)
+    if (session.recorder) session.recorder.finishedAt = new Date().toISOString()
+    let firstError
+    for (const entry of [...session.pages.values()].reverse()) {
+      try {
+        await entry.page.close()
+      } catch (error) {
+        firstError ??= error
+      }
+    }
+    session.pages.clear()
+    try {
+      await session.context.close()
+    } catch (error) {
+      firstError ??= error
+    }
+    try {
+      await session.browser.close()
+    } catch (error) {
+      firstError ??= error
+    }
+    if (firstError)
+      throw new BrowserSidecarError(
+        `Failed to close browser session cleanly: ${errorMessage(firstError)}`,
+        'BROWSER_CLOSE_FAILED',
+      )
+  }
+
+  function bindingHandler(session, source, payload) {
+    const recorder = session.recorder
+    if (!recorder || recorder.finishedAt || !plainObject(payload))
+      return { recorded: false, reason: 'Recorder is not active' }
+    if (recorder.steps.length >= (options.maxRecordingSteps ?? 5000)) {
+      return { recorded: false, reason: 'Recording step limit reached' }
+    }
+    const entry = [...session.pages.values()].find((candidate) => candidate.page === source.page)
+    if (!entry) return { recorded: false, reason: 'Unknown page' }
+    if (payload.kind === 'navigation') {
+      let url
+      try {
+        url = visibleUrl(httpUrl(payload.url))
+      } catch {
+        return { recorded: false, reason: 'Unsupported navigation URL' }
+      }
+      const previous = recorder.steps.at(-1)
+      if (previous?.operation === 'navigate' && previous.url === url) return { recorded: true, duplicate: true }
+      const network = entry.navigationResponses.get(url)
+      entry.navigationResponses.delete(url)
+      recorder.steps.push({
+        id: randomUUID(),
+        operation: 'navigate',
+        timestamp: new Date().toISOString(),
+        url,
+        ...(network ? { network } : {}),
+      })
+      return { recorded: true }
+    }
+    if (
+      payload.kind !== 'interaction' ||
+      !['click', 'double-click', 'fill', 'select', 'check'].includes(payload.operation)
+    ) {
+      return { recorded: false, reason: 'Unsupported recorder event' }
+    }
+    let locator
+    try {
+      // Validate before persisting data supplied by a potentially hostile page.
+      makeLocator(entry.page, payload.locator)
+      locator = serializable(payload.locator)
+    } catch {
+      return { recorded: false, reason: 'Invalid recorder locator' }
+    }
+    const isSensitive =
+      payload.operation === 'fill' && (payload.sensitive === true || SENSITIVE_FIELD.test(locator.value))
+    let value = ['click', 'double-click'].includes(payload.operation) ? undefined : serializable(payload.value)
+    if (typeof value === 'string' && value.length > 10_000) value = value.slice(0, 10_000)
+    if (isSensitive) value = REDACTED
+    let url
+    try {
+      url = visibleUrl(httpUrl(payload.url ?? entry.page.url()))
+    } catch {
+      url = undefined
+    }
+    const previous = recorder.steps.at(-1)
+    if (previous && JSON.stringify(previous.locator) === JSON.stringify(locator)) {
+      if (previous.operation === 'click' && payload.operation === 'double-click') recorder.steps.pop()
+      if (previous.operation === 'fill' && payload.operation === 'fill') recorder.steps.pop()
+    }
+    recorder.steps.push({
+      id: randomUUID(),
+      operation: payload.operation,
+      timestamp: new Date().toISOString(),
+      ...(url ? { url } : {}),
+      locator,
+      ...(value !== undefined ? { value } : {}),
+      ...(isSensitive ? { sensitive: true } : {}),
+    })
+    return { recorded: true }
+  }
+
+  async function createSession(sessionId, signal, recording = false) {
+    const driver = await getDriver()
+    let browser
+    let context
+    try {
+      const launchOptions = {
+        headless: recording ? (options.recorderHeadless ?? false) : (options.headless ?? true),
+        ...objectOption(options.launchOptions, 'launchOptions'),
+      }
+      throwIfAborted(signal)
+      const launch = driver.chromium.launch(launchOptions)
+      try {
+        browser = await controlled(() => launch, signal, options.timeoutMs ?? 30_000)
+      } catch (error) {
+        // A launch can finish after the caller is cancelled. Close that process too.
+        void launch.then((late) => late.close()).catch(() => {})
+        throw error
+      }
+      context = await controlled(
+        () =>
+          browser.newContext({
+            acceptDownloads: true,
+            ...objectOption(options.contextOptions, 'contextOptions'),
+          }),
+        signal,
+        options.timeoutMs ?? 30_000,
+      )
+      const session = {
+        id: sessionId,
+        browser,
+        context,
+        pages: new Map(),
+        activePageId: undefined,
+        createdAt: new Date().toISOString(),
+        recorder: recording
+          ? {
+              version: '1.0',
+              name: `Browser recording ${sessionId}`,
+              startedAt: new Date().toISOString(),
+              steps: [],
+              bindingName: `__dshRecord_${randomUUID().replaceAll('-', '')}`,
+            }
+          : undefined,
+      }
+      sessions.set(sessionId, session)
+      browser.on?.('disconnected', () => {
+        sessions.delete(sessionId)
+      })
+      if (recording) {
+        await controlled(
+          () =>
+            context.exposeBinding(session.recorder.bindingName, (source, payload) =>
+              bindingHandler(session, source, payload),
+            ),
+          signal,
+          options.timeoutMs ?? 30_000,
+        )
+        await controlled(
+          () => context.addInitScript(recorderInitScript, { bindingName: session.recorder.bindingName }),
+          signal,
+          options.timeoutMs ?? 30_000,
+        )
+      }
+      return session
+    } catch (error) {
+      sessions.delete(sessionId)
+      try {
+        await context?.close()
+      } catch {
+        /* Preserve the launch/setup error. */
+      }
+      try {
+        await browser?.close()
+      } catch {
+        /* Preserve the launch/setup error. */
+      }
+      throw error
+    }
+  }
+
+  async function ensureSession(sessionId, signal) {
+    const existing = sessions.get(sessionId)
+    if (existing) return existing
+    if (pendingSessions.has(sessionId))
+      return controlled(() => pendingSessions.get(sessionId), signal, options.timeoutMs ?? 30_000)
+    const pending = createSession(sessionId, signal).finally(() => pendingSessions.delete(sessionId))
+    pendingSessions.set(sessionId, pending)
+    return controlled(() => pending, signal, options.timeoutMs ?? 30_000)
+  }
+
+  function existingSession(sessionId) {
+    const session = sessions.get(sessionId)
+    if (!session) throw new BrowserSidecarError(`Unknown browser session: ${sessionId}`, 'BROWSER_SESSION_NOT_FOUND')
+    return session
+  }
+
+  async function newPage(session, signal, timeoutMs) {
+    const page = await controlled(() => session.context.newPage(), signal, timeoutMs)
+    const entry = { id: randomUUID(), page, navigationResponses: new Map() }
+    session.pages.set(entry.id, entry)
+    session.activePageId = entry.id
+    page.on?.('close', () => {
+      session.pages.delete(entry.id)
+      if (session.activePageId === entry.id) session.activePageId = [...session.pages.keys()].at(-1)
+    })
+    page.on?.('response', (response) => {
+      const request = response.request()
+      if (!session.recorder || session.recorder.finishedAt || !request.isNavigationRequest()) return
+      if (typeof request.frame === 'function' && request.frame() !== page.mainFrame()) return
+      const url = visibleUrl(response.url())
+      const network = { method: request.method(), url, status: response.status(), resourceType: request.resourceType() }
+      // A main document response precedes its injected navigation binding.
+      if (entry.navigationResponses.size >= 16)
+        entry.navigationResponses.delete(entry.navigationResponses.keys().next().value)
+      entry.navigationResponses.set(url, network)
+    })
+    return entry
+  }
+
+  function currentPage(session, pageId) {
+    const id = pageId ?? session.activePageId
+    const entry = session.pages.get(id)
+    if (!entry)
+      throw new BrowserSidecarError(`Unknown or closed browser page: ${id ?? '(none)'}`, 'BROWSER_PAGE_NOT_FOUND')
+    return entry
+  }
+
+  function result(session, entry, operation, details = {}, url) {
+    let currentUrl = url
+    if (currentUrl === undefined) {
+      try {
+        currentUrl = entry.page.url()
+      } catch {
+        currentUrl = null
+      }
+    }
+    return serializable({ sessionId: session.id, pageId: entry.id, operation, url: visibleUrl(currentUrl), ...details })
+  }
+
+  async function execute(request) {
+    const input = request?.input
+    if (!plainObject(input) || !OPERATIONS.has(input.operation)) {
+      throw new BrowserSidecarError('A supported browser operation is required', 'INVALID_BROWSER_COMMAND')
+    }
+    const commandOptions = objectOption(input.options, 'options')
+    const timeoutMs = timeoutFor(input, options)
+    const signal = request.signal
+    throwIfAborted(signal)
+    const sessionId = resolveRunSession(request.runId, checkedId(input.sessionId, 'default', 'sessionId'))
+    if (input.pageId !== undefined) checkedId(input.pageId, undefined, 'pageId')
+
+    if (input.operation === 'open') {
+      const url = input.url === undefined ? undefined : httpUrl(input.url)
+      const session = await ensureSession(sessionId, signal)
+      const entry = await newPage(session, signal, timeoutMs)
+      let response
+      if (url)
+        response = await controlled(
+          () => entry.page.goto(url, { timeout: timeoutMs, ...pick(commandOptions, ['waitUntil', 'referer']) }),
+          signal,
+          timeoutMs,
+        )
+      return result(session, entry, 'open', { status: response?.status?.() ?? null })
+    }
+    if (input.operation === 'navigate') {
+      const url = httpUrl(input.url ?? input.value)
+      const session = await ensureSession(sessionId, signal)
+      const entry =
+        session.pages.size && input.pageId === undefined
+          ? currentPage(session)
+          : input.pageId
+            ? currentPage(session, input.pageId)
+            : await newPage(session, signal, timeoutMs)
+      const response = await controlled(
+        () => entry.page.goto(url, { timeout: timeoutMs, ...pick(commandOptions, ['waitUntil', 'referer']) }),
+        signal,
+        timeoutMs,
+      )
+      return result(session, entry, 'navigate', { status: response?.status?.() ?? null }, url)
+    }
+
+    const session = existingSession(sessionId)
+    const entry = currentPage(session, input.pageId)
+    const page = entry.page
+    switch (input.operation) {
+      case 'click':
+      case 'double-click': {
+        const locator = requiredLocator(page, input)
+        const method = input.operation === 'click' ? 'click' : 'dblclick'
+        await controlled(
+          () =>
+            locator[method]({
+              timeout: timeoutMs,
+              ...pick(commandOptions, ['button', 'force', 'position', 'modifiers']),
+            }),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, input.operation)
+      }
+      case 'type': {
+        const locator = requiredLocator(page, input)
+        const text = stringValue(input.value)
+        await controlled(
+          () => locator.pressSequentially(text, { timeout: timeoutMs, ...pick(commandOptions, ['delay']) }),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, 'type')
+      }
+      case 'fill': {
+        const locator = requiredLocator(page, input)
+        const value = stringValue(input.value)
+        await controlled(
+          () => locator.fill(value, { timeout: timeoutMs, ...pick(commandOptions, ['force']) }),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, 'fill')
+      }
+      case 'select': {
+        const locator = requiredLocator(page, input)
+        const selected = await controlled(
+          () =>
+            locator.selectOption(serializable(input.value), { timeout: timeoutMs, ...pick(commandOptions, ['force']) }),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, 'select', { selected })
+      }
+      case 'check': {
+        const locator = requiredLocator(page, input)
+        const checked = input.value !== false
+        await controlled(
+          () =>
+            locator[checked ? 'check' : 'uncheck']({
+              timeout: timeoutMs,
+              ...pick(commandOptions, ['force', 'position']),
+            }),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, 'check', { checked })
+      }
+      case 'wait': {
+        if (input.locator) {
+          const locator = makeLocator(page, input.locator)
+          const state = commandOptions.state ?? 'visible'
+          await controlled(() => locator.waitFor({ timeout: timeoutMs, state }), signal, timeoutMs)
+          return result(session, entry, 'wait', { state })
+        }
+        const milliseconds = Number(input.value ?? 0)
+        if (!Number.isFinite(milliseconds) || milliseconds < 0 || milliseconds > timeoutMs) {
+          throw new BrowserSidecarError(
+            'wait value must be a non-negative duration no greater than timeoutMs',
+            'INVALID_BROWSER_COMMAND',
+          )
+        }
+        await controlled(() => page.waitForTimeout(milliseconds), signal, timeoutMs)
+        return result(session, entry, 'wait', { milliseconds })
+      }
+      case 'screenshot': {
+        const valueOptions = plainObject(input.value) ? input.value : {}
+        const requested =
+          commandOptions.path ??
+          valueOptions.path ??
+          (typeof input.value === 'string' ? input.value : undefined) ??
+          `screenshots/${sessionId}/${Date.now()}-${randomUUID()}.png`
+        const path = await confinedPath(dataDirectory, requested, true)
+        const screenshotOptions = {
+          path,
+          timeout: timeoutMs,
+          ...pick({ ...valueOptions, ...commandOptions }, [
+            'fullPage',
+            'type',
+            'quality',
+            'animations',
+            'caret',
+            'omitBackground',
+            'scale',
+          ]),
+        }
+        await controlled(() => page.screenshot(screenshotOptions), signal, timeoutMs)
+        return result(session, entry, 'screenshot', { path })
+      }
+      case 'extract-text': {
+        const target = input.locator ? makeLocator(page, input.locator) : page.locator('body')
+        const text = await controlled(() => target.innerText({ timeout: timeoutMs }), signal, timeoutMs)
+        return result(session, entry, 'extract-text', { text })
+      }
+      case 'extract-elements': {
+        const locator = requiredLocator(page, input)
+        const limit = commandOptions.limit ?? 20
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+          throw new BrowserSidecarError(
+            'extract-elements limit must be an integer from 1 to 100',
+            'INVALID_BROWSER_COMMAND',
+          )
+        const attributes = commandOptions.attributes ?? []
+        if (
+          !Array.isArray(attributes) ||
+          attributes.length > 20 ||
+          attributes.some((name) => typeof name !== 'string' || !/^[A-Za-z_:][A-Za-z0-9_:.-]{0,99}$/.test(name))
+        ) {
+          throw new BrowserSidecarError(
+            'extract-elements attributes must contain at most 20 valid attribute names',
+            'INVALID_BROWSER_COMMAND',
+          )
+        }
+        const elements = await controlled(
+          () =>
+            locator.evaluateAll(
+              (nodes, config) =>
+                nodes.slice(0, config.limit).map((node) => ({
+                  tag: node.tagName.toLowerCase(),
+                  text: (node.innerText ?? node.textContent ?? '').trim().slice(0, 10000),
+                  attributes: Object.fromEntries(config.attributes.map((name) => [name, node.getAttribute(name)])),
+                })),
+              { limit, attributes },
+            ),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, 'extract-elements', { elements })
+      }
+      case 'evaluate': {
+        if (options.allowEvaluate !== true)
+          throw new BrowserSidecarError(
+            'evaluate is disabled; set allowEvaluate=true explicitly to enable arbitrary page code',
+            'BROWSER_EVALUATE_DISABLED',
+          )
+        const expression = stringValue(input.value ?? commandOptions.expression, 'evaluate expression')
+        const argument = serializable(commandOptions.argument)
+        const target = input.locator ? makeLocator(page, input.locator) : page
+        const value = await controlled(() => target.evaluate(expression, argument), signal, timeoutMs)
+        return result(session, entry, 'evaluate', { value: serializable(value) })
+      }
+      case 'scroll': {
+        const coordinates = plainObject(input.value) ? input.value : commandOptions
+        const x = Number(coordinates.x ?? 0)
+        const y = Number(typeof input.value === 'number' ? input.value : (coordinates.y ?? 0))
+        if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1_000_000 || Math.abs(y) > 1_000_000) {
+          throw new BrowserSidecarError(
+            'scroll coordinates must be finite and at most 1000000',
+            'INVALID_BROWSER_COMMAND',
+          )
+        }
+        if (input.locator) {
+          const locator = makeLocator(page, input.locator)
+          await controlled(
+            () => locator.evaluate((node, delta) => node.scrollBy(delta.x, delta.y), { x, y }),
+            signal,
+            timeoutMs,
+          )
+        } else {
+          await controlled(() => page.mouse.wheel(x, y), signal, timeoutMs)
+        }
+        return result(session, entry, 'scroll', { x, y })
+      }
+      case 'upload-file': {
+        const locator = requiredLocator(page, input)
+        const requested = commandOptions.files ?? commandOptions.path ?? input.value
+        const files = Array.isArray(requested) ? requested : [requested]
+        if (!files.length || files.length > 20)
+          throw new BrowserSidecarError('upload-file requires between 1 and 20 files', 'INVALID_BROWSER_COMMAND')
+        const paths = []
+        for (const file of files) paths.push(await confinedPath(dataDirectory, file, false))
+        await controlled(
+          () => locator.setInputFiles(Array.isArray(requested) ? paths : paths[0], { timeout: timeoutMs }),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, 'upload-file', { files: paths })
+      }
+      case 'download-file': {
+        const locator = requiredLocator(page, input)
+        const downloadPromise = page.waitForEvent('download', { timeout: timeoutMs })
+        const [download] = await controlled(
+          () => Promise.all([downloadPromise, locator.click({ timeout: timeoutMs })]),
+          signal,
+          timeoutMs,
+        )
+        const suggested = download.suggestedFilename()
+        const fallback = `downloads/${sessionId}/${basename(suggested).replace(/[^A-Za-z0-9._-]/g, '_') || `${randomUUID()}.download`}`
+        const requested = commandOptions.path ?? (plainObject(input.value) ? input.value.path : input.value) ?? fallback
+        const path = await confinedPath(dataDirectory, requested, true)
+        await controlled(() => download.saveAs(path), signal, timeoutMs)
+        return result(session, entry, 'download-file', {
+          path,
+          suggestedFilename: suggested,
+          downloadUrl: visibleUrl(download.url()),
+        })
+      }
+      case 'close-page': {
+        const url = page.url()
+        await controlled(() => page.close(), signal, timeoutMs)
+        session.pages.delete(entry.id)
+        if (session.activePageId === entry.id) session.activePageId = [...session.pages.keys()].at(-1)
+        return result(session, entry, 'close-page', { closed: true }, url)
+      }
+      default:
+        throw new BrowserSidecarError(`Unsupported browser operation: ${input.operation}`, 'INVALID_BROWSER_COMMAND')
+    }
+  }
+
+  async function start(input = {}) {
+    await getDriver()
+    const url = input.url === undefined ? undefined : httpUrl(input.url)
+    const sessionId = randomUUID()
+    let session
+    try {
+      session = await createSession(sessionId, undefined, true)
+      session.recorder.initialUrl = visibleUrl(url)
+      const entry = await newPage(session, undefined, options.timeoutMs ?? 30_000)
+      let response
+      if (url)
+        response = await controlled(
+          () => entry.page.goto(url, { timeout: options.timeoutMs ?? 30_000 }),
+          undefined,
+          options.timeoutMs ?? 30_000,
+        )
+      return {
+        ...result(session, entry, 'open', { status: response?.status?.() ?? null, recording: true }, url),
+        initialUrl: visibleUrl(url) ?? null,
+      }
+    } catch (error) {
+      if (session && sessions.has(sessionId)) await closeSession(session).catch(() => {})
+      throw error
+    }
+  }
+
+  async function stop({ sessionId }) {
+    const id = checkedId(sessionId, undefined, 'sessionId')
+    const session = existingSession(id)
+    const wasRecording = Boolean(session.recorder)
+    await closeSession(session)
+    const recording = wasRecording ? serializable({ ...session.recorder, bindingName: undefined }) : null
+    if (recording) delete recording.bindingName
+    return { sessionId: id, stopped: true, ...(recording ? { recording } : {}) }
+  }
+
+  async function steps({ sessionId }) {
+    const session = existingSession(checkedId(sessionId, undefined, 'sessionId'))
+    if (!session.recorder) throw new BrowserSidecarError('This session is not recording', 'BROWSER_NOT_RECORDING')
+    return serializable(session.recorder.steps)
+  }
+
+  function commandsForRecording(recording) {
+    const commands = recordingToBrowserCommands(recording).map((command, index) => ({
+      ...command,
+      options: {
+        ...command.options,
+        recorderStepId: recording.steps[index].id,
+        ...(recording.steps[index].sensitive && ['fill', 'type'].includes(command.operation)
+          ? { replaySensitive: true }
+          : {}),
+      },
+    }))
+    if (recording.initialUrl && !(commands[0]?.operation === 'navigate' && commands[0]?.url === recording.initialUrl)) {
+      commands.unshift({ operation: 'navigate', url: recording.initialUrl })
+    }
+    return commands
+  }
+
+  async function generate({ sessionId, prompt, recording: edited } = {}) {
+    const source = edited ?? existingSession(checkedId(sessionId, undefined, 'sessionId')).recorder
+    if (!source) throw new BrowserSidecarError('This session is not recording', 'BROWSER_NOT_RECORDING')
+    const recording = serializable(source)
+    delete recording.bindingName
+    const invalid = () => new BrowserSidecarError('Invalid recording or duplicate step', 'INVALID_RECORDING')
+    if (
+      recording.version !== '1.0' ||
+      !Array.isArray(recording.steps) ||
+      recording.steps.length > (options.maxRecordingSteps ?? 5000)
+    )
+      throw invalid()
+    if (recording.initialUrl) recording.initialUrl = visibleUrl(httpUrl(recording.initialUrl))
+    const ids = new Set()
+    for (const step of recording.steps) {
+      if (!plainObject(step) || !step.id || ids.has(step.id) || !OPERATIONS.has(step.operation)) throw invalid()
+      ids.add(step.id)
+      if (step.locator && (!LOCATOR_KINDS.has(step.locator.kind) || !step.locator.value)) throw invalid()
+      if (step.url) step.url = visibleUrl(httpUrl(step.url))
+      if (step.network?.url) step.network.url = visibleUrl(httpUrl(step.network.url))
+      if (step.operation === 'navigate' && !step.url) throw invalid()
+      if (
+        ['fill', 'type'].includes(step.operation) &&
+        (step.sensitive || step.value === REDACTED || SENSITIVE_FIELD.test(step.locator?.value))
+      ) {
+        step.sensitive = true
+        step.value = REDACTED
+      }
+    }
+    if (typeof prompt === 'string' && prompt.trim()) recording.name = prompt.trim().slice(0, 200)
+    // This is deterministic script generation, not an AI/generated-success claim.
+    return {
+      recording,
+      steps: serializable(recording.steps),
+      commands: serializable(commandsForRecording(recording)),
+      script: generatePlaywrightScript(recording),
+    }
+  }
+
+  function replayCommands(source, session) {
+    if (source === undefined) {
+      if (!session?.recorder)
+        throw new BrowserSidecarError('Replay requires steps or an active recording session', 'INVALID_REPLAY')
+      return commandsForRecording(serializable(session.recorder))
+    }
+    if (Array.isArray(source)) {
+      if (source.length > (options.maxRecordingSteps ?? 5000))
+        throw new BrowserSidecarError('Replay step limit exceeded', 'INVALID_REPLAY')
+      const recorderSteps = source.some(
+        (step) =>
+          plainObject(step) && (step.timestamp !== undefined || step.id !== undefined || step.sensitive !== undefined),
+      )
+      if (recorderSteps) {
+        return commandsForRecording({
+          version: '1.0',
+          name: 'Replay',
+          startedAt: new Date().toISOString(),
+          steps: serializable(source),
+        })
+      }
+      return serializable(source)
+    }
+    if (plainObject(source) && source.version === '1.0' && Array.isArray(source.steps)) {
+      return commandsForRecording(serializable(source))
+    }
+    throw new BrowserSidecarError(
+      'Replay steps must be recorder steps, commands, or a version 1.0 recording',
+      'INVALID_REPLAY',
+    )
+  }
+
+  function replaySecret(input, command, index) {
+    const stepId = command.options?.recorderStepId ?? String(index)
+    const values = plainObject(input?.values) ? input.values : plainObject(input) ? input : {}
+    if (Object.hasOwn(values, stepId)) return values[stepId]
+    if (typeof input === 'string') return input
+    throw new BrowserSidecarError(
+      `Replay requires a secret value for recorder step ${stepId}`,
+      'REPLAY_SECRET_REQUIRED',
+      { stepId },
+    )
+  }
+
+  async function replay({ sessionId, steps: source, input: replayInput } = {}) {
+    await getDriver()
+    const existing = sessionId ? existingSession(checkedId(sessionId, undefined, 'sessionId')) : undefined
+    const commands = replayCommands(source, existing)
+    if (!commands.every((command) => plainObject(command) && OPERATIONS.has(command.operation))) {
+      throw new BrowserSidecarError('Replay contains an unsupported operation', 'INVALID_REPLAY')
+    }
+    const replayId = randomUUID()
+    const replaySessionId = `replay-${randomUUID()}`
+    const results = []
+    try {
+      for (let index = 0; index < commands.length; index += 1) {
+        const original = commands[index]
+        const command = { ...original, sessionId: replaySessionId, pageId: undefined }
+        if (
+          ['fill', 'type'].includes(original.operation) &&
+          (original.options?.replaySensitive || original.value === REDACTED)
+        ) {
+          command.value = replaySecret(replayInput, original, index)
+        }
+        results.push(
+          await execute({
+            runId: replayId,
+            nodeId: original.options?.recorderStepId ?? `replay-${index}`,
+            signal: new AbortController().signal,
+            input: command,
+          }),
+        )
+      }
+      return {
+        replayId,
+        sessionId: replaySessionId,
+        status: 'SUCCESS',
+        stepsExecuted: results.length,
+        results: serializable(results),
+      }
+    } catch (cause) {
+      const error =
+        cause instanceof Error ? cause : new BrowserSidecarError(errorMessage(cause), 'BROWSER_REPLAY_FAILED')
+      error.replayId = replayId
+      error.results = serializable(results)
+      throw error
+    } finally {
+      await closeRun(replayId)
+    }
+  }
+
+  const adapter = { execute, closeRun, allowEvaluate: options.allowEvaluate === true }
+  const services = { status, start, stop, steps, generate, replay }
+  return {
+    adapter,
+    services,
+    async close() {
+      // Include launches still in flight so application shutdown cannot orphan them.
+      await Promise.allSettled([...pendingSessions.values()])
+      runSessions.clear()
+      const all = [...sessions.values()]
+      const outcomes = await Promise.allSettled(all.map(closeSession))
+      const failure = outcomes.find((outcome) => outcome.status === 'rejected')
+      if (failure) throw failure.reason
+    },
+  }
+}

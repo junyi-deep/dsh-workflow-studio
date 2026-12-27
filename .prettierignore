@@ -1,0 +1,9 @@
+.reference
+.verification
+plugin
+dist
+node_modules
+artifacts
+app/src/components/ui
+schemas
+**/package-lock.json

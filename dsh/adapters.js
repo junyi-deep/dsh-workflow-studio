@@ -1,0 +1,222 @@
+/**
+ * Adapters for DeepSeek Harness 0.3.x.
+ *
+ * This module intentionally has no compile-time dependency on Harness packages.
+ * The Host owns these services; standalone mode leaves the adapters unavailable.
+ */
+
+function service(ctx, name) {
+  return typeof ctx.get === 'function' ? ctx.get(name) : ctx[name]
+}
+
+export function createDshModelAdapter(ctx, { dynamic = false } = {}) {
+  if (!dynamic && typeof service(ctx, 'llm')?.stream !== 'function') return undefined
+  return {
+    async generate(request) {
+      const llm = service(ctx, 'llm')
+      if (typeof llm?.stream !== 'function') throw new Error('DSH model service is unavailable')
+      const {
+        provider = 'deepseek-official',
+        model,
+        systemPrompt,
+        userPrompt,
+        parameters = {},
+        outputFormat = 'text',
+      } = request.input
+      const { signal } = request
+      signal?.throwIfAborted()
+      if (typeof model !== 'string' || model.length === 0) throw new Error('A model id is required')
+      if (typeof userPrompt !== 'string') throw new Error('A user prompt is required')
+      const options = {
+        provider,
+        model,
+        messages: [{ role: 'user', content: [{ type: 'text', text: userPrompt }] }],
+        signal,
+        ...(systemPrompt ? { system: systemPrompt } : {}),
+      }
+      for (const key of ['temperature', 'maxTokens', 'stop', 'reasoningEffort']) {
+        if (parameters[key] !== undefined) options[key] = parameters[key]
+      }
+      if (outputFormat === 'json') {
+        options.system = `${options.system ? `${options.system}\n\n` : ''}Return one valid JSON value without Markdown fences.`
+      }
+
+      let text = ''
+      let tokens
+      let finished = false
+      for await (const chunk of llm.stream(options)) {
+        if (signal?.aborted) throw signal.reason ?? new Error('Model request was cancelled')
+        if (chunk?.type === 'text-delta') {
+          text += chunk.text
+          if (text.length > 4_000_000) throw new Error('Model response exceeds the 4 MB safety limit')
+        } else if (chunk?.type === 'usage') {
+          const usage = chunk.usage
+          if (usage && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens)) {
+            tokens = Number.isFinite(usage.totalTokens)
+              ? usage.totalTokens
+              : usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+          }
+        } else if (chunk?.type === 'finish') {
+          finished = true
+          const kind = chunk.reason?.kind
+          if (kind === 'error' || kind === 'aborted') {
+            throw new Error(chunk.reason.failure?.message ?? `Model request ended with ${kind}`)
+          }
+        }
+      }
+      if (!finished) throw new Error('Model stream ended without a finish event')
+      if (outputFormat === 'json') {
+        try {
+          return { output: JSON.parse(text), tokens }
+        } catch {
+          throw new Error('Model did not return valid JSON; no fallback result was generated')
+        }
+      }
+      return { output: text, tokens }
+    },
+  }
+}
+
+async function selectModel(ctx, signal) {
+  const llm = service(ctx, 'llm')
+  if (typeof llm?.stream !== 'function' || typeof llm.listProviders !== 'function') return undefined
+  const preferredProvider = process.env.DSH_WORKFLOW_PROVIDER
+  const preferredModel = process.env.DSH_WORKFLOW_MODEL
+  for (const { id: provider } of llm.listProviders()) {
+    if (preferredProvider && provider !== preferredProvider) continue
+    signal?.throwIfAborted()
+    if (preferredModel) return { provider, model: preferredModel }
+    try {
+      const models = await llm.listModels(provider)
+      const model = models.find((entry) => typeof entry.id === 'string' && entry.id)?.id
+      if (model) return { provider, model }
+    } catch {
+      // Discovery can fail for an individual provider. Limit fallback to discovery.
+    }
+  }
+  return undefined
+}
+
+export function createDshCopilotServices(ctx, modelAdapter) {
+  if (!modelAdapter) return undefined
+  async function complete(systemPrompt, userPrompt, outputFormat = 'text', signal = new AbortController().signal) {
+    signal.throwIfAborted()
+    const selected = await selectModel(ctx, signal)
+    signal.throwIfAborted()
+    if (!selected) throw new Error('No DSH model is available')
+    const { provider, model } = selected
+    return modelAdapter.generate({
+      runId: 'copilot',
+      nodeId: 'copilot',
+      signal,
+      input: { provider, model, systemPrompt, userPrompt, parameters: { maxTokens: 8192 }, outputFormat },
+    })
+  }
+  async function generateDefinition(prompt, workflow, signal, nodes = [], mode = 'generate') {
+    const catalog = nodes
+      .filter((n) => n.available)
+      .map((n) => ({
+        type: n.type,
+        risk: n.risk,
+        outputs: n.outputs.map((item) => item.name),
+        required: n.configSchema?.required ?? [],
+        fields: Object.keys(n.configSchema?.properties ?? {}),
+      }))
+    const schema =
+      '{"schemaVersion":"1.0","name":"string","description":"string","tags":[],"category":"general","nodes":[{"id":"string","type":"manual-trigger","name":"string","position":{"x":0,"y":0},"config":{},"timeoutMs":30000,"retry":{"maxAttempts":1,"delayMs":0,"backoff":"fixed"},"onError":"fail","risk":"low"}],"edges":[{"id":"string","source":"node id","target":"node id","sourceHandle":"optional branch id"}],"settings":{"maxConcurrency":4,"maxExecutionMs":3600000,"maxLoopIterations":1000,"maxSubworkflowDepth":5,"timezone":"Asia/Shanghai"}}'
+    const instruction = `Design a DSH workflow from this request. Return a JSON object {"actions":[...],"summary":"Chinese summary"}. Use 1 to 100 actions. Each action has only tool and the fields shown here:
+${mode === 'generate' ? 'Begin with create_workflow {definition} or generate_subworkflow {definition} for an independent child having one manual-trigger.' : 'Modify the supplied workflow. Never create another workflow or replace the whole graph.'}
+update_workflow {changes:{name?,description?,category?,favorite?,tags?}}, add_node {node}, delete_node {nodeId} also removes its edges, connect_nodes {edge}, configure_node {nodeId,config} merges fields, optimize_workflow {settings:{maxConcurrency?,maxExecutionMs?,maxLoopIterations?}}. End with validate_workflow {} and optionally explain_workflow {explanation}. A validation or explanation request alone must contain only these read operations.
+Example update action: {"tool":"update_workflow","changes":{"name":"日报"}}. Definition, node and edge shapes: ${schema}. Use unique ids, connect the graph without orphan nodes. Prefer a manual-trigger unless automatic scheduling is requested. Use only these available node types, config fields and output handles: ${JSON.stringify(catalog)}. Never invent capabilities, include credentials, enable triggers or run workflows.`
+    const result = await complete(
+      instruction,
+      workflow
+        ? `Modify this workflow according to the request. Preserve unaffected nodes.\nRequest: ${prompt}\nWorkflow: ${JSON.stringify(workflow)}`
+        : prompt,
+      'json',
+      signal,
+    )
+    if (
+      result.output &&
+      typeof result.output === 'object' &&
+      ('actions' in result.output ||
+        'patch' in result.output ||
+        'definition' in result.output ||
+        Array.isArray(result.output))
+    )
+      return result.output
+    return { definition: result.output, summary: '已生成工作流定义，请检查节点、连线和配置后确认应用。' }
+  }
+  return {
+    generate: ({ prompt, workflow, signal, nodes }) => generateDefinition(prompt, workflow, signal, nodes),
+    modify: ({ prompt, workflow, signal, nodes }) => generateDefinition(prompt, workflow, signal, nodes, 'modify'),
+    async explain({ workflow, signal }) {
+      const result = await complete(
+        'Explain the workflow accurately in Chinese. Summarize its purpose, execution path, important inputs and outputs, and operational risks. Do not claim to have executed or changed it.',
+        JSON.stringify(workflow),
+        'text',
+        signal,
+      )
+      return { explanation: result.output, suggestions: [] }
+    },
+    async debug({ workflow, run, logs, nodeId, signal }) {
+      const result = await complete(
+        'Diagnose this workflow execution in Chinese. Use only the supplied evidence. Identify the failing node and likely cause, distinguish facts from hypotheses, and suggest bounded fixes. Do not execute tools or mutate the workflow. Return JSON with explanation (string) and suggestions (array of strings).',
+        JSON.stringify({ workflow, run, logs, selectedNodeId: nodeId }),
+        'json',
+        signal,
+      )
+      return result.output
+    },
+  }
+}
+
+export function createDshCatalogServices(ctx, { directory } = {}) {
+  return {
+    async availability() {
+      const live = directory?.available()
+      const model = await selectModel(ctx)
+      return { models: !!model, copilot: !!model, agents: !!model && !!live?.agents, skills: !!model && !!live?.skills }
+    },
+    async listModels() {
+      const llm = service(ctx, 'llm')
+      if (typeof llm?.listProviders !== 'function') return []
+      const providers = llm.listProviders()
+      const groups = await Promise.all(
+        providers.map(async (provider) => {
+          try {
+            const models = await llm.listModels(provider.id)
+            return models.map((model) => ({ ...model, provider: provider.id }))
+          } catch {
+            return [
+              {
+                id: null,
+                provider: provider.id,
+                name: provider.name,
+                unavailable: true,
+                reason: '无法读取此提供方的模型目录。',
+              },
+            ]
+          }
+        }),
+      )
+      return groups.flat()
+    },
+    async listSkills(parentId, signal) {
+      if (directory) return directory.listSkills(parentId, signal)
+      const skills = service(ctx, 'skills')
+      return typeof skills?.list === 'function' ? skills.list({ signal }) : []
+    },
+    async listAgents() {
+      if (!directory) return { available: false, reason: '宿主未提供主会话。', parents: [], presets: [] }
+      const agents = await directory.listAgents()
+      if (!agents.available || (await selectModel(ctx))) return agents
+      return {
+        ...agents,
+        available: false,
+        reason: '请在 DSH 主会话选择可用模型。',
+        parents: agents.parents.map((parent) => ({ ...parent, available: false })),
+      }
+    },
+  }
+}

@@ -1,0 +1,410 @@
+import { responseSignal } from './cancellation.js'
+import { randomUUID } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
+import { batchRunInputSchema, credentialSchema, type Credential } from '@dsh-workflow/shared'
+import { errorBody, StudioError, unavailable } from './errors.js'
+import {
+  activationSchema,
+  deleteOptionsSchema,
+  restoreOptionsSchema,
+  statsQuerySchema,
+  nodeTestSchema,
+  schedulePatchSchema,
+  browserGenerateSchema,
+  browserReplaySchema,
+  browserSessionSchema,
+  browserStartSchema,
+  browserStepsQuerySchema,
+  approvalInputSchema,
+  batchRunActionSchema,
+  eventTriggerInputSchema,
+  signalInputSchema,
+  webhookParamsSchema,
+  createCredentialInputSchema,
+  createWorkflowInputSchema,
+  idParamsSchema,
+  logQuerySchema,
+  nodeRunParamsSchema,
+  runQuerySchema,
+  runWorkflowInputSchema,
+  retryFromSchema,
+  scheduleCreateInputSchema,
+  updateWorkflowInputSchema,
+  versionParamsSchema,
+  workflowQuerySchema,
+} from './schemas.js'
+import type { BrowserServices, StudioServices } from './types.js'
+import { invalidAdapterResponse, parseInput } from './validation.js'
+
+function credentialMetadata(input: Credential): Credential {
+  const result = credentialSchema.safeParse(input)
+  if (!result.success) throw invalidAdapterResponse('Credential service')
+  // The shared schema intentionally strips secret values and unknown adapter fields.
+  return result.data
+}
+
+export function registerRestRoutes(app: FastifyInstance, services: StudioServices): void {
+  app.get('/api/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }))
+  app.get('/api/capabilities', async () => services.capabilities())
+  app.get('/api/stats', async (request) => services.stats(parseInput(statsQuerySchema, request.query).timezone))
+  app.get('/api/nodes', async () => services.nodes())
+
+  app.post('/api/nodes/test', async (request) => {
+    if (!services.testNode) throw unavailable('Node testing')
+    const { node, input, confirmRisk } = parseInput(nodeTestSchema, request.body)
+    return services.testNode(node, input, confirmRisk)
+  })
+  app.post('/api/workflows/validate', async (request) => {
+    if (!services.preflight) throw unavailable('Workflow validation')
+    const { definition } = parseInput(createWorkflowInputSchema, request.body)
+    return services.preflight(definition)
+  })
+
+  app.get('/api/workflows', async (request) => {
+    return services.workflows.list(parseInput(workflowQuerySchema, request.query))
+  })
+
+  app.post('/api/workflows', async (request, reply) => {
+    const { definition } = parseInput(createWorkflowInputSchema, request.body)
+    const workflow = await services.workflows.create(definition)
+    return reply.code(201).send(workflow)
+  })
+
+  app.get('/api/workflows/:id', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    return services.workflows.get(id)
+  })
+
+  app.patch('/api/workflows/:id', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    const { definition, expectedVersion } = parseInput(updateWorkflowInputSchema, request.body)
+    return services.workflows.update(id, definition, expectedVersion)
+  })
+
+  app.delete('/api/workflows/:id', async (request, reply) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    await services.workflows.delete(id, parseInput(deleteOptionsSchema, request.query))
+    return reply.code(204).send()
+  })
+
+  app.get('/api/workflows/:id/impact', async (request) => {
+    if (!services.workflows.impact) throw unavailable('Workflow usage')
+    return services.workflows.impact(parseInput(idParamsSchema, request.params).id)
+  })
+  app.post('/api/workflows/:id/activation', async (request) => {
+    if (!services.workflows.activate) throw unavailable('Automatic triggers')
+    const { id } = parseInput(idParamsSchema, request.params)
+    const { expectedVersion, enabled, confirmRisk } = parseInput(activationSchema, request.body)
+    return services.workflows.activate(id, expectedVersion, enabled, confirmRisk)
+  })
+  app.get('/api/workflows/:id/versions/:version', async (request) => {
+    if (!services.workflows.version) throw unavailable('Workflow version')
+    const { id, version } = parseInput(versionParamsSchema, request.params)
+    return services.workflows.version(id, version)
+  })
+
+  app.get('/api/workflows/:id/versions', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    return services.workflows.versions(id)
+  })
+
+  app.post('/api/workflows/:id/validate', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    return services.workflows.validate(id)
+  })
+
+  app.post('/api/workflows/:id/run', async (request, reply) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    const input = parseInput(runWorkflowInputSchema, request.body ?? {})
+    const run = await services.workflows.run(id, input)
+    return reply.code(202).send(run)
+  })
+
+  app.post('/api/workflows/:id/versions/:version/restore', async (request) => {
+    const { id, version } = parseInput(versionParamsSchema, request.params)
+    return services.workflows.restore(id, version, parseInput(restoreOptionsSchema, request.body ?? {}).expectedVersion)
+  })
+
+  app.get('/api/runs', async (request) => services.runs.list(parseInput(runQuerySchema, request.query)))
+
+  app.post('/api/runs/batch', async (request) => {
+    const input = parseInput(batchRunInputSchema, request.body)
+    const results: Array<Record<string, unknown>> = new Array(input.items.length)
+    const batchId = randomUUID()
+    const order = input.items
+      .map((_, index) => index)
+      .sort((a, b) => (input.items[b]!.priority ?? input.priority) - (input.items[a]!.priority ?? input.priority))
+    let nextIndex = 0
+
+    async function worker(): Promise<void> {
+      while (nextIndex < input.items.length) {
+        const index = order[nextIndex]!
+        nextIndex += 1
+        const item = input.items[index]!
+        try {
+          const run = await services.workflows.run(item.workflowId, {
+            input: item.input,
+            idempotencyKey: item.idempotencyKey,
+            priority: item.priority ?? input.priority,
+            expectedVersion: item.expectedVersion ?? item.version,
+            timeoutMs: item.timeoutMs ?? input.timeoutMs,
+            triggerNodeId: item.triggerNodeId,
+            confirmRisk: item.confirmRisk ?? input.confirmRisk,
+            batchId,
+            batchConcurrency: input.concurrency,
+          })
+          results[index] = { index, workflowId: item.workflowId, status: 'accepted', run }
+        } catch (error) {
+          const publicError =
+            error instanceof StudioError
+              ? errorBody(error.code, error.message, error.details).error
+              : { code: 'INTERNAL_ERROR', message: 'The run could not be started' }
+          results[index] = { index, workflowId: item.workflowId, status: 'failed', error: publicError }
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(input.concurrency, input.items.length) }, () => worker()))
+    const accepted = results.filter((result) => result.status === 'accepted').length
+    return {
+      batchId,
+      items: results,
+      summary: { total: results.length, accepted, failed: results.length - accepted },
+    }
+  })
+
+  app.get('/api/runs/:id', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    return services.runs.get(id)
+  })
+
+  app.get('/api/runs/:id/logs', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    return services.runs.logs(id, parseInput(logQuerySchema, request.query))
+  })
+
+  app.get('/api/runs/:id/nodes/:nodeRunId/screenshot', async (request, reply) => {
+    const { id, nodeRunId } = parseInput(nodeRunParamsSchema, request.params)
+    if (!services.runs.screenshot)
+      throw unavailable('Browser screenshots', 'no confined browser artifact reader is configured')
+    const screenshot = await services.runs.screenshot(id, nodeRunId)
+    return reply
+      .headers({
+        'content-type': screenshot.contentType,
+        'content-length': screenshot.data.byteLength,
+        'cache-control': 'private, no-store',
+        'content-disposition': 'inline',
+        'x-content-type-options': 'nosniff',
+      })
+      .send(screenshot.data)
+  })
+
+  app.post('/api/runs/:id/retry-from', async (request, reply) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    const { nodeId } = parseInput(retryFromSchema, request.body)
+    if (!services.runs.retryFrom) throw unavailable('Failed-node retry')
+    return reply.code(202).send(await services.runs.retryFrom(id, nodeId))
+  })
+
+  for (const action of ['cancel', 'pause', 'resume', 'retry'] as const) {
+    app.post(`/api/runs/:id/${action}`, async (request, reply) => {
+      const { id } = parseInput(idParamsSchema, request.params)
+      const run = await services.runs[action](id)
+      return reply.code(action === 'retry' ? 202 : 200).send(run)
+    })
+  }
+
+  app.get('/api/credentials', async () => {
+    const credentials = await services.credentials.list()
+    return credentials.map(credentialMetadata)
+  })
+
+  app.post('/api/credentials', async (request, reply) => {
+    const input = parseInput(createCredentialInputSchema, request.body)
+    const credential = await services.credentials.create(input)
+    return reply.code(201).send(credentialMetadata(credential))
+  })
+
+  app.get('/api/credentials/:id/references', async (request) => {
+    if (!services.credentials.references) throw unavailable('Credential usage')
+    return services.credentials.references(parseInput(idParamsSchema, request.params).id)
+  })
+  app.delete('/api/credentials/:id', async (request, reply) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    await services.credentials.delete(id)
+    return reply.code(204).send()
+  })
+
+  async function dshList(
+    kind: 'listModels' | 'listSkills' | 'listAgents',
+    parentId?: string,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const adapter = services.dsh
+    if (!adapter) throw unavailable('DSH', 'no DSH adapter is configured')
+    try {
+      return kind === 'listSkills' ? await adapter.listSkills(parentId, signal) : await adapter[kind]()
+    } catch (error) {
+      if (error instanceof StudioError) throw error
+      throw unavailable('DSH')
+    }
+  }
+
+  app.get('/api/dsh/models', async () => dshList('listModels'))
+  app.get('/api/dsh/skills', async (request, reply) => {
+    const { parentId } = request.query as { parentId?: unknown }
+    if (parentId !== undefined && (typeof parentId !== 'string' || parentId.length > 256))
+      throw new StudioError(400, 'INVALID_PARENT', '无效的父会话标识。')
+    return dshList('listSkills', parentId, responseSignal(reply))
+  })
+  app.get('/api/dsh/agents', async () => dshList('listAgents'))
+  async function browserResult<T>(operation: () => T | Promise<T>): Promise<T> {
+    try {
+      return await operation()
+    } catch (error) {
+      if (error instanceof StudioError) throw error
+      if (error instanceof Error && error.name === 'BrowserSidecarError') {
+        const code = String((error as Error & { code?: string }).code ?? 'BROWSER_ERROR')
+        if (code === 'REPLAY_SECRET_REQUIRED') throw new StudioError(400, code, '请补全敏感输入值后回放。')
+        if (code === 'BROWSER_SESSION_NOT_FOUND') throw new StudioError(404, code, '录制会话已关闭。')
+        if (code.startsWith('INVALID_') || code === 'BROWSER_URL_BLOCKED')
+          throw new StudioError(400, code, '浏览器输入无效，请检查网址、定位器和步骤。')
+      }
+      throw unavailable('Browser recorder')
+    }
+  }
+
+  app.get('/api/dsh/browser/status', async () => {
+    if (!services.browser) throw unavailable('Browser recorder', 'no browser adapter is configured')
+    return browserResult(() => services.browser!.status())
+  })
+
+  function browserMethod<K extends 'start' | 'stop' | 'steps' | 'generate' | 'replay'>(
+    name: K,
+  ): NonNullable<BrowserServices[K]> {
+    const adapter = services.browser
+    const method = adapter?.[name]
+    if (!adapter || !method) throw unavailable('Browser recorder', `${name} is not supported`)
+    return method.bind(adapter) as NonNullable<BrowserServices[K]>
+  }
+
+  app.post('/api/browser/recorder/start', async (request) => {
+    const input = parseInput(browserStartSchema, request.body ?? {})
+    return browserResult(() => browserMethod('start')(input))
+  })
+
+  app.post('/api/browser/recorder/stop', async (request) => {
+    const input = parseInput(browserSessionSchema, request.body)
+    return browserResult(() => browserMethod('stop')(input))
+  })
+
+  app.get('/api/browser/recorder/steps', async (request) => {
+    const input = parseInput(browserStepsQuerySchema, request.query)
+    return browserResult(() => browserMethod('steps')(input))
+  })
+
+  app.post('/api/browser/recorder/generate', async (request) => {
+    const input = parseInput(browserGenerateSchema, request.body)
+    return browserResult(() => browserMethod('generate')(input))
+  })
+
+  app.post('/api/browser/recorder/replay', async (request, reply) => {
+    const input = parseInput(browserReplaySchema, request.body)
+    const result = await browserResult(() => browserMethod('replay')(input))
+    return reply.code(202).send(result)
+  })
+
+  app.post('/api/triggers/webhook/:workflowId', async (request, reply) => {
+    if (!services.triggers) throw unavailable('Workflow triggers')
+    const { workflowId } = parseInput(webhookParamsSchema, request.params)
+    const header = request.headers['idempotency-key']
+    if (header !== undefined && (typeof header !== 'string' || header.length > 200))
+      throw new StudioError(
+        400,
+        'INVALID_IDEMPOTENCY_KEY',
+        'Idempotency-Key must be a string of at most 200 characters',
+      )
+    const run = await services.triggers.webhook(
+      workflowId,
+      {
+        body: request.body,
+        query: request.query,
+        method: request.method,
+        headers: { 'content-type': request.headers['content-type'], 'user-agent': request.headers['user-agent'] },
+      },
+      header,
+      typeof request.headers['x-workflow-trigger'] === 'string' ? request.headers['x-workflow-trigger'] : undefined,
+    )
+    return reply.code(202).send(run)
+  })
+
+  app.post('/api/triggers/event', async (request, reply) => {
+    if (!services.triggers) throw unavailable('Workflow triggers')
+    const { name, payload } = parseInput(eventTriggerInputSchema, request.body)
+    return reply.code(202).send({ started: await services.triggers.emitEvent(name, payload) })
+  })
+
+  app.post('/api/runs/:id/approve', async (request) => {
+    if (!services.triggers) throw unavailable('Human approval')
+    const { id } = parseInput(idParamsSchema, request.params)
+    const { nodeId, approved, comment } = parseInput(approvalInputSchema, request.body)
+    return services.triggers.approve(id, nodeId, approved, comment)
+  })
+
+  app.post('/api/runs/:id/signal', async (request) => {
+    if (!services.triggers) throw unavailable('External workflow signals')
+    const { id } = parseInput(idParamsSchema, request.params)
+    const { key, value } = parseInput(signalInputSchema, request.body)
+    return services.triggers.signal(id, key, value)
+  })
+
+  for (const action of ['cancel', 'retry'] as const) {
+    app.post(`/api/runs/batch-${action}`, async (request) => {
+      const { ids } = parseInput(batchRunActionSchema, request.body)
+      const items = await Promise.all(
+        ids.map(async (id) => {
+          try {
+            return { id, status: 'succeeded', run: await services.runs[action](id) }
+          } catch (error) {
+            return {
+              id,
+              status: 'failed',
+              error:
+                error instanceof StudioError
+                  ? { code: error.code, message: error.message }
+                  : { code: 'INTERNAL_ERROR', message: 'Run action failed' },
+            }
+          }
+        }),
+      )
+      return {
+        items,
+        summary: {
+          total: items.length,
+          succeeded: items.filter((item) => item.status === 'succeeded').length,
+          failed: items.filter((item) => item.status === 'failed').length,
+        },
+      }
+    })
+  }
+
+  app.get('/api/schedules', async () => services.schedules.list())
+
+  app.post('/api/schedules', async (request, reply) => {
+    const input = parseInput(scheduleCreateInputSchema, request.body)
+    const schedule = await services.schedules.create(input)
+    return reply.code(201).send(schedule)
+  })
+
+  app.patch('/api/schedules/:id', async (request) => {
+    if (!services.schedules.update) throw unavailable('Schedule update')
+    const { id } = parseInput(idParamsSchema, request.params)
+    return services.schedules.update(id, parseInput(schedulePatchSchema, request.body))
+  })
+
+  app.delete('/api/schedules/:id', async (request, reply) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    await services.schedules.delete(id)
+    return reply.code(204).send()
+  })
+}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0",
+  "name": "Parallel branches and join",
+  "description": "Runs two deterministic template branches and joins their outputs. Useful for inspecting independent branch node runs.",
+  "tags": ["parallel", "join"],
+  "category": "examples",
+  "favorite": false,
+  "nodes": [
+    { "id": "manual", "type": "manual-trigger", "name": "Manual", "position": { "x": 0, "y": 160 }, "config": {} },
+    { "id": "parallel", "type": "parallel", "name": "Parallel", "position": { "x": 240, "y": 160 }, "config": {} },
+    { "id": "left", "type": "template", "name": "Left branch", "position": { "x": 500, "y": 60 }, "config": { "template": { "branch": "left", "value": "{{ input }}" } } },
+    { "id": "right", "type": "template", "name": "Right branch", "position": { "x": 500, "y": 260 }, "config": { "template": { "branch": "right", "value": "{{ input }}" } } },
+    { "id": "join", "type": "join", "name": "Join", "position": { "x": 760, "y": 160 }, "config": {} },
+    { "id": "end", "type": "end", "name": "Combined output", "position": { "x": 1000, "y": 160 }, "config": {} }
+  ],
+  "edges": [
+    { "id": "manual-parallel", "source": "manual", "target": "parallel" },
+    { "id": "parallel-left", "source": "parallel", "target": "left" },
+    { "id": "parallel-right", "source": "parallel", "target": "right" },
+    { "id": "left-join", "source": "left", "target": "join" },
+    { "id": "right-join", "source": "right", "target": "join" },
+    { "id": "join-end", "source": "join", "target": "end" }
+  ]
+}

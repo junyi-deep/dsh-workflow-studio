@@ -1,0 +1,71 @@
+# 安装、配置和升级
+
+## 使用 GitHub 地址
+
+目标宿主为 DeepSeek Harness Web `0.3.0-rc.5`。该版本的 Node.js 要求为 `^24.22.3 || >=26.13.1`。本项目验收使用 Node.js 26.13.1、pnpm 12.6 和 Git。请确认 DSH 进程可以从 PATH 执行 `git` 和 `pnpm`。
+
+从宿主插件管理的添加入口输入 `https://github.com/junyi-deep/dsh-workflow-studio`。如果所用发行版未提供地址输入框，使用同一安装器的 CLI。
+
+```bash
+dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio
+dsh plugin --profile web list
+dsh --profile web --dump-config
+dsh --profile web
+```
+
+安装完成后，插件列表应包含 `dsh-workflow-studio`，最终配置也应出现同名插件行。重启已运行的宿主，进入 DSH 后从侧栏底部打开 **Workflow Studio**。界面通过宿主的 `/workflow-studio/` 访问，API 与实时事件走同源代理。请勿将带访问令牌的启动地址发给他人。若当前网络禁止 GitHub 或 npm 访问，请检查 Git 与 pnpm 的代理配置。
+
+## 本地构建包
+
+在仓库根目录运行以下命令，最后一条中的文件名以打包日志为准。
+
+```bash
+npm ci
+npm run build
+npm run schema
+npm run test:package
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.0.tgz"
+```
+
+`plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。
+
+## 数据与密钥
+
+独立工作台默认在进程工作目录的 `.data/workflow.sqlite` 保存数据，插件默认使用 `.dsh-workflow/workflow.sqlite`。建议为宿主配置固定的 `DSH_WORKFLOW_DATA` 绝对路径。插件还可用 `DSH_WORKFLOW_DATABASE` 指定完整数据库路径。文件节点和文件触发器使用数据库同级的 `triggers` 子目录，截图等产物位于 `browser-artifacts`。
+
+在系统密钥管理器生成并保管一个随机的 32 字节 Base64 密钥，启动服务前注入 `DSH_WORKFLOW_MASTER_KEY`。例如可使用 `openssl rand -base64 32` 生成一次。保留原值，重启时不要重新生成。未设置该值时，凭据写入不可用，包含敏感数据的执行副本只能在当前进程恢复。请使用凭据选择器，避免把秘密写入工作流定义、代码、普通文本或计划输入。
+
+独立 API 默认仅本机访问。设置 `DSH_WORKFLOW_AUTH_TOKEN` 后，在前端连接弹窗输入相同的令牌。令牌保存在当前标签页的 sessionStorage 中。远程 API 还需显式设置 `DSH_WORKFLOW_ALLOW_REMOTE=true` 和 `HOST`，并另行配置受控网络、TLS 与访问控制。Vite 开发服务器适合本地调试。独立模式与插件不会自动共享数据库。
+
+## 浏览器和代码执行
+
+浏览器节点和录制器使用单独的 Playwright Chromium。请在启动宿主的同一操作系统账号下安装匹配版本。
+
+```bash
+npx playwright@1.66.1 install chromium
+```
+
+Linux 服务器可按 Playwright 提示安装系统依赖。手动录制需要可交互的图形桌面。`DSH_WORKFLOW_BROWSER_HEADLESS=true` 可供自动运行，`DSH_WORKFLOW_RECORDER_HEADLESS=true` 仅用于自动化验收。浏览器脚本执行默认关闭。
+
+代码节点默认关闭。先准备 Docker，再在启动服务的环境中显式启用。
+
+```bash
+docker pull node:24-alpine
+docker pull python:3.13-alpine
+export DSH_WORKFLOW_SANDBOX=docker
+```
+
+每次执行均使用无网络、非 root、只读且不挂载主机文件的临时容器。脚本读取 `input` 并通过 `return` 返回可表示为 JSON 的值。镜像不会自动拉取。请仅向受信任的工作区开放 Docker 权限，并在启用前运行 `npm run test:sandbox`。
+
+## 升级、回滚和卸载
+
+1. 暂停计划和外部触发，等待运行完成。先停止宿主和所有使用同一数据库的服务。
+2. 备份整个数据目录，包括数据库、WAL、SHM 和浏览器产物。单独备份密钥与当前插件版本。
+3. 在宿主的插件管理里更新，或移除后按新地址重新安装。启动后核对工作流、凭据、最近执行和计划，再启用调度。
+4. 回滚时恢复配套版本的插件、数据库和密钥。不要用旧服务直接写入已迁移的数据库。
+
+```bash
+dsh plugin --profile web remove dsh-workflow-studio
+```
+
+卸载不会主动擦除外部数据目录。请保留仍用于恢复历史执行的文件和密钥。

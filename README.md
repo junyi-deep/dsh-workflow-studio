@@ -1,0 +1,77 @@
+# DSH Workflow Studio
+
+在 DeepSeek Harness 中设计、运行和排查自动化工作流。设计器、执行中心和浏览器录制也可以在本机独立使用。
+
+![真实工作流设计器，示例使用数组循环、模板与完成分支](docs/images/designer.png)
+
+## 安装到 DSH
+
+在 DSH 的插件管理中选择添加插件，输入下面的完整仓库地址。
+
+```text
+https://github.com/junyi-deep/dsh-workflow-studio
+```
+
+也可使用命令行。下列命令适用于 Web 配置，已使用 DSH `0.3.0-rc.5` 验收。
+
+```bash
+dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio
+dsh plugin --profile web list
+dsh --profile web
+```
+
+如果宿主已运行，请重启 Web 配置。在左侧栏底部打开 **Workflow Studio**。仓库已包含 `plugin/index.js` 和 `plugin/ui`，安装时无需克隆源码或自行构建。安装前可查看[宿主版本、浏览器和密钥配置](docs/INSTALLATION.md)。
+
+## 第一次运行
+
+1. 下载[数组筛选示例](examples/02-filter-map.json)，在工作流库点「导入」。确认画布上的筛选条件和映射表达式。
+2. 点「保存」和「运行」，用示例数组开始执行。保存本身不会启动自动触发。
+3. 打开执行详情，依次检查输入、输出、重试次数和日志。更改流程后，旧执行仍指向当时的版本。
+
+![工作区概览，使用隔离环境中实际运行的示例数据](docs/images/overview.png)
+
+## 功能与运行条件
+
+| 功能 | 可用条件 |
+| --- | --- |
+| 可视化编排、节点试运行、撤销、草稿与历史比较 | 独立模式或 DSH Web |
+| 分支、循环、汇合、批次队列、重试、信号、人工审批与子工作流 | 内置执行引擎和 SQLite |
+| 手动、Cron、间隔、文件、事件与 Webhook 触发 | 保存后按版本显式启用，手动运行无需启用 |
+| HTTP、数据转换、文件与 SQLite 节点 | 本机服务，文件访问限制在数据目录下的 `triggers` |
+| 浏览器录制、回放、截图和步骤插入 | 独立 Playwright Chromium，需要本机浏览器二进制文件 |
+| 模型、AI 判断、Copilot | DSH 配置可用的模型提供方 |
+| Agent 与 Skill | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
+| 加密凭据与跨进程恢复敏感输入 | 启动前提供稳定的 `DSH_WORKFLOW_MASTER_KEY` |
+| JavaScript、TypeScript、Python | 显式开启 Docker 沙箱并准备两张本地镜像 |
+
+模型适配测试使用真实 DSH 宿主和离线测试提供方。外部模型的质量、费用及授权由配置的提供方决定。工作流可能访问网络、写入文件或执行外部操作，请先审阅导入内容、凭据引用和风险清单。
+
+## 从源码运行
+
+推荐使用 Node.js 26.13.1。同一仓库用 npm workspaces 管理前端、共享类型、运行内核和服务端。
+
+```bash
+git clone https://github.com/junyi-deep/dsh-workflow-studio.git
+cd dsh-workflow-studio
+npm ci
+npx playwright install chromium
+npm run dev
+```
+
+打开 [本地工作台](http://127.0.0.1:7100/)。API 默认监听 `127.0.0.1:8787`，数据位于 `.data`。使用现有数据库前先备份。环境变量由启动进程传入，详见 [.env.example](.env.example)。
+
+## 开发与验收
+
+```bash
+npm run verify
+npm run test:examples
+npm run test:sandbox
+```
+
+- `verify` 构建前后端、生成 Schema、检查类型和 ESLint、运行单元及浏览器用例，并验证可独立安装的压缩包。浏览器测试默认使用隔离服务。
+- `test:examples` 包含一次真实 GitHub API 请求，需要网络。`test:sandbox` 需要 Docker 和预拉取的镜像。
+- 修改源码后，重新执行 `npm run build && npm run schema` 并同时提交生成的 `plugin/` 和 `schemas/`。发布前用干净的 DSH 配置重复安装检查。
+
+[安装与升级](docs/INSTALLATION.md) · [用户指南](docs/USER_GUIDE.md) · [Copilot 工具](docs/COPILOT.md) · [架构](docs/ARCHITECTURE.md) · [节点 SDK](docs/NODE_SDK.md) · [验收计划](docs/TEST_PLAN.md) · [验证范围](DEVELOPMENT_PROGRESS.md)
+
+[MIT License](LICENSE) · [第三方致谢](CREDITS.md)

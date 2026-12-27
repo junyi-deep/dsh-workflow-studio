@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "name": "Bounded item loop",
+  "description": "Run with an array input. Each item passes through a Template node and returns to Loop; the done branch finishes with iteration metadata.",
+  "tags": ["loop", "template"],
+  "category": "examples",
+  "favorite": false,
+  "exampleInput": ["alpha", "beta", "gamma"],
+  "nodes": [
+    { "id": "manual", "type": "manual-trigger", "name": "Array input", "position": { "x": 0, "y": 160 }, "config": {} },
+    { "id": "loop", "type": "loop", "name": "Each item", "position": { "x": 260, "y": 160 }, "config": {} },
+    { "id": "template", "type": "template", "name": "Current item", "position": { "x": 540, "y": 40 }, "config": { "template": "{{ input.item }}" } },
+    { "id": "end", "type": "end", "name": "Loop summary", "position": { "x": 540, "y": 300 }, "config": {} }
+  ],
+  "edges": [
+    { "id": "manual-loop", "source": "manual", "target": "loop" },
+    { "id": "loop-template", "source": "loop", "target": "template", "sourceHandle": "loop" },
+    { "id": "template-loop", "source": "template", "target": "loop", "targetHandle": "next" },
+    { "id": "loop-end", "source": "loop", "target": "end", "sourceHandle": "done" }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "name": "GitHub repository status check",
+  "description": "Manual Trigger → real GitHub HTTP request → IF status check → End. Network access is required.",
+  "tags": ["http", "if", "quickstart"],
+  "category": "examples",
+  "favorite": true,
+  "nodes": [
+    { "id": "manual", "type": "manual-trigger", "name": "Manual", "position": { "x": 0, "y": 120 }, "config": {} },
+    { "id": "http", "type": "http", "name": "Fetch repository", "position": { "x": 260, "y": 120 }, "config": { "method": "GET", "url": "https://api.github.com/repos/deepseek-ai/deepseek-harness", "headers": { "Accept": "application/vnd.github+json" }, "failOnStatus": false }, "timeoutMs": 30000, "retry": { "maxAttempts": 2, "delayMs": 500, "backoff": "exponential" } },
+    { "id": "check", "type": "if", "name": "HTTP 200?", "position": { "x": 540, "y": 120 }, "config": { "condition": "input.status == 200" } },
+    { "id": "success", "type": "end", "name": "Success", "position": { "x": 820, "y": 40 }, "config": {} },
+    { "id": "failure", "type": "end", "name": "Unexpected response", "position": { "x": 820, "y": 220 }, "config": {} }
+  ],
+  "edges": [
+    { "id": "manual-http", "source": "manual", "target": "http" },
+    { "id": "http-check", "source": "http", "target": "check" },
+    { "id": "check-success", "source": "check", "target": "success", "sourceHandle": "true" },
+    { "id": "check-failure", "source": "check", "target": "failure", "sourceHandle": "false" }
+  ]
+}

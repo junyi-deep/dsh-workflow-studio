@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "default": "1.0",
+      "type": "string",
+      "const": "1.0"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "description": {
+      "default": "",
+      "type": "string",
+      "maxLength": 2000
+    },
+    "tags": {
+      "default": [],
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 40
+      }
+    },
+    "category": {
+      "default": "general",
+      "type": "string",
+      "maxLength": 60
+    },
+    "favorite": {
+      "default": false,
+      "type": "boolean"
+    },
+    "exampleInput": {},
+    "nodes": {
+      "maxItems": 1000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9_.:-]+$"
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "config": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "inputSchema": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "outputSchema": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "timeoutMs": {
+            "default": 30000,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000
+          },
+          "retry": {
+            "default": {
+              "maxAttempts": 1,
+              "delayMs": 0,
+              "backoff": "fixed"
+            },
+            "type": "object",
+            "properties": {
+              "maxAttempts": {
+                "default": 1,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "delayMs": {
+                "default": 0,
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 300000
+              },
+              "backoff": {
+                "default": "fixed",
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "exponential"
+                ]
+              }
+            }
+          },
+          "onError": {
+            "default": "fail",
+            "type": "string",
+            "enum": [
+              "fail",
+              "continue",
+              "error-branch"
+            ]
+          },
+          "risk": {
+            "default": "low",
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "position"
+        ]
+      }
+    },
+    "edges": {
+      "maxItems": 3000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceHandle": {
+            "type": "string"
+          },
+          "targetHandle": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target"
+        ]
+      }
+    },
+    "settings": {
+      "default": {
+        "maxConcurrency": 4,
+        "maxExecutionMs": 3600000,
+        "maxLoopIterations": 1000,
+        "maxSubworkflowDepth": 5,
+        "timezone": "Asia/Shanghai"
+      },
+      "type": "object",
+      "properties": {
+        "maxConcurrency": {
+          "default": 4,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxExecutionMs": {
+          "default": 3600000,
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 86400000
+        },
+        "maxLoopIterations": {
+          "default": 1000,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "maxSubworkflowDepth": {
+          "default": 5,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "timezone": {
+          "default": "Asia/Shanghai",
+          "type": "string"
+        }
+      }
+    }
+  },
+  "required": [
+    "name",
+    "nodes",
+    "edges"
+  ],
+  "$id": "https://dsh-workflow-studio.local/schemas/workflow-v1.schema.json",
+  "title": "DSH Workflow Studio Workflow Definition",
+  "description": "Structured, deterministic workflow definition exchanged by the designer, runtime and AI copilot."
+}

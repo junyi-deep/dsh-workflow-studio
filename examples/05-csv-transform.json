@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0",
+  "name": "CSV parse and transform",
+  "description": "Run with CSV text containing name and priority columns. Parses real CSV, filters high priorities and transforms each resulting record.",
+  "tags": ["csv", "transform", "filter"],
+  "category": "examples",
+  "favorite": false,
+  "exampleInput": "name,priority\nBuild plugin,5\nWrite notes,2\nTest runtime,4",
+  "nodes": [
+    { "id": "manual", "type": "manual-trigger", "name": "CSV input", "position": { "x": 0, "y": 140 }, "config": {} },
+    { "id": "csv", "type": "csv", "name": "Parse CSV", "position": { "x": 240, "y": 140 }, "config": { "operation": "parse", "delimiter": "," } },
+    { "id": "filter", "type": "filter", "name": "Priority above 3", "position": { "x": 480, "y": 140 }, "config": { "condition": "NUMBER(item.priority) > 3" } },
+    { "id": "transform", "type": "map", "name": "Extract names", "position": { "x": 720, "y": 140 }, "config": { "expression": "item.name" } },
+    { "id": "end", "type": "end", "name": "Rows", "position": { "x": 960, "y": 140 }, "config": {} }
+  ],
+  "edges": [
+    { "id": "manual-csv", "source": "manual", "target": "csv" },
+    { "id": "csv-filter", "source": "csv", "target": "filter" },
+    { "id": "filter-transform", "source": "filter", "target": "transform" },
+    { "id": "transform-end", "source": "transform", "target": "end" }
+  ]
+}

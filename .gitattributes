@@ -1,0 +1,4 @@
+* text=auto
+*.png binary
+plugin/** linguist-generated=true -whitespace
+schemas/*.json linguist-generated=true
