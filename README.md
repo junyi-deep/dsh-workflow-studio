@@ -6,7 +6,9 @@
 
 ## 安装到 DSH
 
-在 DSH Web 打开「插件 → 添加插件」，粘贴下面的完整仓库地址，点击「安装」。
+插件支持 DSH 核心 `0.3.*`，包含该系列的预发布版。DSH Tauri 的桌面应用版本号与内置核心版本号相互独立。可通过桌面应用提供的 `dsh --version` 查询核心版本。
+
+在 DSH Tauri 或 DSH Web 打开「插件 → 添加插件」，粘贴下面的完整仓库地址，点击「安装」。
 
 ```text
 https://github.com/junyi-deep/dsh-workflow-studio
@@ -14,7 +16,13 @@ https://github.com/junyi-deep/dsh-workflow-studio
 
 看到「已安装」后点击「立即启用」，然后打开左侧栏底部的 **Workflow Studio**。如果已关闭安装窗口，可在「已安装插件」中打开 `dsh-workflow-studio` 的开关。
 
-也可使用命令行。以下命令适用于 Web 配置，图形界面和命令行均已在 DSH `0.3.0-rc.5` 验收。
+使用命令行安装到 DSH Tauri 时，选择桌面应用实际使用的 `tauri` 配置。
+
+```bash
+dsh plugin --profile tauri add https://github.com/junyi-deep/dsh-workflow-studio
+```
+
+独立 Web 实例使用以下命令。图形界面和命令行均已在 DSH Web `0.3.0-rc.5` 验收。
 
 ```bash
 dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio

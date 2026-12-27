@@ -4,7 +4,7 @@
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { dirname as dirname3, extname as extname2, resolve as resolve4, sep as sep3 } from "node:path";
+import { dirname as dirname3, extname as extname2, resolve as resolve5, sep as sep3 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/server/dist/server.js
@@ -1877,14 +1877,14 @@ var messageOf = (error) => error instanceof Error ? error.message : String(error
 var parentScope = (key) => key.substring(0, key.lastIndexOf("/")) || "0";
 var iterationOf = (key) => Number(key.split(":").at(-1));
 var now = () => (/* @__PURE__ */ new Date()).toISOString();
-var sleepSyncCheck = (ms, signal) => new Promise((resolve5, reject2) => {
+var sleepSyncCheck = (ms, signal) => new Promise((resolve6, reject2) => {
   if (signal.aborted) {
     reject2(new CancellationError());
     return;
   }
   const timer = setTimeout(() => {
     signal.removeEventListener("abort", aborted);
-    resolve5();
+    resolve6();
   }, ms);
   function aborted() {
     clearTimeout(timer);
@@ -1957,11 +1957,11 @@ var WorkflowEngine = class {
     const existing = this.activeRuns.get(run2.id) ?? this.pending.get(run2.id);
     if (existing)
       return existing.promise;
-    let resolve5;
+    let resolve6;
     const promise = new Promise((done) => {
-      resolve5 = done;
+      resolve6 = done;
     });
-    this.pending.set(run2.id, { run: run2, promise, resolve: resolve5 });
+    this.pending.set(run2.id, { run: run2, promise, resolve: resolve6 });
     if (!defer)
       this.drain();
     return promise;
@@ -2205,9 +2205,9 @@ var WorkflowEngine = class {
       this.emit("run.updated", runId, failed);
       return Promise.resolve(failed);
     }
-    let resolve5;
+    let resolve6;
     const promise = new Promise((done) => {
-      resolve5 = done;
+      resolve6 = done;
     });
     const depth = Number(this.storage.db.prepare("SELECT depth FROM workflow_runs WHERE id = ?").get(runId).depth);
     const active2 = {
@@ -2226,7 +2226,7 @@ var WorkflowEngine = class {
       running: 0,
       sequence: 0,
       promise,
-      resolve: resolve5
+      resolve: resolve6
     };
     this.activeRuns.set(runId, active2);
     this.storage.updateRun(runId, {
@@ -3464,10 +3464,10 @@ function validate(request) {
   return payload;
 }
 function removeContainer(name2, env) {
-  return new Promise((resolve5) => {
+  return new Promise((resolve6) => {
     const child = spawn("docker", ["rm", "--force", name2], { env, stdio: "ignore", timeout: 5e3 });
-    child.once("error", () => resolve5());
-    child.once("close", () => resolve5());
+    child.once("error", () => resolve6());
+    child.once("close", () => resolve6());
   });
 }
 async function run(request, payload, env, name2) {
@@ -3505,7 +3505,7 @@ async function run(request, payload, env, name2) {
     String(Math.ceil(request.timeoutMs / 1e3) + 1),
     ...python ? ["python3", "-I", "-B", "-c", pythonRunner] : ["node", "--no-warnings", "--input-type=module", "-e", nodeRunner]
   ];
-  return new Promise((resolve5, reject2) => {
+  return new Promise((resolve6, reject2) => {
     const child = spawn("docker", args, { env, stdio: ["pipe", "pipe", "pipe"] });
     const chunks = [];
     let outputBytes = 0;
@@ -3554,7 +3554,7 @@ async function run(request, payload, env, name2) {
         const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (!Object.hasOwn(result, "output"))
           throw new Error();
-        resolve5(result.output);
+        resolve6(result.output);
       } catch {
         reject2(new WorkflowError("Code must return a JSON-serializable value", "SANDBOX_INVALID_RESULT"));
       }
@@ -5701,7 +5701,7 @@ function createStandaloneServices(options2 = {}) {
   }
   async function continueRun(id, operation) {
     requireRun(storage, id);
-    await Promise.race([operation(), new Promise((resolve5) => setImmediate(resolve5))]);
+    await Promise.race([operation(), new Promise((resolve6) => setImmediate(resolve6))]);
     return requireRun(storage, id);
   }
   const raw = {
@@ -7612,11 +7612,18 @@ function createDshAgentDirectory(ctx, options2 = {}) {
   return { parent: parent2, listAgents, listSkills, available };
 }
 
+// dsh/paths.js
+import { resolve as resolve4 } from "node:path";
+function workflowDatabase(config, profile, env = process.env) {
+  const base = profile?.name === "tauri" && profile.dir ? profile.dir : process.cwd();
+  return config.database ?? env.DSH_WORKFLOW_DATABASE ?? resolve4(env.DSH_WORKFLOW_DATA ?? resolve4(base, ".dsh-workflow"), "workflow.sqlite");
+}
+
 // dsh/index.js
 var name = "dsh-workflow-studio";
 var inject = ["webServer"];
 var PREFIX = "/workflow-studio";
-var staticRoot = resolve4(
+var staticRoot = resolve5(
   fileURLToPath(
     new URL(
       true ? "./ui/" : "../app/dist/",
@@ -7708,7 +7715,7 @@ async function serveStatic(req, res) {
     return;
   }
   const relative = pathname.startsWith(PREFIX) ? pathname.slice(PREFIX.length).replace(/^\/+/, "") : "";
-  let filename = resolve4(staticRoot, relative || "index.html");
+  let filename = resolve5(staticRoot, relative || "index.html");
   if (filename !== staticRoot && !filename.startsWith(`${staticRoot}${sep3}`)) {
     res.writeHead(403);
     res.end();
@@ -7723,7 +7730,7 @@ async function serveStatic(req, res) {
       res.end();
       return;
     }
-    filename = resolve4(staticRoot, "index.html");
+    filename = resolve5(staticRoot, "index.html");
     try {
       body = await readFile3(filename);
     } catch {
@@ -7752,9 +7759,9 @@ function apply(ctx, config = {}) {
     const catalog = createDshCatalogServices(ctx, { directory });
     const copilot = createDshCopilotServices(ctx, model2);
     const agents = createDshAgentAdapters(ctx, { ...agentOptions, parent: directory.parent });
-    const database = config.database ?? process.env.DSH_WORKFLOW_DATABASE ?? resolve4(process.env.DSH_WORKFLOW_DATA ?? resolve4(process.cwd(), ".dsh-workflow"), "workflow.sqlite");
-    const browserDataDirectory = config.browserDataDirectory ?? resolve4(
-      database === ":memory:" ? resolve4(process.cwd(), ".dsh-workflow") : resolve4(database, ".."),
+    const database = workflowDatabase(config, ctx.get?.("profileContext"));
+    const browserDataDirectory = config.browserDataDirectory ?? resolve5(
+      database === ":memory:" ? resolve5(process.cwd(), ".dsh-workflow") : resolve5(database, ".."),
       "browser-artifacts"
     );
     const browser = createPlaywrightBrowserServices({

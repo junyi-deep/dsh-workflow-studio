@@ -2,14 +2,28 @@
 
 ## 使用 GitHub 地址
 
-目标宿主为 DeepSeek Harness Web `0.3.0-rc.5`。该版本的 Node.js 要求为 `^24.22.3 || >=26.13.1`。本项目验收使用 Node.js 26.13.1、pnpm 12.6 和 Git。请确认 DSH 进程可以从 PATH 执行 `git` 和 `pnpm`。
+插件声明支持 DeepSeek Harness 核心 `0.3.*`。范围 `>=0.3.0-0 <0.4.0-0` 覆盖 0.3 系列的预发布版和正式版，排除 0.4 系列的预发布版。版本检查以 DSH 核心为准，桌面应用另有版本号。
 
-1. 在 DSH Web 左侧打开「插件」，点击右上角的「添加插件」。
+1. 在 DSH Tauri 或 DSH Web 打开「插件」，点击「添加插件」。
 2. 粘贴 `https://github.com/junyi-deep/dsh-workflow-studio`。确认来源后点击「安装」，等待出现「已安装」及版本号。
 3. 点击「立即启用」。如果已经关闭弹窗，找到「已安装插件」下的 `dsh-workflow-studio` 并打开开关。
 4. 点击左侧栏底部的 **Workflow Studio**。进入工作区后检查左下角是否显示「DSH 已连接」和「实时更新已连接」。
 
-也可以在终端调用同一安装器。使用下面的命令时，若已有运行中的 Web 宿主，请在最后一步前退出该进程。
+## 用命令行安装到 DSH Tauri
+
+先启动一次 DSH Tauri，让它初始化自己的配置。使用桌面应用提供的命令行，确认 `dsh --version` 显示 0.3 系列，再安装到 `tauri` 配置。单独的 `web` 和 `desktop` 配置不会改变 Tauri 的插件列表。
+
+```bash
+dsh --version
+dsh plugin --profile tauri add https://github.com/junyi-deep/dsh-workflow-studio
+dsh plugin --profile tauri list
+```
+
+等待宿主重新加载，检查侧栏和插件开关。如未刷新，请在当前任务结束后重新打开 DSH Tauri。卸载时使用 `dsh plugin --profile tauri remove dsh-workflow-studio`。
+
+## 用命令行安装到独立 Web 实例
+
+Web 验收环境为 DSH `0.3.0-rc.5`、Node.js 26.13.1、pnpm 12.6 和 Git。该版本要求 Node.js `^24.22.3 || >=26.13.1`。请确认 DSH 进程可以从 PATH 执行 `git` 和 `pnpm`。若已有运行中的 Web 宿主，请在最后一步前退出该进程。
 
 ```bash
 dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio
@@ -29,14 +43,20 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.0.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.1.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。
 
 ## 数据与密钥
 
-独立工作台默认在进程工作目录的 `.data/workflow.sqlite` 保存数据，插件默认使用 `.dsh-workflow/workflow.sqlite`。建议为宿主配置固定的 `DSH_WORKFLOW_DATA` 绝对路径。插件还可用 `DSH_WORKFLOW_DATABASE` 指定完整数据库路径。文件节点和文件触发器使用数据库同级的 `triggers` 子目录，截图等产物位于 `browser-artifacts`。
+| 运行方式 | 默认数据库 |
+| --- | --- |
+| DSH Tauri | 当前配置目录下的 `.dsh-workflow/workflow.sqlite`，通常为 `~/.dsh/profiles/tauri/.dsh-workflow/workflow.sqlite` |
+| DSH Web 插件 | 进程工作目录下的 `.dsh-workflow/workflow.sqlite` |
+| 独立工作台 | 进程工作目录下的 `.data/workflow.sqlite` |
+
+插件可用 `DSH_WORKFLOW_DATA` 指定数据目录，或以更高优先级的 `DSH_WORKFLOW_DATABASE` 指定完整数据库路径。文件节点和文件触发器使用数据库同级的 `triggers` 子目录，截图等产物位于 `browser-artifacts`。
 
 在系统密钥管理器生成并保管一个随机的 32 字节 Base64 密钥，启动服务前注入 `DSH_WORKFLOW_MASTER_KEY`。例如可使用 `openssl rand -base64 32` 生成一次。保留原值，重启时不要重新生成。未设置该值时，凭据写入不可用，包含敏感数据的执行副本只能在当前进程恢复。请使用凭据选择器，避免把秘密写入工作流定义、代码、普通文本或计划输入。
 

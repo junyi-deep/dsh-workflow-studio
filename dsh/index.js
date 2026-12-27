@@ -7,6 +7,7 @@ import { startStandalone } from '@dsh-workflow/server'
 import { createDshCatalogServices, createDshCopilotServices, createDshModelAdapter } from './adapters.js'
 import { createPlaywrightBrowserServices } from './browser.js'
 import { createDshAgentAdapters, createDshAgentDirectory } from './agents.js'
+import { workflowDatabase } from './paths.js'
 
 export const name = 'dsh-workflow-studio'
 export const inject = ['webServer']
@@ -153,10 +154,7 @@ export function apply(ctx, config = {}) {
     const catalog = createDshCatalogServices(ctx, { directory })
     const copilot = createDshCopilotServices(ctx, model)
     const agents = createDshAgentAdapters(ctx, { ...agentOptions, parent: directory.parent })
-    const database =
-      config.database ??
-      process.env.DSH_WORKFLOW_DATABASE ??
-      resolve(process.env.DSH_WORKFLOW_DATA ?? resolve(process.cwd(), '.dsh-workflow'), 'workflow.sqlite')
+    const database = workflowDatabase(config, ctx.get?.('profileContext'))
     const browserDataDirectory =
       config.browserDataDirectory ??
       resolve(

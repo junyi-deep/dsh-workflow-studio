@@ -3,7 +3,7 @@
 // Both profiles are isolated from the caller's account and database.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -16,7 +16,8 @@ const modulePath = resolve(
   process.env.DSH_TEST_LLM_MODULE ??
     resolve(root, '.verification/production/host/node_modules/.pnpm/node_modules/@deepseek-ai/dsh-llm/lib/index.js'),
 )
-const tarball = resolve(process.argv[2] ?? resolve(root, 'artifacts/dsh-workflow-studio-0.1.0.tgz'))
+const { name, version } = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
+const tarball = resolve(process.argv[2] ?? resolve(root, `artifacts/${name}-${version}.tgz`))
 for (const file of [cli, modulePath, tarball]) await access(file)
 const work = resolve(root, '.verification')
 await mkdir(work, { recursive: true })

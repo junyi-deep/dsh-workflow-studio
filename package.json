@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow-studio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "main": "./plugin/index.js",
@@ -54,7 +54,7 @@
   ],
   "engines": {
     "node": ">=22.5.0",
-    "dsh": ">=0.3.0-rc.5 <0.4.0"
+    "dsh": ">=0.3.0-0 <0.4.0-0"
   },
   "scripts": {
     "dev": "npm run build:runtime && node scripts/dev.mjs",
@@ -85,6 +85,7 @@
     "ws": "^8.18.3"
   },
   "devDependencies": {
+    "semver": "^7.8.6",
     "tsx": "^4.21.0",
     "esbuild": "^0.28.2",
     "@playwright/test": "^1.66.1",
