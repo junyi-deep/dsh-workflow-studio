@@ -19,6 +19,7 @@ import {
   PlugZap,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import gateway from '../../../icon.svg?inline'
 import { api, authToken, eventsSocket, setToken } from '@/lib/api'
 import { useApiData } from '@/hooks/use-api'
 import { useStudioStore } from '@/lib/studio-store'
@@ -44,13 +45,7 @@ const navigation = [
 function Brand() {
   return (
     <div className="studio-brand">
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <rect width="32" height="32" rx="9" fill="#08775F" />
-        <path d="M9 10h7a6 6 0 0 1 6 6v6M9 10v12h13" stroke="white" strokeWidth="2" strokeLinecap="round" />
-        <circle cx="9" cy="10" r="3" fill="white" />
-        <circle cx="22" cy="22" r="3.25" fill="#a7f3ce" />
-        <path d="M14 16h2" stroke="white" strokeWidth="2" strokeLinecap="round" />
-      </svg>
+      <img src={gateway} width={32} height={32} alt="" />
       <span>
         Workflow Studio<small>DeepSeek Harness</small>
       </span>

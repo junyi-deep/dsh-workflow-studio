@@ -62,17 +62,13 @@ window.__ModuleLoader__.load({
             ref: icon,
             width: size,
             height: size,
-            viewBox: '0 0 24 24',
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.8,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
+            viewBox: '8 6 48 50',
+            fill: 'currentColor',
             'aria-hidden': true,
           },
-          h('rect', { x: 3, y: 3, width: 7, height: 7, rx: 2 }),
-          h('rect', { x: 14, y: 14, width: 7, height: 7, rx: 2 }),
-          h('path', { d: 'M10 6.5h4a3.5 3.5 0 0 1 3.5 3.5v4M14 17.5h-4A3.5 3.5 0 0 1 6.5 14v-4' }),
+          // A slimmer arch keeps the passage open at DSH's 16px sidebar size.
+          h('path', { d: 'M12 50V28a20 20 0 0 1 40 0v22l-6-4V28a14 14 0 0 0-28 0v18z' }),
+          h('path', { d: 'M22 53l8-25h4l8 25-10-5z' }),
         ),
         anchor &&
           createPortal(

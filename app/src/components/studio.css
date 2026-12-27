@@ -151,7 +151,7 @@ select:disabled {
   white-space: nowrap;
   letter-spacing: -0.35px;
 }
-.studio-brand svg,
+.studio-brand img,
 .studio-nav svg,
 .studio-host svg {
   flex: none;

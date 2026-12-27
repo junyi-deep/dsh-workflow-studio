@@ -6,6 +6,8 @@ import { resolve } from 'node:path'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+assert.equal(manifest.icon, './icon.svg')
+assert.ok(lstatSync(resolve(root, 'icon.svg')).size <= 256 * 1024, 'DSH icon size limit exceeded')
 const artifacts = resolve(root, 'artifacts')
 const required = new Set(['package.json', ...manifest.files.filter((name) => !name.includes('*'))])
 const asset = /^plugin\/ui\/assets\/[a-z0-9_.-]+-[a-z0-9_-]{8}\.(?:js|css)$/i
@@ -14,6 +16,7 @@ const privatePath =
 const secret = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-|ghp_|xoxb-)[a-zA-Z0-9_-]{24,}|[?&]token=[a-zA-Z0-9_-]{24,}/
 
 for (const name of [
+  'icon.svg',
   'plugin/index.js',
   'plugin/ui/index.html',
   'plugin/ui/THIRD-PARTY-NOTICES.md',

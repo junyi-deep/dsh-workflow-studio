@@ -1,6 +1,7 @@
 {
   "name": "dsh-workflow-studio",
-  "version": "0.1.3",
+  "version": "0.1.4",
+  "icon": "./icon.svg",
   "private": true,
   "type": "module",
   "main": "./plugin/index.js",
@@ -23,6 +24,7 @@
     }
   },
   "files": [
+    "icon.svg",
     "dsh/client.js",
     "plugin/index.js",
     "plugin/ui/index.html",

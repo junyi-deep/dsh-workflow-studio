@@ -4,6 +4,13 @@ import { BrowserRouter } from 'react-router'
 import './index.css'
 import App from './App.tsx'
 import { routerBasename } from '@/lib/api'
+import gateway from '../../icon.svg?inline'
+
+const favicon = document.createElement('link')
+favicon.rel = 'icon'
+favicon.type = 'image/svg+xml'
+favicon.href = gateway
+document.head.appendChild(favicon)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

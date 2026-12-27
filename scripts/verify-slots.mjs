@@ -46,6 +46,8 @@ try {
   await mkdir(root, { recursive: true })
   try {
     const tip = page.getByRole('tooltip').filter({ hasText: '设计、运行和排查工作流' })
+    assert.equal(await open.locator('svg[aria-hidden="true"] path').count(), 2)
+    await open.screenshot({ path: root + 'launcher.png' })
     await open.hover()
     await tip.waitFor()
     await page.mouse.move(650, 320)
@@ -58,6 +60,11 @@ try {
     const iframe = page.locator('iframe[title="DSH Workflow Studio"]')
     const frame = iframe.contentFrame()
     await frame.getByRole('heading', { name: '工作区概览' }).waitFor()
+    const brand = await frame.locator('.studio-brand img').evaluate(async (image) => {
+      await image.decode()
+      return [image.naturalWidth, image.naturalHeight, document.querySelector('link[rel="icon"]')?.href === image.src]
+    })
+    assert.deepEqual(brand, [64, 64, true])
     const docked = await iframe.boundingBox()
     assert.ok(docked.width >= 920 && docked.height > 810)
     // Exercise the desktop title-bar inset even when the test runner is on Linux.
