@@ -1,7 +1,7 @@
 // Use an isolated DSH web profile. Read the launch link privately from its log.
 import { readFile, mkdir } from 'node:fs/promises'
 import { chromium } from '@playwright/test'
-import { build } from 'esbuild'
+import { createSlotPage } from './slot-test-page.mjs'
 import assert from 'node:assert/strict'
 const simulated = process.argv[2] === '--simulated'
 const launch = simulated
@@ -10,38 +10,99 @@ const launch = simulated
 assert.ok(simulated || launch, 'Missing web launch URL')
 const browser = await chromium.launch({ headless: true })
 try {
+  await verifyWindowsPanel(browser)
   await verifySessionView(browser)
   if (launch) await verifyHost(browser, launch)
 } finally {
   await browser.close()
 }
 
+async function verifyWindowsPanel(browser) {
+  const { page, errors } = await createSlotPage(browser)
+  await page.addStyleTag({
+    content: 'main { position: fixed; inset: var(--dsh-windows-titlebar-height, 0px) 0 0 240px; }',
+  })
+  await page.evaluate(() => {
+    window.client.apply({
+      inject() {},
+      slots: {
+        inject: (_name, callback) => callback(),
+        register({ name, key }, component) {
+          if (name !== 'main') return
+          window.mount.render(
+            window.h(component, {
+              usePanelInfo: (select) => select({ activePanelId: key }),
+              close: () => window.mount.render(null),
+            }),
+          )
+        },
+      },
+    })
+  })
+  await verifyWindowsToolbar(page, { closeExpanded: true })
+  assert.deepEqual(errors, [])
+  await page.close()
+  console.log('Windows Tauri and Electron title-bar simulations passed.')
+}
+
+async function verifyWindowsToolbar(page, { closeExpanded = false } = {}) {
+  const expand = page.getByRole('button', { name: '展开工作台' })
+  const restore = page.getByRole('button', { name: '还原', exact: true })
+  const iframe = page.locator('iframe[title="DSH Workflow Studio"]')
+  // Model native hit testing above the document. Raising the panel's z-index cannot fix overlap.
+  const caption = await page.addStyleTag({
+    content: `html[data-windows-titlebar]:not([data-fullscreen]) body::after {
+      content: ''; position: fixed; inset: 0 0 auto; height: var(--dsh-windows-titlebar-height);
+      z-index: 2147483647;
+    }`,
+  })
+  // Tauri explicitly zeros the overlay inset. Electron uses its native caption height.
+  for (const [height, chrome, fullscreen] of [
+    [40, 40, false],
+    [40, 0, true],
+    [44, 0, false],
+  ]) {
+    await page.evaluate(
+      ([height, chrome, fullscreen]) => {
+        const root = document.documentElement
+        root.dataset.windowsTitlebar = ''
+        root.toggleAttribute('data-fullscreen', fullscreen)
+        root.style.setProperty('--dsh-windows-titlebar-height', height + 'px')
+        root.style.setProperty('--dsh-frame-chrome-top', chrome + 'px')
+      },
+      [height, chrome, fullscreen],
+    )
+    const docked = await iframe.boundingBox()
+    await expand.click()
+    const panel = page.getByRole('region', { name: 'DSH Workflow Studio' })
+    const box = await panel.boundingBox()
+    assert.equal(box.y, fullscreen ? 0 : height, 'Expanded panel must clear the native Windows caption')
+    assert.equal(box.y + box.height, page.viewportSize().height)
+    await page.mouse.move(100, 200)
+    await restore.hover()
+    await page.getByRole('tooltip').filter({ hasText: '恢复 DSH 侧栏和面板' }).waitFor()
+    await restore.locator('svg').click()
+    assert.deepEqual(await iframe.boundingBox(), docked)
+  }
+  if (closeExpanded) {
+    await expand.click()
+    await page.getByRole('button', { name: '关闭 Workflow Studio' }).click()
+    await iframe.waitFor({ state: 'detached' })
+  }
+  await caption.evaluate((el) => {
+    el.remove()
+    const root = document.documentElement
+    delete root.dataset.windowsTitlebar
+    delete root.dataset.fullscreen
+    root.style.removeProperty('--dsh-windows-titlebar-height')
+    root.style.removeProperty('--dsh-frame-chrome-top')
+  })
+}
+
 // A real cross-window postMessage round trip, with an isolated DSH composer
 // double. This test never opens a user session or sends a model request.
 async function verifySessionView(browser) {
-  const page = await browser.newPage()
-  const errors = []
-  page.setDefaultTimeout(4000)
-  page.on('pageerror', (e) => errors.push(e.message))
-  await page.route('http://studio.test/**', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<main></main><textarea></textarea>' }),
-  )
-  await page.goto('http://studio.test/')
-  const { outputFiles } = await build({
-    stdin: {
-      contents: `import * as React from 'react'
-        import * as ReactDOM from 'react-dom'
-        import { createRoot } from 'react-dom/client'
-        window.__ModuleLoader__ = { load(d) { window.client = d.factory(m => m === 'react' ? React : ReactDOM) } }
-        window.mount = createRoot(document.querySelector('main'))
-        window.h = React.createElement`,
-      resolveDir: process.cwd(),
-    },
-    bundle: true,
-    write: false,
-  })
-  await page.addScriptTag({ content: outputFiles[0].text })
-  await page.addScriptTag({ content: await readFile(new URL('../dsh/client.js', import.meta.url), 'utf8') })
+  const { page, errors } = await createSlotPage(browser)
   await page.evaluate(() => {
     const slots = {}
     const editor = document.querySelector('textarea')
@@ -263,6 +324,7 @@ async function verifyHost(browser, launch) {
     await page.screenshot({ path: root + 'inspector.png' })
     assert.ok(frames.includes('run.updated'))
     await page.getByRole('button', { name: '还原', exact: true }).click()
+    await verifyWindowsToolbar(page)
     await frame.getByText('成功', { exact: true }).first().waitFor()
     assert.equal((await iframe.boundingBox()).width, docked.width)
     const close = page.getByRole('button', { name: '关闭 Workflow Studio' })

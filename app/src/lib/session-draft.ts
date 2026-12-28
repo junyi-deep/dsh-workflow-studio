@@ -4,7 +4,25 @@ import { redactDefinition } from './workflow'
 
 export const inConversation = window.parent !== window && window.name === 'dsh-workflow-studio:session'
 
-export function fillDraft(text: string) {
+export type SessionUpdate = {
+  watcher: string
+  id?: string
+  base?: string
+  phase: 'waiting' | 'generating' | 'reply' | 'error'
+  text?: string
+  error?: string
+}
+
+export function sessionCommand(command: 'watch' | 'unwatch' | 'latest' | 'finish', id: string) {
+  if (inConversation) window.parent.postMessage({ type: 'dsh-workflow-studio:' + command, id }, location.origin)
+}
+
+export async function fingerprint(snapshot: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(snapshot))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function fillDraft(text: string, base: string) {
   return new Promise<void>((resolve, reject) => {
     const id = crypto.randomUUID()
     const origin = location.origin
@@ -26,7 +44,7 @@ export function fillDraft(text: string) {
       else resolve()
     }
     window.addEventListener('message', receive)
-    window.parent.postMessage({ type: 'dsh-workflow-studio:draft', id, text }, origin)
+    window.parent.postMessage({ type: 'dsh-workflow-studio:draft', id, text, base }, origin)
   })
 }
 

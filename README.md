@@ -20,7 +20,7 @@ https://github.com/junyi-deep/dsh-workflow-studio
 
 工作台跟随 DSH 的配色和字体。双击画布快速添加节点，拖线到空白处可续接下一步，双击连线可插入节点。底部工具栏提供自动布局、小地图和流光开关。
 
-也可以从已有 DSH 会话的「工作流」标签进入。使用 [Copilot 的会话模式](docs/COPILOT.md) 可将需求填入 DSH 草稿，手动交给当前会话的 Claude Code、Codex 等模型处理，再粘贴提案并审阅差异。
+也可以从已有 DSH 会话的「工作流」标签进入。使用 [Copilot 的会话模式](docs/COPILOT.md) 可将需求填入 DSH 草稿，手动交给当前会话的 Claude Code、Codex 等模型处理，回复完成后自动预览提案。核对节点、连线和风险后，再点「确认应用」。[查看会话预览截图](docs/images/session-proposal.png)
 
 使用命令行安装到 DSH Tauri 时，选择桌面应用实际使用的 `tauri` 配置。
 

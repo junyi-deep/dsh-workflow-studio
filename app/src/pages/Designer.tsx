@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { inConversation } from '@/lib/session-draft'
 import {
   addEdge,
   SelectionMode,
@@ -88,7 +89,9 @@ function Editor({
   const { nodes, edges, meta } = doc
   const [compact, setCompact] = useState(window.innerWidth < 1060)
   const [palette, showPalette] = useState(window.innerWidth >= 1060)
-  const [panel, showPanel] = useState<'settings' | 'copilot' | null>(null)
+  const [panel, showPanel] = useState<'settings' | 'copilot' | null>(() =>
+    inConversation && new URLSearchParams(location.search).has('dshResume') ? 'copilot' : null,
+  )
   const [fit, refit] = useState(0)
   const [locked, lock] = useState(false)
   const [preview, setPreview] = useState<Definition | null>(null)
@@ -546,6 +549,7 @@ function Editor({
             aria-pressed={panel === 'copilot'}
             onClick={() => {
               if (compact) showPalette(false)
+              else if (panel !== 'copilot') refit((v) => v + 1)
               showPanel(panel === 'copilot' ? null : 'copilot')
             }}
           >

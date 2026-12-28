@@ -28,15 +28,57 @@ class FixtureModel extends LlmAdapter {
       nodes: [{ id: 'entry', type: 'manual-trigger', name: 'Start', position: { x: 0, y: 0 } }],
       edges: [],
     }
-    const text = design
-      ? JSON.stringify(proposed)
-      : loaded
-        ? 'SKILL_CONFIRMED_BY_TOOL'
-        : tool
-          ? 'SKILL_NOT_LOADED'
-          : 'OFFLINE_MODEL_OK'
+    const request = messages.includes('[DSH Workflow Studio #')
+    const proposal = {
+      summary: '建立每日汇总工作流，先手动触发，再等待一秒。',
+      actions: [
+        {
+          tool: 'create_workflow',
+          definition: {
+            ...proposed,
+            name: '每日汇总',
+            nodes: [
+              { ...proposed.nodes[0], name: '手动触发' },
+              { id: 'delay', name: '等待一秒', type: 'delay', position: { x: 288, y: 0 }, config: { ms: 1000 } },
+            ],
+            edges: [{ id: 'e1', source: 'entry', target: 'delay', sourceHandle: 'default' }],
+          },
+        },
+        { tool: 'validate_workflow' },
+      ],
+    }
+    if (messages.includes('增加一次延时')) {
+      proposal.summary = '在现有流程的末尾再等待两秒。'
+      proposal.actions = [
+        {
+          tool: 'add_node',
+          node: {
+            id: 'delay2',
+            name: '等待两秒',
+            type: 'delay',
+            position: { x: 576, y: 0 },
+            config: { ms: 2000 },
+          },
+        },
+        { tool: 'connect_nodes', edge: { id: 'e2', source: 'delay', target: 'delay2', sourceHandle: 'default' } },
+        { tool: 'validate_workflow' },
+      ]
+    }
+    const text = request
+      ? ['请审阅以下提案。', '```json', JSON.stringify(proposal), '```', '等待确认。'].join('\n')
+      : design
+        ? JSON.stringify(proposed)
+        : loaded
+          ? 'SKILL_CONFIRMED_BY_TOOL'
+          : tool
+            ? 'SKILL_NOT_LOADED'
+            : 'OFFLINE_MODEL_OK'
     yield { type: 'block-start', index: 0, blockType: 'text' }
-    yield { type: 'text-delta', index: 0, text }
+    if (request) {
+      yield { type: 'text-delta', index: 0, text: text.slice(0, 72) }
+      await new Promise((done) => setTimeout(done, 250))
+      yield { type: 'text-delta', index: 0, text: text.slice(72) }
+    } else yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }

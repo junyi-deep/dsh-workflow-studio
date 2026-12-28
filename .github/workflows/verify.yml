@@ -19,3 +19,16 @@ jobs:
       - run: npm run verify
       - run: docker pull node:24-alpine && docker pull python:3.13-alpine
       - run: npm run test:sandbox
+
+  windows-controls:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run test:slots

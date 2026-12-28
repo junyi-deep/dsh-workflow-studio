@@ -35,6 +35,8 @@
 - 导入：外部工作流只作为不可信草稿导入，高风险节点需人工确认。
 - API：非 loopback、错误 Origin、缺失 CSRF header、超大 body 均被拒绝。
 - 截图：未认证请求 401；跨 Run／跨节点 404；目录穿越与 symlink 越界 403；伪造图片 415；非法 UUID 400；正常 PNG／JPEG／WebP 在 20 MB 内才可读取。
+- 在 Windows Tauri 模拟标题栏高 44px、通用间距为 0 的窗口，及 Electron 40px 窗口中验证展开、还原和直接关闭。还原保留同一个工作台，原生全屏无额外空白。
+- 会话提案应匹配当前用户发出的请求，忽略其他会话、工具、推理、流式片段和中止的回复。切回工作流后恢复预览。取消不保存，确认后可撤销。
 - Copilot 确认：提案必须经 `/copilot/apply` 消费一次性 `confirmToken`；令牌不能复用，未确认不得直接保存。
 
 ## 前端验收
@@ -61,7 +63,8 @@
 | 五个示例，包括外网请求 | `npm run test:examples` |
 | 三种语言的 Docker 隔离 | `npm run test:sandbox` |
 | 仓库地址到真实侧栏 | `node scripts/verify-distribution.mjs` |
-| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.1.5.tgz"` |
+| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.1.6.tgz"` |
+| Windows 标题栏、会话事件与权限 | `npm run test:slots` |
 | 宿主资源与离线模型 | `npm run test:host` |
 
 真实宿主脚本需要已安装的 DSH CLI、Git 和 pnpm。设 `DSH_TEST_CLI` 为 CLI 可执行文件的绝对路径。模型脚本还需 `DSH_TEST_LLM_MODULE` 指向该宿主安装中 `@deepseek-ai/dsh-llm/lib/index.js` 的绝对路径。脚本在独立配置内加载测试提供方，测试目录随用例清理。离线输出只验证接入逻辑，商业模型质量应由接入方在获准使用的环境中独立评估。
