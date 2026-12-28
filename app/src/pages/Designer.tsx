@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BrowserScript } from '@/lib/recording'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { inConversation } from '@/lib/session-draft'
 import {
   addEdge,
   SelectionMode,
@@ -35,6 +34,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ActionButton } from '@/components/action-button'
+import { SkillExportButton } from '@/components/skill-export'
 import { Button } from '@/components/ui/button'
 import { ErrorState, PageLoading } from '@/components/page-state'
 import { Input } from '@/components/ui/input'
@@ -105,9 +105,7 @@ function Editor({
   const { nodes, edges, meta } = doc
   const [compact, setCompact] = useState(window.innerWidth < 1060)
   const [palette, showPalette] = useState(window.innerWidth >= 1060)
-  const [panel, showPanel] = useState<'settings' | 'copilot' | null>(() =>
-    inConversation && new URLSearchParams(location.search).has('dshResume') ? 'copilot' : null,
-  )
+  const [panel, showPanel] = useState<'settings' | 'copilot' | null>(null)
   const [fit, refit] = useState(0)
   const [locked, lock] = useState(false)
   const [preview, setPreview] = useState<Definition | null>(null)
@@ -585,7 +583,7 @@ function Editor({
             {status}
           </span>
         </div>
-        <div className="graph-actions">
+        <div className="graph-actions graph-skill-actions">
           <ActionButton
             variant="ghost"
             size="icon-sm"
@@ -629,6 +627,10 @@ function Editor({
           >
             <Download aria-hidden />
           </ActionButton>
+          <SkillExportButton
+            source={{ definition }}
+            blocked={Object.keys(doc.fields).length ? '请先修正尚未完成的节点参数' : undefined}
+          />
           <ActionButton
             variant="ghost"
             size="icon-sm"
@@ -1044,6 +1046,8 @@ function Editor({
               {panel === 'copilot' ? (
                 <Suspense fallback={<PageLoading />}>
                   <CopilotPanel
+                    canvas={definition}
+                    focusedId={selected?.id}
                     definition={fresh || !nodes.length ? undefined : definition}
                     workflowId={base?.id}
                     version={base?.version}

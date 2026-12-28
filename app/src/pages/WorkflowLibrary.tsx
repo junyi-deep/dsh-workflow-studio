@@ -7,6 +7,7 @@ import {
   Ellipsis,
   GitBranch,
   History,
+  PackageOpen,
   Play,
   Plus,
   Power,
@@ -27,6 +28,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { StatusBadge } from '@/components/status-badge'
 import { Confirmation, Pager } from '@/components/collection'
+import { SkillExportDialog } from '@/components/skill-export'
 import { EmptyState, ErrorState, PageLoading } from '@/components/page-state'
 import { batchAction, api, apiPage, apiAll, readTextFile, post } from '@/lib/api'
 import { formatDate } from '@/lib/format'
@@ -37,7 +39,7 @@ import { parseDefinition } from './workbench/graph'
 import { draftKey, putDraft } from './workbench/editor'
 
 const RunDialog = lazy(() => import('./workbench/RunDialog').then((m) => ({ default: m.RunDialog })))
-type Modal = { kind: 'run' | 'remove' | 'toggle' | 'stop'; record: WorkflowRecord }
+type Modal = { kind: 'run' | 'remove' | 'toggle' | 'stop' | 'skill'; record: WorkflowRecord }
 type Impact = { versions: number; runs: number; schedules: number; references: { id: string; name: string }[] }
 const pageSize = 15
 
@@ -52,6 +54,8 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
     kind === 'stop' ? apiAll('/runs?active=true&workflowId=' + w.id) : Promise.resolve([]),
   )
   const label = w.definition.name + ' · v' + w.version
+  if (kind === 'skill')
+    return <SkillExportDialog source={{ workflow: w }} triggerId={'workflow-menu-' + w.id} close={close} />
   if (kind === 'run')
     return (
       <Suspense fallback={<PageLoading rows={1} />}>
@@ -384,7 +388,13 @@ export default function WorkflowLibrary() {
                     </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label="更多操作" data-tip={'管理 ' + def.name}>
+                        <Button
+                          id={'workflow-menu-' + w.id}
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="更多操作"
+                          data-tip={'管理 ' + def.name}
+                        >
                           <Ellipsis />
                         </Button>
                       </DropdownMenuTrigger>
@@ -410,6 +420,13 @@ export default function WorkflowLibrary() {
                         <DropdownMenuItem onSelect={() => exportDefinition(def, w.version)}>
                           <Download />
                           导出 JSON
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          data-tip="导出当前版本的脚本、参考文件和使用说明"
+                          onSelect={() => open('skill')}
+                        >
+                          <PackageOpen aria-hidden />
+                          导出 Skill
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onSelect={() => open('stop')}>

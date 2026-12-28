@@ -1,4 +1,4 @@
-import { redactSensitive } from '@dsh-workflow/core'
+import { modelContext, forModel } from './copilot-context.js'
 import { compileActions } from './copilot-actions.js'
 import { responseSignal } from './cancellation.js'
 import { randomBytes } from 'node:crypto'
@@ -12,7 +12,6 @@ import {
   copilotExplainSchema,
   copilotGenerateSchema,
   copilotModifySchema,
-  copilotReviewSchema,
 } from './schemas.js'
 import type { CopilotDebugInput, StudioServices, StudioServerOptions } from './types.js'
 import { invalidAdapterResponse, parseInput } from './validation.js'
@@ -205,25 +204,6 @@ export function registerCopilotRoutes(
     )
   }
 
-  // Pasted actions are untrusted input. Compile and preflight locally without
-  // discovering providers, calling an adapter, or accepting a raw definition.
-  app.post('/api/copilot/review', async (request) => {
-    const input = parseInput(copilotReviewSchema, request.body)
-    const target = await checkedTarget(input)
-    try {
-      return await actionProposal(input.output, input.workflow, input.workflow ? 'modify' : 'generate', target)
-    } catch (error) {
-      if (error instanceof StudioError && error.code === 'INVALID_ADAPTER_RESPONSE')
-        throw new StudioError(
-          400,
-          'VALIDATION_ERROR',
-          '会话返回的操作未通过校验，请检查 JSON 和工作流配置。',
-          error.details,
-        )
-      throw error
-    }
-  })
-
   async function generated(operation: () => unknown, signal: AbortSignal) {
     try {
       signal.throwIfAborted()
@@ -237,14 +217,27 @@ export function registerCopilotRoutes(
     }
   }
 
+  app.get('/api/copilot/library', async () => services.workflows.outlines?.() ?? [])
+
+  const nodeCatalog = async () =>
+    (await services.nodes()).filter((n) => n.category !== 'browser' || n.type === 'browser-script')
+
+  function chatAnswer(output: unknown, analysisOnly?: boolean) {
+    if (output && typeof output === 'object' && 'answer' in output) {
+      const { explanation } = validatedInsight(output.answer)
+      return { readOnly: true, summary: explanation }
+    }
+    if (analysisOnly) throw invalidAdapterResponse('DSH Copilot')
+  }
+
   app.post('/api/copilot/generate', async (request, reply) => {
     const signal = responseSignal(reply)
     const input = parseInput(copilotGenerateSchema, request.body)
-    const nodes = (await services.nodes()).filter((n) => n.category !== 'browser' || n.type === 'browser-script')
-    const output = await generated(
-      () => copilot().generate({ ...(redactSensitive(input) as typeof input), nodes, signal }),
-      signal,
-    )
+    const nodes = await nodeCatalog()
+    const context = await modelContext(services, input, nodes)
+    const output = await generated(() => copilot().generate({ ...context, nodes, signal }), signal)
+    const answer = chatAnswer(output, input.analysisOnly)
+    if (answer) return answer
     if (output && typeof output === 'object' && 'actions' in output)
       return actionProposal(output, input.workflow, 'generate')
     const definition = validatedDefinition(output)
@@ -259,11 +252,11 @@ export function registerCopilotRoutes(
     const signal = responseSignal(reply)
     const input = parseInput(copilotModifySchema, request.body)
     const target = await checkedTarget(input)
-    const nodes = (await services.nodes()).filter((n) => n.category !== 'browser' || n.type === 'browser-script')
-    const output = await generated(
-      () => copilot().modify({ ...(redactSensitive(input) as typeof input), nodes, signal }),
-      signal,
-    )
+    const nodes = await nodeCatalog()
+    const context = await modelContext(services, input, nodes)
+    const output = await generated(() => copilot().modify({ ...context, nodes, signal }), signal)
+    const answer = chatAnswer(output, input.analysisOnly)
+    if (answer) return answer
     if (output && typeof output === 'object' && 'actions' in output)
       return actionProposal(output, input.workflow, 'modify', target)
     let candidate: unknown
@@ -284,9 +277,8 @@ export function registerCopilotRoutes(
     const input = parseInput(copilotExplainSchema, request.body)
     const adapter = copilot().explain
     if (!adapter) throw unavailable('DSH Copilot', 'workflow explanation is not supported')
-    return validatedInsight(
-      await generated(() => adapter({ ...(redactSensitive(input) as typeof input), signal }), signal),
-    )
+    const context = await modelContext(services, input, await nodeCatalog())
+    return validatedInsight(await generated(() => adapter({ ...context, signal }), signal))
   })
 
   app.post('/api/copilot/debug', async (request, reply) => {
@@ -311,9 +303,7 @@ export function registerCopilotRoutes(
       }
       evidence = { run, workflow, logs, nodeId: input.nodeId }
     } else evidence = input
-    return validatedInsight(
-      await generated(() => adapter({ ...(redactSensitive(evidence) as CopilotDebugInput), signal }), signal),
-    )
+    return validatedInsight(await generated(() => adapter({ ...forModel(evidence), signal }), signal))
   })
 
   app.post('/api/copilot/cancel', async (request, reply) => {

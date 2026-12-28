@@ -1,0 +1,7 @@
+/* Keep all eleven designer actions on one row on phone-sized canvases. */
+@container (max-width: 480px) {
+  .graph-workspace .graph-actions.graph-skill-actions [data-slot='button'] {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}

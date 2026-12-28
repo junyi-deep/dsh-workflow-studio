@@ -70,7 +70,12 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
       '',
     )
   lines.push('const browser = await chromium.launch({ headless: false })')
-  lines.push('const page = await browser.newPage()')
+  // A later open creates another tab in the same session, preserving cookies.
+  const multiplePages = recording.steps.some(
+    (step, index) => step.operation === 'open' && (index > 0 || recording.initialUrl),
+  )
+  if (multiplePages) lines.push('const context = await browser.newContext()', 'let page = await context.newPage()')
+  else lines.push('const page = await browser.newPage()')
   if (recording.initialUrl) lines.push(`await page.goto(${JSON.stringify(safeUrl(recording.initialUrl))})`)
   for (const [index, step] of recording.steps.entries()) {
     if (index === 0 && step.operation === 'navigate' && recording.initialUrl && step.url === recording.initialUrl)
@@ -79,9 +84,16 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
     const value = step.sensitive ? '[REDACTED]' : step.value
     const text = requiresValue(step) ? `secret('DSH_STEP_${index + 1}')` : JSON.stringify(String(value ?? ''))
     switch (step.operation) {
-      case 'open':
-        lines.push('// Open uses the browser supplied by the caller.')
+      case 'open': {
+        if (index > 0 || recording.initialUrl) lines.push('page = await context.newPage()')
+        if (step.url) {
+          const url = safeUrl(step.url)
+          if (!/^https?:\/\//.test(url) || step.url.length > 8192)
+            throw new WorkflowError('Invalid recording URL', 'INVALID_RECORDING')
+          lines.push(`await page.goto(${JSON.stringify(url)})`)
+        }
         break
+      }
       case 'navigate':
         lines.push(`await page.goto(${JSON.stringify(safeUrl(step.url ?? String(value ?? '')))})`)
         break

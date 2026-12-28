@@ -274,6 +274,24 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
     testNode: (node, input, confirmRisk) => testNode(node, input, confirmRisk, registry, storage, dataDirectory),
     preflight: (definition) => preflight(definition, registry, storage),
     workflows: {
+      // The mention menu needs identifiers and labels, never raw configurations.
+      outlines: () =>
+        storage.db
+          .prepare(
+            `
+        SELECT id, version, name, (SELECT json_group_array(json_object(
+          'id', json_extract(n.value, '$.id'), 'type', json_extract(n.value, '$.type'), 'name', json_extract(n.value, '$.name')
+        )) FROM json_each(w.definition_json, '$.nodes') n) AS nodes
+        FROM workflows w ORDER BY updated_at DESC, rowid DESC
+      `,
+          )
+          .all()
+          .map((row) => ({
+            id: String(row.id),
+            version: Number(row.version),
+            name: String(row.name),
+            nodes: JSON.parse(String(row.nodes)),
+          })),
       list: (query) => listWorkflows(storage, query, (id) => enrich(requireWorkflow(storage, id))),
       get: (id) => enrich(requireWorkflow(storage, id)),
       create: (definition) => {

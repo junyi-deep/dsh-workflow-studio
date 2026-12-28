@@ -14,6 +14,8 @@ const result = await build({
   entryPoints: ['dsh/index.js'],
   outfile: 'plugin/index.js',
   platform: 'node',
+  // Normalize fflate's built-in import before checking host dependencies.
+  alias: { module: 'node:module' },
   bundle: true,
   format: 'esm',
   target: 'node22',

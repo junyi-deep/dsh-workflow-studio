@@ -1,18 +1,15 @@
+import { CopilotMentions, type Mention } from './workbench/CopilotMentions'
 import { useState, useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { ArrowUp, Check, RotateCcw, Sparkles, Square, TextSearch, X } from 'lucide-react'
+import { ArrowUp, BookOpen, Check, RotateCcw, Sparkles, Square, TextSearch, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, post, jsonBody } from '@/lib/api'
 import { useApiData } from '@/hooks/use-api'
 import type { WorkflowDefinition, WorkflowRecord, Capabilities } from '@/lib/types'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { WorkflowDiff } from '@/components/diff'
 import { ErrorState, PageLoading } from '@/components/page-state'
-import { inConversation, sessionCommand } from '@/lib/session-draft'
 import { ProposalCanvas } from './workbench/ProposalCanvas'
-import { SessionComposer } from './SessionComposer'
-import { redactDefinition } from '@/lib/workflow'
 
 type Proposal = {
   definition: WorkflowDefinition
@@ -21,32 +18,41 @@ type Proposal = {
   risks?: string[]
   confirmToken: string
   expiresAt: string
-  session?: boolean
-  requestId?: string
 }
 type Props = {
+  canvas?: WorkflowDefinition
+  focusedId?: string
+  switching?: boolean
+  onTarget?: (id: string) => void
   definition?: WorkflowDefinition
   workflowId?: string
   version?: number
   onApply?: (value: WorkflowDefinition) => void
   onSaved?: (id: string) => Promise<void>
 }
-type Turn = { role: 'user' | 'assistant'; text: string; session?: boolean }
+type Turn = { role: 'user' | 'assistant'; text: string }
 type Edit = { saved: WorkflowRecord; before?: WorkflowDefinition }
-function finish(p: Proposal) {
-  if (p.requestId) sessionCommand('finish', p.requestId)
-}
 function cancel(p: Proposal) {
-  finish(p)
   return post('/copilot/cancel', { confirmToken: p.confirmToken }).catch(() => undefined)
 }
 
-export function CopilotPanel({ definition, workflowId, version, onApply, onSaved }: Props) {
-  const [sessionMode, setSessionMode] = useState(inConversation)
+export function CopilotPanel({
+  definition,
+  canvas,
+  focusedId,
+  workflowId,
+  version,
+  onApply,
+  onSaved,
+  switching,
+  onTarget,
+}: Props) {
+  const [refs, setRefs] = useState<Mention[]>([])
+  const [analysisOnly, setAnalysisOnly] = useState(false)
   const [prompt, setPrompt] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [pending, setPending] = useState<Proposal | null>(null)
-  const [busy, setBusy] = useState<'thinking' | 'reviewing' | 'saving' | ''>('')
+  const [busy, setBusy] = useState<'thinking' | 'saving' | ''>('')
   const [error, setError] = useState('')
   const [edit, setEdit] = useState<Edit>()
   const [confirmUndo, setConfirmUndo] = useState(false)
@@ -55,11 +61,10 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
   const last = useRef<HTMLDivElement>(null)
   const caps = useApiData<Capabilities>(() => api('/capabilities'))
   const offline = caps.error || (caps.data && !(caps.data.copilot ?? caps.data.models))
-  const snapshot = JSON.stringify([workflowId, version, definition])
+  const snapshot = JSON.stringify([workflowId, version, definition ?? canvas])
   const changed = !!pending && base.current !== snapshot
-  const messages = turns.filter((item) => Boolean(item.session) === sessionMode)
   const preview = useRef<HTMLElement>(null)
-  const disabled = !!busy || !!offline
+  const disabled = !!busy || !!offline || !!switching
   useEffect(
     () => () => {
       abort.current?.abort()
@@ -70,7 +75,6 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
     if (!pending) return
     const timer = setTimeout(
       () => {
-        finish(pending)
         setPending(null)
         setError('提案已过期，请重新提交需求。')
       },
@@ -84,17 +88,19 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
   }, [turns, pending, error])
   async function send(explain = false) {
     const input = explain ? '解释当前工作流，指出配置风险与改进建议' : prompt.trim()
-    if (!input || disabled) return
+    if (!input || disabled || changed) return
     const controller = new AbortController()
     abort.current = controller
     const history = [...turns, { role: 'user' as const, text: input }]
     setBusy('thinking')
     setError('')
     setTurns(history)
-    setPrompt('')
-    const workflow = pending?.definition ?? definition
+    if (!explain) setPrompt('')
+    const workflow =
+      pending?.definition ??
+      definition ??
+      (refs.some((r) => r.ref.kind !== 'type' && !r.ref.workflowId) ? canvas : undefined)
     const context = history
-      .filter((item) => !item.session)
       .slice(-7)
       .map((item) => (item.role === 'user' ? '需求' : '答复') + ' ' + item.text)
       .join('\n')
@@ -106,8 +112,10 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
         {
           method: 'POST',
           ...jsonBody({
-            workflow: workflow && redactDefinition(workflow),
-            ...(!explain ? { prompt: context, workflowId, expectedVersion: version } : {}),
+            workflow,
+            prompt: context,
+            references: refs.map((item) => item.ref),
+            ...(!explain ? { analysisOnly, workflowId, expectedVersion: version } : {}),
           }),
           signal: controller.signal,
         },
@@ -137,30 +145,8 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
       }
     } catch (e) {
       setError(controller.signal.aborted ? '已停止生成。' : (e as Error).message)
+      setTurns(turns)
       if (!explain) setPrompt(input)
-    } finally {
-      setBusy('')
-    }
-  }
-  async function review(output: unknown, requestId?: string) {
-    setBusy('reviewing')
-    setError('')
-    try {
-      const response = await post<Proposal & { readOnly?: boolean }>('/copilot/review', {
-        output,
-        workflow: definition,
-        ...(definition ? { workflowId, expectedVersion: version } : {}),
-      })
-      if (!response.readOnly) {
-        if (pending) void cancel(pending)
-        base.current = snapshot
-        setPending({ ...response, session: true, requestId })
-      }
-      const text = response.readOnly
-        ? [response.summary, ...(response.plan ?? [])].join('\n')
-        : response.summary || '会话提案已通过校验，请检查变更。'
-      setTurns((current) => [...current, { role: 'assistant', text, session: true }])
-      return !response.readOnly
     } finally {
       setBusy('')
     }
@@ -174,8 +160,8 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
         confirmToken: pending.confirmToken,
         draftOnly: !!onApply,
       })
-      finish(pending)
       setPending(null)
+      setRefs([])
       if (onApply) onApply(response.definition)
       else {
         setEdit({ saved: response.workflow, before: definition })
@@ -202,6 +188,7 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
         await api('/workflows/' + edit.saved.id + '?unused=true&expectedVersion=' + edit.saved.version, {
           method: 'DELETE',
         })
+      setRefs([])
       setEdit(undefined)
       setConfirmUndo(false)
       await onSaved?.(edit.before ? edit.saved.id : '')
@@ -215,11 +202,11 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
   return (
     <section className={'assistant-panel ' + (onApply ? 'embedded' : 'panel')} aria-label="AI Copilot">
       <div className="assistant-thread" aria-live="polite">
-        {!messages.length && !pending && (
+        {!turns.length && !pending && (
           <div className="assistant-start">
             <Sparkles size={26} />
             <h2>{definition ? '一起改进工作流' : '描述你想自动完成的任务'}</h2>
-            <p>先审阅节点、连接与风险，再决定是否应用。</p>
+            <p>用 @ 引用工作流或节点。修改前可以先预览差异。</p>
             {(definition
               ? ['检查是否遗漏了失败分支', '为写入操作增加人工审批']
               : ['筛选 CSV 中金额大于 500 的订单', '每个工作日早上 9 点读取数据并生成摘要']
@@ -230,7 +217,7 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
             ))}
           </div>
         )}
-        {messages.map((m, i) => (
+        {turns.map((m, i) => (
           <p key={i} className={'turn ' + m.role}>
             {m.text}
           </p>
@@ -255,7 +242,7 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
             <WorkflowDiff before={definition} after={pending.definition} />
             <p className="muted">
               {changed
-                ? '画布已经变化，请按最新内容重新生成提案。'
+                ? '画布已经变化，请取消旧提案，再按最新内容生成。'
                 : '请在 ' + new Date(pending.expiresAt).toLocaleTimeString('zh-CN') + ' 前确认。'}
             </p>
             <div className="toolbar">
@@ -293,6 +280,7 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
               variant="ghost"
               size="sm"
               disabled={!!busy}
+              data-tip="恢复上次修改，或移除新建且未使用的工作流"
               onClick={() => (confirmUndo ? void undo() : setConfirmUndo(true))}
             >
               <RotateCcw />
@@ -312,99 +300,129 @@ export function CopilotPanel({ definition, workflowId, version, onApply, onSaved
         )}
         <div ref={last} />
       </div>
-      {!pending?.session && (
-        <div className="composer">
-          <div className="mb-1 flex flex-wrap gap-1" role="group" aria-label="选择助手来源">
+      <div className="composer">
+        {offline && (
+          <p className="notice">
+            {caps.error?.message ?? '请在 DSH 中连接可直接调用的模型。'}{' '}
+            <Link className="text-link" to="/settings">
+              查看连接
+            </Link>
+          </p>
+        )}
+        {refs.length > 0 && (
+          <p className="mention-target">
+            {analysisOnly
+              ? '仅分析引用和上下文'
+              : onApply
+                ? '仅修改当前画布'
+                : definition
+                  ? '修改目标 · ' + definition.name
+                  : '新建工作流 · 引用仅供参考'}
+          </p>
+        )}
+        <CopilotMentions
+          graph={pending?.definition ?? definition ?? canvas}
+          currentId={workflowId}
+          focusedId={focusedId}
+          value={prompt}
+          setValue={setPrompt}
+          items={refs}
+          change={setRefs}
+          submit={() => void send()}
+          onChooseTarget={
+            !pending && onTarget
+              ? (id) => {
+                  // Keep existing canvas references bound to the original target.
+                  if (workflowId && version)
+                    setRefs((previous) =>
+                      previous.map((item) =>
+                        item.ref.kind === 'type' || item.ref.workflowId
+                          ? item
+                          : {
+                              ...item,
+                              ref: { ...item.ref, workflowId, version },
+                              detail:
+                                (definition?.name ?? '工作流') +
+                                ' · v' +
+                                version +
+                                ' · ' +
+                                item.detail.replace(/^当前画布 · /, ''),
+                            },
+                      ),
+                    )
+                  setEdit(undefined)
+                  setConfirmUndo(false)
+                  setTurns([])
+                  setError('')
+                  onTarget(id)
+                }
+              : undefined
+          }
+          locked={!!busy || !!switching}
+        />
+        <div className="toolbar">
+          <Button
+            size="sm"
+            variant={analysisOnly ? 'secondary' : 'ghost'}
+            aria-pressed={analysisOnly}
+            disabled={!!busy}
+            data-tip="开启后只回答问题，不生成修改提案"
+            onClick={() => setAnalysisOnly(!analysisOnly)}
+          >
+            <BookOpen />
+            仅分析
+          </Button>
+          {definition && (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-tip="分析当前流程的步骤与风险，不生成修改提案"
+              disabled={disabled || changed}
+              onClick={() => void send(true)}
+            >
+              <TextSearch />
+              解释流程
+            </Button>
+          )}
+          <span className="flex-1" />
+          {busy === 'thinking' ? (
             <Button
               size="sm"
-              variant={sessionMode ? 'ghost' : 'secondary'}
-              aria-pressed={!sessionMode}
-              disabled={!!busy || !!pending}
-              data-tip="通过 DSH 模型服务生成和校验提案，独立于会话"
-              onClick={() => setSessionMode(false)}
+              variant="outline"
+              data-tip="停止生成，保留输入内容"
+              onClick={() => abort.current?.abort()}
             >
-              模型直连
+              <Square />
+              停止
             </Button>
-            <Button
-              size="sm"
-              variant={sessionMode ? 'secondary' : 'ghost'}
-              aria-pressed={sessionMode}
-              disabled={!!busy || !!pending}
-              data-tip={
-                inConversation ? '使用当前会话的模型，自动预览完整回复中的提案' : '通过 DSH 会话交换工作流提案'
-              }
-              onClick={() => setSessionMode(true)}
-            >
-              {inConversation ? '当前会话' : 'DSH 会话'}
-            </Button>
-          </div>
-          {sessionMode ? (
-            <SessionComposer
-              definition={definition}
-              prompt={prompt}
-              setPrompt={setPrompt}
-              review={review}
-              snapshot={snapshot}
-              blocked={!!busy}
-            />
           ) : (
-            <>
-              {offline && (
-                <p className="notice">
-                  {caps.error?.message ?? '未连接可直调的模型。可切换到 DSH 会话。'}{' '}
-                  <Link className="text-link" to="/settings">
-                    查看连接
-                  </Link>
-                </p>
-              )}
-              <Textarea
-                aria-label="描述工作流需求"
-                placeholder="描述步骤、条件和预期结果…"
-                maxLength={16000}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) void send()
-                }}
-              />
-              <div className="toolbar">
-                {definition && (
-                  <Button variant="ghost" size="sm" disabled={disabled} onClick={() => void send(true)}>
-                    <TextSearch />
-                    解释流程
-                  </Button>
-                )}
-                <span className="flex-1" />
-                {busy === 'thinking' ? (
-                  <Button size="sm" variant="outline" onClick={() => abort.current?.abort()}>
-                    <Square />
-                    停止
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    data-tip="发送需求（⌘ / Ctrl + Enter）"
-                    disabled={disabled || !prompt.trim()}
-                    onClick={() => void send()}
-                  >
-                    <ArrowUp />
-                    发送
-                  </Button>
-                )}
-              </div>
-            </>
+            <Button
+              size="sm"
+              data-tip="发送需求（⌘ / Ctrl + Enter）"
+              disabled={disabled || changed || !prompt.trim()}
+              onClick={() => void send()}
+            >
+              <ArrowUp />
+              发送
+            </Button>
           )}
         </div>
-      )}
+      </div>
     </section>
   )
 }
 
 export default function Copilot() {
   const [params, setParams] = useSearchParams()
-  const [session, setSession] = useState(0)
-  const list = useApiData<WorkflowRecord[]>(() => api('/workflows'))
-  const selected = list.data?.find((item) => item.id === params.get('workflowId'))
+  const [resetKey, setResetKey] = useState(0)
+  const id = params.get('workflowId') ?? ''
+  const list = useApiData(async () => {
+    const options = await api<{ id: string; version: number; name: string }[]>('/copilot/library')
+    const selected = id ? await api<WorkflowRecord>('/workflows/' + encodeURIComponent(id)) : undefined
+    return { options, selected }
+  }, [id])
+  const selected = list.data?.selected
+  const switching = list.loading || (selected?.id ?? '') !== id
   function choose(id: string) {
     setParams(id ? { workflowId: id } : {}, { replace: true })
   }
@@ -418,32 +436,35 @@ export default function Copilot() {
         <select
           aria-label="工作流"
           value={selected?.id ?? ''}
+          disabled={list.loading}
           onChange={(e) => {
             choose(e.target.value)
-            setSession((n) => n + 1)
+            setResetKey((n) => n + 1)
           }}
         >
           <option value="">新建工作流</option>
-          {list.data?.map((w) => (
+          {list.data?.options.map((w) => (
             <option key={w.id} value={w.id}>
-              {w.definition.name} · v{w.version}
+              {w.name} · v{w.version}
             </option>
           ))}
         </select>
       </div>
       {list.error ? (
         <ErrorState message={list.error.message} retry={() => void list.refresh()} />
-      ) : list.loading ? (
+      ) : !list.data ? (
         <PageLoading />
       ) : (
         <CopilotPanel
-          key={session}
+          key={resetKey}
+          onTarget={choose}
+          switching={switching}
           definition={selected?.definition}
           workflowId={selected?.id}
           version={selected?.version}
-          onSaved={async (id) => {
-            await list.refresh(true)
-            choose(id)
+          onSaved={async (nextId) => {
+            if (nextId === id) await list.refresh(true)
+            else choose(nextId)
           }}
         />
       )}

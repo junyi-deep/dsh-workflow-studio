@@ -21,6 +21,13 @@ export interface Page<T> {
   pageSize: number
 }
 
+export interface WorkflowOutline {
+  id: string
+  version: number
+  name: string
+  nodes: Pick<WorkflowNode, 'id' | 'type' | 'name'>[]
+}
+
 export interface WorkflowListQuery {
   search?: string
   tags?: string[]
@@ -100,21 +107,27 @@ export interface ScheduleCreateInput {
   input?: unknown
 }
 
-export interface CopilotGenerateInput {
+export interface CopilotContext {
+  references?: Record<string, unknown>[]
+  analysisOnly?: boolean
+}
+
+export interface CopilotGenerateInput extends CopilotContext {
   nodes?: NodeDefinition[]
   prompt: string
   signal?: AbortSignal
   workflow?: WorkflowDefinition
 }
 
-export interface CopilotModifyInput {
+export interface CopilotModifyInput extends CopilotContext {
   nodes?: NodeDefinition[]
   signal?: AbortSignal
   prompt: string
   workflow: WorkflowDefinition
 }
 
-export interface CopilotExplainInput {
+export interface CopilotExplainInput extends CopilotContext {
+  prompt?: string
   signal?: AbortSignal
   workflow: WorkflowDefinition
 }
@@ -197,6 +210,7 @@ export interface StudioServices {
   testNode?(node: WorkflowNode, input: unknown, confirmRisk: boolean): MaybePromise<unknown>
   preflight?(definition: WorkflowDefinition): MaybePromise<WorkflowValidationResult>
   workflows: {
+    outlines?(): MaybePromise<WorkflowOutline[]>
     list(query: WorkflowListQuery): MaybePromise<Page<WorkflowRecord>>
     get(id: string): MaybePromise<WorkflowRecord>
     create(definition: WorkflowDefinition): MaybePromise<WorkflowRecord>

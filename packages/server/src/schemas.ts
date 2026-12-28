@@ -44,7 +44,9 @@ export const runQuerySchema = z.object({
   search: z.string().trim().max(200).optional(),
   active: booleanQuery.optional(),
   workflowId: z.string().uuid().optional(),
-  state: z.enum(['CREATED', 'QUEUED', 'RUNNING', 'PAUSED', 'WAITING', 'SUCCESS', 'FAILED', 'CANCELLED']).optional(),
+  state: z
+    .enum(['CREATED', 'QUEUED', 'RUNNING', 'PAUSED', 'WAITING', 'SUCCESS', 'FAILED', 'CANCELLED'])
+    .optional(),
   page: pageSchema,
   pageSize: pageSizeSchema,
 })
@@ -61,7 +63,11 @@ export const createCredentialInputSchema = credentialSchema.pick({ name: true, t
 })
 
 const expectedVersion = z.number().int().positive()
-export const activationSchema = z.object({ enabled: z.boolean(), expectedVersion, confirmRisk: z.boolean().optional() })
+export const activationSchema = z.object({
+  enabled: z.boolean(),
+  expectedVersion,
+  confirmRisk: z.boolean().optional(),
+})
 export const deleteOptionsSchema = z.object({
   expectedVersion: z.coerce.number().int().positive().optional(),
   unused: booleanQuery.optional(),
@@ -92,27 +98,39 @@ export const schedulePatchSchema = scheduleCreateInputSchema
     enabled: z.boolean(),
   })
   .partial()
-export const copilotGenerateSchema = copilotInputSchema
+const librarySource = { workflowId: z.string().uuid(), version: expectedVersion }
+const mentionSchema = z.union([
+  z.strictObject({ kind: z.literal('workflow') }),
+  z.strictObject({ kind: z.literal('workflow'), ...librarySource }),
+  z.strictObject({ kind: z.literal('node'), nodeId: workflowNodeSchema.shape.id }),
+  z.strictObject({ kind: z.literal('node'), nodeId: workflowNodeSchema.shape.id, ...librarySource }),
+  z.strictObject({ kind: z.literal('type'), nodeType: workflowNodeSchema.shape.type }),
+])
+export type Mention = z.infer<typeof mentionSchema>
+const references = z.array(mentionSchema).max(8).optional()
+export const copilotGenerateSchema = copilotInputSchema.extend({
+  references,
+  analysisOnly: z.boolean().optional(),
+})
 const proposalTarget = {
   workflowId: z.string().uuid().optional(),
   expectedVersion: expectedVersion.optional(),
 }
-export const copilotModifySchema = copilotInputSchema
+export const copilotModifySchema = copilotGenerateSchema
   .extend({ workflow: workflowDefinitionSchema, ...proposalTarget })
-  .refine((value) => Boolean(value.workflowId) === Boolean(value.expectedVersion), '工作流 ID 与基础版本必须同时提供')
-export const copilotReviewSchema = z
-  .strictObject({ output: z.unknown(), workflow: workflowDefinitionSchema.optional(), ...proposalTarget })
   .refine(
-    ({ workflow, workflowId, expectedVersion }) =>
-      (workflowId === undefined && expectedVersion === undefined) ||
-      (workflow !== undefined && workflowId !== undefined && expectedVersion !== undefined),
-    '指定修改目标时需要同时提供基础工作流、工作流 ID 和基础版本',
+    (value) => Boolean(value.workflowId) === Boolean(value.expectedVersion),
+    '工作流 ID 与基础版本必须同时提供',
   )
 export const copilotApplySchema = z.object({
   confirmToken: z.string().min(32).max(256),
   draftOnly: z.boolean().optional(),
 })
-export const copilotExplainSchema = z.object({ workflow: workflowDefinitionSchema })
+export const copilotExplainSchema = z.object({
+  workflow: workflowDefinitionSchema,
+  references,
+  prompt: copilotInputSchema.shape.prompt.optional(),
+})
 export const copilotDebugSchema = z.union([
   z.object({ runId: z.string().uuid(), nodeId: z.string().min(1).max(128).optional() }),
   copilotExplainSchema.extend({

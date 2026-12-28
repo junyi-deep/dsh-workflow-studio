@@ -1,5 +1,6 @@
 import { WorkflowError, type BrowserCommand, type BrowserRecording } from '@dsh-workflow/core'
 import { z } from 'zod'
+import { registerSkillRoutes } from './skill-export.js'
 import { responseSignal } from './cancellation.js'
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
@@ -46,6 +47,7 @@ function credentialMetadata(input: Credential): Credential {
 }
 
 export function registerRestRoutes(app: FastifyInstance, services: StudioServices): void {
+  registerSkillRoutes(app, services)
   app.get('/api/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }))
   app.get('/api/capabilities', async () => services.capabilities())
   app.get('/api/stats', async (request) => services.stats(parseInput(statsQuerySchema, request.query).timezone))

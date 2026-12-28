@@ -20,7 +20,7 @@ https://github.com/junyi-deep/dsh-workflow-studio
 
 工作台跟随 DSH 的配色和字体。双击画布快速添加节点，拖线到空白处可续接下一步，双击连线可插入节点。底部工具栏提供自动布局、小地图和流光开关。
 
-也可以从已有 DSH 会话的「工作流」标签进入。使用 [Copilot 的会话模式](docs/COPILOT.md) 可将需求填入 DSH 草稿，手动交给当前会话的 Claude Code、Codex 等模型处理，回复完成后自动预览提案。核对节点、连线和风险后，再点「确认应用」。[查看会话预览截图](docs/images/session-proposal.png)
+在设计器的「AI 助手」或「AI Copilot」页面输入 `@`，可搜索当前草稿中的节点、工作流库中的工作流及其节点、可用的节点类型。选中后，助手会结合脱敏上下文分析流程或生成修改提案。设计器只修改当前草稿。在独立的 Copilot 页面，先选定要编辑的工作流，引用其他工作流只供参考。详见 [Copilot 引用与预览](docs/COPILOT.md)。
 
 使用命令行安装到 DSH Tauri 时，选择桌面应用实际使用的 `tauri` 配置。
 
@@ -46,6 +46,12 @@ dsh --profile web
 
 ![工作区概览，使用隔离环境中实际运行的示例数据](docs/images/overview.png)
 
+## 用 Skill 分享工作流和录制
+
+在工作流库的「更多操作」、设计器或浏览器录制页点「导出 Skill → 下载 Skill ZIP」。工作流包会带上子工作流和节点选定版本的浏览器脚本。分享前请检查 `scripts/` 里的源码和 `references/` 里的网址、示例输入及业务数据。凭据库、执行记录和浏览器登录状态不会随包迁移。
+
+接收方解压后进入含 `SKILL.md` 的目录，先审阅说明和脚本，再用 Node.js 22 或更高版本运行 `node scripts/import.mjs` 离线预览。确认目标地址和凭据绑定后，运行 `node scripts/import.mjs --api http://127.0.0.1:8787/api` 导入本机独立工作台。导入只会新建副本，工作流默认停用。详见[凭据映射、DSH 地址和单独回放](docs/USER_GUIDE.md#用-skill-分享工作流和录制)。
+
 ## 功能与运行条件
 
 | 功能 | 可用条件 |
@@ -55,8 +61,8 @@ dsh --profile web
 | 手动、Cron、间隔、文件、事件与 Webhook 触发 | 保存后按版本显式启用，手动运行无需启用 |
 | HTTP、数据转换、文件与 SQLite 节点 | 本机服务，文件访问限制在数据目录下的 `triggers` |
 | 浏览器录制、脚本库、回放与步骤截图 | 录制可连接本机 CDP 或启动 Chromium。回放与执行使用独立 Playwright Chromium |
-| 模型、AI 判断、Copilot 直连 | DSH 配置可用的模型提供方 |
-| Agent 与 Skill | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
+| 模型、AI 判断、Copilot | DSH 配置支持直接调用的模型提供方 |
+| Agent 与 Skill 节点 | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
 | 加密凭据与跨进程恢复敏感输入 | 启动前提供稳定的 `DSH_WORKFLOW_MASTER_KEY` |
 | JavaScript、TypeScript、Python | 显式开启 Docker 沙箱并准备两张本地镜像 |
 
@@ -82,11 +88,13 @@ npm run dev
 npm run verify
 npm run test:examples
 npm run test:pipeline
+npm run test:skill
 npm run test:sandbox
 ```
 
 - `verify` 构建前后端、生成 Schema、检查类型和 ESLint、运行单元及浏览器用例，并验证可独立安装的压缩包。浏览器测试默认使用隔离服务。
 - `npm run test:pipeline -- --preview` 在隔离工作台中运行 32 节点的仓配样例，打印工作流、四段 CDP 录制和执行记录的本地链接。可在浏览器里修改、重跑，用 Ctrl+C 退出。详见[录制与串联](docs/USER_GUIDE.md#浏览器录制)。
+- `npm run test:skill` 在两个隔离的工作台之间导出、导入 Skill，并用真实 Chromium 验证导入后的流程。
 - `test:examples` 包含一次真实 GitHub API 请求，需要网络。`test:sandbox` 需要 Docker 和预拉取的镜像。
 - 修改源码后，重新执行 `npm run build && npm run schema` 并同时提交生成的 `plugin/` 和 `schemas/`。发布前用干净的 DSH 配置重复安装检查。
 

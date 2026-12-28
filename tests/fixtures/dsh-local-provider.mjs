@@ -22,13 +22,12 @@ class FixtureModel extends LlmAdapter {
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
-    const design = String(options.system ?? '').includes('Design a DSH workflow')
+    const design = messages.includes('Create a manual workflow')
     const proposed = {
       name: 'Local proposal',
       nodes: [{ id: 'entry', type: 'manual-trigger', name: 'Start', position: { x: 0, y: 0 } }],
       edges: [],
     }
-    const request = messages.includes('[DSH Workflow Studio #')
     const proposal = {
       summary: '建立每日汇总工作流，先手动触发，再等待一秒。',
       actions: [
@@ -65,21 +64,18 @@ class FixtureModel extends LlmAdapter {
         { tool: 'validate_workflow' },
       ]
     }
-    const text = request
-      ? ['请审阅以下提案。', '```json', JSON.stringify(proposal), '```', '等待确认。'].join('\n')
-      : design
-        ? JSON.stringify(proposed)
-        : loaded
-          ? 'SKILL_CONFIRMED_BY_TOOL'
-          : tool
-            ? 'SKILL_NOT_LOADED'
-            : 'OFFLINE_MODEL_OK'
+    const text =
+      messages.includes('生成每日汇总') || messages.includes('增加一次延时')
+        ? JSON.stringify(proposal)
+        : design
+          ? JSON.stringify(proposed)
+          : loaded
+            ? 'SKILL_CONFIRMED_BY_TOOL'
+            : tool
+              ? 'SKILL_NOT_LOADED'
+              : 'OFFLINE_MODEL_OK'
     yield { type: 'block-start', index: 0, blockType: 'text' }
-    if (request) {
-      yield { type: 'text-delta', index: 0, text: text.slice(0, 72) }
-      await new Promise((done) => setTimeout(done, 250))
-      yield { type: 'text-delta', index: 0, text: text.slice(72) }
-    } else yield { type: 'text-delta', index: 0, text }
+    yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }

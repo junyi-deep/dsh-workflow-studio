@@ -19,6 +19,7 @@ import { toast } from 'sonner'
 import { ActionButton } from '@/components/action-button'
 import { ErrorState, PageLoading } from '@/components/page-state'
 import { RecordingInsert } from '@/components/recording-insert'
+import { SkillExportButton } from '@/components/skill-export'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -532,6 +533,18 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             <Code2 aria-hidden />
             <span className="graph-word">预览与下载</span>
           </ActionButton>
+          <SkillExportButton
+            source={{ recording: result?.recording ?? recording }}
+            blocked={
+              capture
+                ? '请先停止录制'
+                : !steps.length
+                  ? '请先录制或添加操作'
+                  : !ready
+                    ? generationError || '请填写脚本名称，等待脚本生成完成'
+                    : undefined
+            }
+          />
           <ActionButton
             label="在独立浏览器回放"
             tooltip={recording.initialUrl ? '在独立浏览器中回放当前步骤' : '独立回放需要先添加「打开网页」步骤'}

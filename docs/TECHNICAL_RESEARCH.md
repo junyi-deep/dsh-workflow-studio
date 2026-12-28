@@ -7,14 +7,14 @@
 > 文档性质：基于官方标签源码与 npm 发布包的静态技术调研；**不是实机集成验收报告**。本文主体保留 Phase 0 当时结论，当前实现与验证状态以 `DEVELOPMENT_PROGRESS.md` 为准。
 > 结论：**Conditional-Go（有条件继续）**。DSH 能承载插件界面、模型、工具、Agent 与部分浏览器自动化，但 Workflow Studio 的确定性执行内核、运行持久化、审批恢复、加密凭据中心、任意代码隔离和录制器仍需项目自行实现或引入明确的适配组件。
 >
-> 当前补充：项目已实现独立 Runtime、SQLite、加密凭据和独立 Playwright Recorder，并完成本地测试、真实 Chromium、托管路由契约与 npm tarball 安装验证。后续已补充端口运行时校验、安全截图预览、失败节点续跑、AI 工作流解释／执行诊断和 Copilot 一次性确认令牌。任意 Code 节点仍默认关闭，真实 DSH CLI／Slots／模型／Agent／Skill 实机验收仍未执行；AI explain／debug 目前只通过模拟模型流的契约测试。
+> 0.1.8 实现说明见[架构](ARCHITECTURE.md)和 [Copilot 引用与预览](COPILOT.md)。工作台从 DSH 侧栏打开，Copilot 通过 `ctx.llm.stream` 调用模型。用户可用 `@` 引用当前草稿中的节点、工作流库中的工作流及其节点、可用的节点类型。Agent 和 Skill 节点仍使用父会话解析资源。下文对 Session 持久化的调研仅描述宿主能力，Copilot 无需订阅会话事件。
 
 ## 1. 执行摘要
 
 ### 1.1 可以继续建设的部分
 
 1. DSH 的 Cordis 插件、bundle patch、Host／Client 分包、webServer、React Slots 与设置体系，足以作为 Workflow Studio 的集成外壳。
-2. `ctx.llm`、`ctx.tools`、`ctx.agents` 和 `ctx.subagents` 可分别支撑 Model、Copilot 工具、Agent 与受控子任务节点，但都必须由 Workflow Runtime 加入输入输出约束、超时、取消、预算和持久化。
+2. `ctx.llm` 可支撑 Model 和 Copilot。`ctx.tools`、`ctx.agents` 和 `ctx.subagents` 可支撑宿主工具、Agent 与受控子任务。Workflow Runtime 仍需处理输入输出约束、超时、取消、预算和持久化。
 3. DSH 的实验性 Playwright MCP 可复用于 **AI 驱动的浏览器任务**；它不等于 Workflow 节点可直接调用的稳定 Playwright SDK。
 4. Session 的持久事件可用于 Agent 对话审计与回放，不应重复实现一套 Agent 对话协议。
 
@@ -208,15 +208,18 @@ type SlotScope = 'root' | 'session-maybe' | 'session'
 register(options, component): () => void
 ```
 
-典型跨包贡献：
+工作台通过以下两个 Slots 注册面板和侧栏入口。
 
 ```ts
-ctx.slots.inject('conversation.session.header.actions', () =>
-  ctx.slots.register({
-    name: 'conversation.session.header.actions',
-    id: 'review',
-    order: 100,
-  }, HeaderAction))
+ctx.slots.inject('main', () =>
+  ctx.slots.register(
+    { name: 'main', key: id, inject: () => ({ close: () => ctx.layout.selectPanel(null) }) },
+    StudioPanel,
+  ),
+)
+ctx.slots.inject('sidebar.panellist', () =>
+  ctx.slots.register({ name: 'sidebar.panellist', id, order: 14, label: () => label }, StudioIcon),
+)
 ```
 
 必须使用 `ctx.slots.inject()` 让贡献跟随 owner 生命周期。`register()` 返回幂等 disposer；卸载会移除贡献并折叠其声明的子 Slots。相同 cell 的默认 priority 冲突会抛错，不能依赖“后注册自然覆盖”。
@@ -224,7 +227,7 @@ ctx.slots.inject('conversation.session.header.actions', () =>
 **适配策略：**
 
 - 新功能优先使用新的 list／hoc `id` 或 keyed `key`，避免抢占已有 `single`。
-- 若需要独立主工作区，应先核实可声明的 Slots 拓扑，再决定注入现有导航还是增加独立页面。
+- 工作台展开与还原时保留同一面板，避免丢失未保存的画布内容。
 - UI 通过 `inject`、store 和 observable 获取 Runtime 数据，不直接持有 Node 服务。
 - 组件错误边界、scope、store 生命周期和卸载行为纳入 Client spike。
 
@@ -336,8 +339,8 @@ defineTool({
 
 **适配策略：**
 
-- 原生 Tools 用于 `create_workflow`、`update_workflow`、`validate_workflow`、`explain_run` 等 Copilot 操作。
-- 工具只生成结构化 Workflow Schema 或 diff，经过 schema 校验、语义校验、用户确认后才落库。
+- 当前 Copilot 将 `create_workflow`、`update_workflow`、`validate_workflow` 等操作交给工作台服务解析，未向 `ctx.tools` 注册这些操作。
+- 模型返回结构化结果。工作台校验结构和语义，写入前展示差异并要求用户确认。
 - 不在 `defineTool.execute()` 内运行完整确定性 Workflow Runtime，避免把模型工具调用生命周期与长任务生命周期耦合。
 - Runtime 如调用既有工具，必须显式处理 batch 结果、权限、超时、取消和审计。
 
@@ -699,7 +702,7 @@ DSH Host Plugin（Node）
 │  └─ Cordis Event／File Watcher
 ├─ AI Adapter
 │  ├─ Model → ctx.llm
-│  ├─ Copilot／受控工具 → ctx.tools
+│  ├─ Copilot → ctx.llm.stream＋工作台操作校验
 │  ├─ Agent／Subagent → ctx.agents／ctx.subagents
 │  └─ Skill → Agent-mediated invocation
 ├─ Browser Adapter
@@ -722,11 +725,11 @@ DSH Client Plugin（React，lazy-CJS bundle）
 
 ### 11.1 AI 创建与修改 Workflow
 
-1. 模型只生成符合 Workflow Schema 的定义或结构化 diff。
-2. Host 做 JSON Schema、DAG、节点能力、引用、权限和资源预算校验。
-3. Client 展示可读 diff、风险提示及受影响的触发器／凭据。
-4. 用户确认后创建新 Workflow Version；不直接覆盖正在运行的版本。
-5. 发布后由确定性 Runtime 执行，模型不在每个控制流分支中“自由决定”节点状态。
+1. 设计器以当前草稿为编辑目标。独立的 Copilot 页面由用户选择新建工作流或编辑已有工作流。`@` 引用提供对象标识、适用的版本和脱敏上下文，其他工作流只供参考。
+2. 模型生成结构化操作、工作流定义或差异。工作台服务校验工作流结构、节点能力和引用。
+3. 只读分析直接展示结果。修改提案展示画布预览、差异、执行计划和风险，附带一次性确认令牌。
+4. 确认后，设计器将结果应用到草稿。独立的 Copilot 页面保存新工作流或为已选目标创建新版本。取消提案会使令牌失效。
+5. 执行由用户或已启用的触发器另行启动，已开始的运行继续使用原版本。
 
 ### 11.2 Runtime 状态与副作用原则
 
@@ -757,7 +760,7 @@ DSH Client Plugin（React，lazy-CJS bundle）
 | Agent Node | 原生复用＋适配层 | Agent caller 生命周期；轮次预算、超时和清理自建 |
 | Skill Node | 降级支持 | Agent-mediated；不是结构化函数，结果非确定 |
 | AI Decision | 原生模型＋适配层 | 结构化候选、schema 校验和默认失败分支自建 |
-| Copilot 创建／修改 | 原生 Tools＋适配层 | 结构化 diff、校验、用户确认、版本化落库 |
+| Copilot 创建／修改 | 模型服务＋适配层 | `@` 引用、结构化操作、差异预览、确认后应用草稿或按版本保存 |
 | Browser Open／Navigate | 实验／适配层 | Sidebar 展示或 MCP；确定性执行走后端适配 |
 | Browser Click／Type | 实验／适配层 | AI 可复用 MCP；确定性步骤用 sidecar／CDP |
 | Browser Locator | 适配层／未验证 | 无稳定直接 API，自有等待和错误语义 |

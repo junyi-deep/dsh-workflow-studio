@@ -179,4 +179,60 @@ describe('adapters and browser recorder', () => {
       script.match(new RegExp(`page\\.goto\\("${initialUrl.replace(/[.*]/g, '\\$&')}"\\)`, 'g')),
     ).toHaveLength(1)
   })
+
+  it('navigates an initial open once and redacts its URL in generated scripts', () => {
+    const timestamp = new Date().toISOString()
+    const script = generatePlaywrightScript({
+      version: '1.0',
+      name: 'open',
+      startedAt: timestamp,
+      steps: [
+        { id: '1', operation: 'open', timestamp, url: 'https://user:hidden@example.test/?token=hidden&batch=4' },
+        { id: '2', operation: 'click', timestamp, locator: { kind: 'getByText', value: 'Start' } },
+      ],
+    })
+    expect(script).not.toContain('hidden')
+    expect(script.match(/\.newPage\(\)/g)).toHaveLength(1)
+    expect(script.match(/page\.goto/g)).toHaveLength(1)
+    expect(script).toContain(
+      'await page.goto("https://example.test/?token=%5BREDACTED%5D&batch=4")\nawait page.getByText("Start").click()',
+    )
+    expect(script).not.toContain('.close()')
+  })
+
+  it('opens later tabs in the same browser context and leaves an open without a URL blank', () => {
+    const timestamp = new Date().toISOString()
+    const script = generatePlaywrightScript({
+      version: '1.0',
+      name: 'tabs',
+      startedAt: timestamp,
+      initialUrl: 'https://example.test/login',
+      steps: [
+        { id: '1', operation: 'open', timestamp, url: 'https://example.test/orders' },
+        { id: '2', operation: 'open', timestamp },
+        { id: '3', operation: 'navigate', timestamp, url: 'https://example.test/receipt' },
+      ],
+    })
+    expect(script.split('\n').filter((line) => /newContext|newPage|goto/.test(line))).toEqual([
+      'const context = await browser.newContext()',
+      'let page = await context.newPage()',
+      'await page.goto("https://example.test/login")',
+      'page = await context.newPage()',
+      'await page.goto("https://example.test/orders")',
+      'page = await context.newPage()',
+      'await page.goto("https://example.test/receipt")',
+    ])
+  })
+
+  it.each(['javascript:void(0)', 'file:///tmp/private', 'invalid'])('rejects an unsafe open URL %s', (url) => {
+    const timestamp = new Date().toISOString()
+    expect(() =>
+      generatePlaywrightScript({
+        version: '1.0',
+        name: 'invalid',
+        startedAt: timestamp,
+        steps: [{ id: '1', operation: 'open', timestamp, url }],
+      }),
+    ).toThrow('Invalid recording URL')
+  })
 })

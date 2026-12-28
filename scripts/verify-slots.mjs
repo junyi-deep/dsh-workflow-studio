@@ -11,7 +11,6 @@ assert.ok(simulated || launch, 'Missing web launch URL')
 const browser = await chromium.launch({ headless: true })
 try {
   await verifyWindowsPanel(browser)
-  await verifySessionView(browser)
   if (launch) await verifyHost(browser, launch)
 } finally {
   await browser.close()
@@ -22,12 +21,13 @@ async function verifyWindowsPanel(browser) {
   await page.addStyleTag({
     content: 'main { position: fixed; inset: var(--dsh-windows-titlebar-height, 0px) 0 0 240px; }',
   })
-  await page.evaluate(() => {
+  const slots = await page.evaluate(() => {
+    const registrations = []
     window.client.apply({
-      inject() {},
       slots: {
         inject: (_name, callback) => callback(),
         register({ name, key }, component) {
+          registrations.push(name)
           if (name !== 'main') return
           window.mount.render(
             window.h(component, {
@@ -38,7 +38,10 @@ async function verifyWindowsPanel(browser) {
         },
       },
     })
+    return registrations.sort()
   })
+  assert.deepEqual(slots, ['main', 'sidebar.panellist'])
+  assert.equal(await page.locator('iframe[title="DSH Workflow Studio"]').getAttribute('src'), '/workflow-studio/')
   await verifyWindowsToolbar(page, { closeExpanded: true })
   assert.deepEqual(errors, [])
   await page.close()
@@ -97,137 +100,6 @@ async function verifyWindowsToolbar(page, { closeExpanded = false } = {}) {
     root.style.removeProperty('--dsh-windows-titlebar-height')
     root.style.removeProperty('--dsh-frame-chrome-top')
   })
-}
-
-// A real cross-window postMessage round trip, with an isolated DSH composer
-// double. This test never opens a user session or sends a model request.
-async function verifySessionView(browser) {
-  const { page, errors } = await createSlotPage(browser)
-  await page.evaluate(() => {
-    const slots = {}
-    const editor = document.querySelector('textarea')
-    window.state = { phase: 'plain', attachmentIds: [], occurrences: [] }
-    window.writes = []
-    const input = {
-      state: { getSnapshot: () => ({ ...window.state, draft: editor.value }) },
-      focus: () => editor.focus(),
-      canInsertReferences: () => true,
-      submit() {
-        throw new Error('No automatic submission')
-      },
-    }
-    const resolver = {
-      for: () => input,
-      requestDraftInitialization(binding, options) {
-        if (options.whenDraftExists !== 'keep') throw new Error('Missing draft protection')
-        if (editor.value) return 'preserved'
-        editor.value = options.prompt
-        window.writes.push(binding.sessionId)
-        return 'applied'
-      },
-    }
-    window.client.apply({
-      sessions: {
-        scope: () => ({ get: (key) => key === 'conversation' && { input: resolver } }),
-        binding: (sessionId) => ({ sessionId }),
-      },
-      inject(_names, callback) {
-        callback(this)
-      },
-      slots: {
-        inject(_name, callback) {
-          callback()
-        },
-        register(options, component) {
-          slots[options.name] = component
-        },
-      },
-    })
-    window.show = (sessionId, allowed = true) =>
-      window.mount.render(
-        window.h(slots['conversation.view'], {
-          sessionId,
-          useAccess: (key) => allowed && key === 'session/prompt',
-        }),
-      )
-    window.show('first')
-  })
-  const frame = page.locator('iframe[name="dsh-workflow-studio:session"]')
-  const first = await frame.elementHandle()
-  assert.equal(await frame.getAttribute('src'), '/workflow-studio/?dshSession=1')
-  const editor = page.locator('textarea')
-  const send = async (text) =>
-    frame
-      .contentFrame()
-      .locator('body')
-      .evaluate(
-        (_, text) =>
-          new Promise((resolve, reject) => {
-            const id = crypto.randomUUID?.() ?? String(Math.random())
-            const timer = setTimeout(() => reject(new Error('No draft reply')), 2000)
-            const receive = (event) => {
-              if (
-                event.source !== parent ||
-                event.origin !== location.origin ||
-                event.data?.id !== id ||
-                event.data.type !== 'dsh-workflow-studio:draft-result'
-              )
-                return
-              clearTimeout(timer)
-              removeEventListener('message', receive)
-              resolve(event.data)
-            }
-            addEventListener('message', receive)
-            parent.postMessage(
-              { type: 'dsh-workflow-studio:draft', id, text, sessionId: 'forged' },
-              location.origin,
-            )
-          }),
-        text,
-      )
-  await frame
-    .contentFrame()
-    .locator('body')
-    .evaluate(() => history.pushState({}, '', '/workflow-studio/designer/new'))
-  await page.evaluate(() => {
-    const data = { type: 'dsh-workflow-studio:draft', id: 'invalid', text: 'wrong source' }
-    window.postMessage(data, location.origin)
-    window.dispatchEvent(
-      new MessageEvent('message', {
-        source: document.querySelector('iframe').contentWindow,
-        origin: 'https://other.test',
-        data,
-      }),
-    )
-  })
-  assert.equal((await send('  ')).ok, false)
-  assert.equal((await send('a'.repeat(64_001))).ok, false)
-  assert.equal(await editor.inputValue(), '')
-  assert.equal((await send('检查工作流')).ok, true)
-  assert.equal(await editor.evaluate((el) => document.activeElement === el), true)
-  assert.equal((await send('替换')).ok, false)
-  assert.equal(await editor.inputValue(), '检查工作流')
-  await editor.fill('')
-  for (const state of [{ attachmentIds: ['file'] }, { occurrences: [{}] }, { phase: 'sending' }]) {
-    await page.evaluate((state) => {
-      window.state = { phase: 'plain', attachmentIds: [], occurrences: [], ...state }
-    }, state)
-    assert.equal((await send('替换')).ok, false)
-  }
-  await page.evaluate(() => {
-    window.state.phase = 'plain'
-    window.show('readonly', false)
-  })
-  await first.waitForElementState('hidden')
-  assert.equal((await send('只读会话')).ok, false)
-  const second = await frame.elementHandle()
-  await page.evaluate(() => window.show('another'))
-  await second.waitForElementState('hidden')
-  assert.equal((await send('新会话草稿')).ok, true)
-  assert.deepEqual(await page.evaluate(() => window.writes), ['first', 'another'])
-  assert.deepEqual(errors, [])
-  await page.close()
-  console.log('Session view, route changes, draft isolation and input guards passed.')
 }
 
 async function verifyHost(browser, launch) {
