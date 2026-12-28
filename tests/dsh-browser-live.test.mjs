@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import test from 'node:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchCdpFixture } from './fixtures/cdp-browser.mjs'
 import { createPlaywrightBrowserServices } from '../dsh/browser.js'
 
 // Opt-in because it launches the actual locally installed Chromium binary.
@@ -93,11 +93,9 @@ test(
     try {
       // Chromium chooses the loopback port and tells us through the disposable
       // profile. Never probe an existing user's browser or a fixed port.
-      context = await chromium.launchPersistentContext(profile, {
-        headless: true,
-        args: ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'],
-      })
-      const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/)
+      const fixture = await launchCdpFixture(profile)
+      context = fixture.context
+      const { port, path } = fixture
       const page = context.pages()[0]
       await page.goto(url)
       await page.evaluate(() => {

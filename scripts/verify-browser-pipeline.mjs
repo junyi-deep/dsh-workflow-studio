@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
+import { launchCdpFixture } from '../tests/fixtures/cdp-browser.mjs'
 import { verifyUi } from './ui-verification-server.mjs'
 
 const out = fileURLToPath(new URL('../.verification/release017/', import.meta.url))
@@ -24,11 +25,9 @@ async function recordScripts(request, fixtureUrl) {
   let context
   try {
     // Chromium chooses a free port. Never discover or attach to the user's profile.
-    context = await chromium.launchPersistentContext(profile, {
-      headless: true,
-      args: ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'],
-    })
-    const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/)
+    const fixture = await launchCdpFixture(profile)
+    context = fixture.context
+    const { port, path } = fixture
     const page = context.pages()[0]
     page.setDefaultTimeout(5000)
     await page.goto(fixtureUrl)

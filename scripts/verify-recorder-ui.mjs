@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
+import { launchCdpFixture } from '../tests/fixtures/cdp-browser.mjs'
 import { verifyUi } from './ui-verification-server.mjs'
 
 await verifyUi(
@@ -215,11 +216,9 @@ await verifyUi(
       const profile = await mkdtemp(join(tmpdir(), 'studio-recorder-'))
       let external
       try {
-        external = await chromium.launchPersistentContext(profile, {
-          headless: true,
-          args: ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'],
-        })
-        const port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split(/\r?\n/)[0]
+        const fixture = await launchCdpFixture(profile)
+        external = fixture.context
+        const { port } = fixture
         const tab = external.pages()[0]
         await tab.goto(initial + 'capture')
         await page.getByLabel('录制方式').selectOption('cdp')
