@@ -17,6 +17,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run verify
+        env:
+          DSH_TEST_LIVE_BROWSER: "1"
+      - run: npm run test:pipeline
       - run: docker pull node:24-alpine && docker pull python:3.13-alpine
       - run: npm run test:sandbox
 

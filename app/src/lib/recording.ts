@@ -29,12 +29,86 @@ export type Command = {
 }
 export type Generated = { recording: Recording; steps: RecorderStep[]; commands: Command[]; script: string }
 
+export type BrowserScript = {
+  id: string
+  version: number
+  name: string
+  createdAt: string
+  updatedAt: string
+  recording: Recording
+  commands: Command[]
+}
+export type ScriptSummary = Pick<BrowserScript, 'id' | 'version' | 'name'>
+export type ScriptBindings = Record<string, { credentialId: string; credentialField: string }>
+
+export const actions = {
+  navigate: '打开网页',
+  click: '点击',
+  'double-click': '双击',
+  fill: '填写输入框',
+  type: '逐字输入',
+  select: '选择选项',
+  check: '勾选状态',
+  wait: '等待',
+  scroll: '滚动页面',
+  screenshot: '页面截图',
+  'extract-text': '提取文本',
+  'extract-elements': '提取元素',
+} as const
+export type Operation = keyof typeof actions
+export function operationTitle(step: RecorderStep) {
+  return actions[step.operation as Operation] ?? step.operation
+}
+export function makeStep(operation: Operation, old?: RecorderStep): RecorderStep {
+  const next: RecorderStep = {
+    id: old?.id ?? newId('step'),
+    timestamp: old?.timestamp ?? new Date().toISOString(),
+    operation,
+  }
+  switch (operation) {
+    case 'navigate':
+      return { ...next, url: old?.url ?? '' }
+    case 'wait':
+      return { ...next, value: 1000 }
+    case 'scroll':
+      return { ...next, value: 640 }
+    case 'screenshot':
+      return next
+    default: {
+      const locator = old?.locator ?? {
+        kind: 'locator',
+        value: operation === 'extract-text' ? 'body' : '',
+      }
+      const value = operation === 'check' ? true : ['fill', 'type', 'select'].includes(operation) ? '' : undefined
+      return protectStep({ ...next, locator, value })
+    }
+  }
+}
+export function validAddress(url: string) {
+  if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return !parsed.username && !parsed.password
+}
+export function stepError(step: RecorderStep) {
+  if (step.operation === 'navigate' && !validAddress(step.url ?? ''))
+    return '请填写不含账号密码的 HTTP 或 HTTPS 地址。'
+  if (step.locator && !step.locator.value.trim()) return '请填写元素定位值。'
+  if (
+    ['wait', 'scroll'].includes(step.operation) &&
+    !step.locator &&
+    (step.value === '' || !Number.isFinite(Number(step.value)))
+  )
+    return '请填写数值。'
+  if (step.operation === 'wait' && !step.locator && (Number(step.value) < 0 || Number(step.value) > 30000))
+    return '等待时间应在 0 到 30,000 毫秒之间。'
+}
+
 export function needsSecret(step: RecorderStep) {
   return (
     ['fill', 'type'].includes(step.operation) &&
     (step.sensitive ||
       step.value === '[REDACTED]' ||
-      /password|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key/i.test(
+      /pass(word)?|secret|token|api[-_\s]?key|authorization|cookie|credential|private[-_\s]?key|one[-_\s]?time[-_\s]?code|密码|口令|密钥|验证码|令牌/i.test(
         step.locator?.value ?? '',
       ))
   )
@@ -84,12 +158,13 @@ export function positions(source: WorkflowDefinition) {
 }
 
 const newId = (prefix: string) => prefix + '_' + crypto.randomUUID().replaceAll('-', '').slice(0, 14)
-export function insertCommands(
+export function insertScript(
   source: WorkflowDefinition,
-  commands: Command[],
+  script: BrowserScript,
+  bindings: ScriptBindings,
   position = positions(source)[0]?.key,
 ): WorkflowDefinition {
-  if (!commands.length || !position) throw new Error('请选择插入位置并保留至少一个步骤')
+  if (!script.commands.length || !position) throw new Error('请选择插入位置并保留至少一个步骤')
   const result = structuredClone(source)
   const defaults = {
     timeoutMs: 30000,
@@ -103,7 +178,7 @@ export function insertCommands(
       {
         id: entry,
         type: 'manual-trigger',
-        name: '手动触发',
+        name: '开始',
         position: { x: 0, y: 120 },
         config: {},
         risk: 'low',
@@ -119,40 +194,42 @@ export function insertCommands(
   if (!sourceNode) throw new Error('插入位置已失效，请重新选择工作流')
   const target = result.nodes.find((n) => n.id === edge?.target)
   const y = target?.position.y ?? sourceNode.position.y
-  const sessionId = newId('recording')
-  const added: WorkflowNode[] = commands.map((command, i) => ({
+  const added: WorkflowNode = {
     id: newId('browser'),
-    type: 'browser-' + command.operation,
-    name: 'Browser ' + command.operation + ' ' + (i + 1),
-    position: { x: sourceNode.position.x + 280 * (i + 1), y },
-    config: { ...command, sessionId },
+    type: 'browser-script',
+    name: script.name,
+    position: { x: sourceNode.position.x + 280, y },
+    config: {
+      scriptId: script.id,
+      scriptVersion: script.version,
+      ...(Object.keys(bindings).length ? { bindings } : {}),
+    },
     risk: 'high',
     ...defaults,
-  }))
+    timeoutMs: 120000,
+  }
   if (edge && target) {
     if (edge.targetHandle !== 'next') {
       const after = new Set([target.id])
       for (const id of after)
         for (const link of result.edges)
           if (link.source === id && link.targetHandle !== 'next') after.add(link.target)
-      for (const n of result.nodes) if (after.has(n.id)) n.position.x += 280 * added.length
+      for (const n of result.nodes) if (after.has(n.id)) n.position.x += 280
     }
     // Preserve the original conditional branch and evaluate it on its original
     // source. A target handle (especially loop.next) belongs on the final edge.
     const { targetHandle } = edge
-    edge.target = added[0].id
+    edge.target = added.id
     delete edge.targetHandle
     result.edges.push({
       id: newId('edge'),
-      source: added.at(-1)!.id,
+      source: added.id,
       target: target.id,
       ...(targetHandle ? { targetHandle } : {}),
     })
   } else {
-    result.edges.push({ id: newId('edge'), source: sourceNode.id, target: added[0].id })
+    result.edges.push({ id: newId('edge'), source: sourceNode.id, target: added.id })
   }
-  for (let i = 1; i < added.length; i++)
-    result.edges.push({ id: newId('edge'), source: added[i - 1].id, target: added[i].id })
-  result.nodes.push(...added)
+  result.nodes.push(added)
   return result
 }

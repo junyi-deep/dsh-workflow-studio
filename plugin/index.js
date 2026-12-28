@@ -13,12 +13,8 @@ import Fastify, { LogController } from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 
-// packages/core/dist/engine.js
-import { randomUUID } from "node:crypto";
-import { EventEmitter } from "node:events";
-
-// packages/core/dist/expression.js
-import jsep from "jsep";
+// packages/core/dist/script-node.js
+import { stripVTControlCharacters } from "node:util";
 
 // packages/core/dist/errors.js
 var WorkflowError = class extends Error {
@@ -58,7 +54,80 @@ var TimeoutError = class extends WorkflowError {
   }
 };
 
+// packages/core/dist/script-node.js
+function scriptBinding(config, command) {
+  const step = command.options?.recorderStepId;
+  const bindings = config.bindings;
+  if (typeof step !== "string" || !bindings || typeof bindings !== "object" || !Object.hasOwn(bindings, step))
+    return;
+  const field = bindings[step];
+  if (field && typeof field.credentialId === "string" && typeof field.credentialField === "string")
+    return field;
+}
+async function executeBrowserScript(context, browser) {
+  if (!browser)
+    throw new NodeUnavailableError("browser-script", "\u5F53\u524D\u672A\u8FDE\u63A5\u6D4F\u89C8\u5668\u6267\u884C\u670D\u52A1");
+  const { scriptId, scriptVersion, pageGroup } = context.config;
+  if (typeof scriptId !== "string" || typeof scriptVersion !== "number" || !Number.isSafeInteger(scriptVersion))
+    throw new WorkflowError("\u8BF7\u5148\u9009\u62E9\u6D4F\u89C8\u5668\u811A\u672C\u548C\u7248\u672C\u3002", "SCRIPT_REQUIRED");
+  const script = context.storage.getBrowserScript(scriptId, scriptVersion);
+  if (!script?.commands.length)
+    throw new WorkflowError("\u6D4F\u89C8\u5668\u811A\u672C\u4E0D\u5B58\u5728\u6216\u4E3A\u7A7A\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u3002", "SCRIPT_NOT_FOUND");
+  const steps = [];
+  const extracted = [];
+  let last;
+  for (const [offset, command] of script.commands.entries()) {
+    if (context.signal.aborted)
+      throw new CancellationError();
+    const index = offset + 1;
+    const name2 = "\u7B2C " + index + " \u6B65 \xB7 " + command.operation;
+    const started = Date.now();
+    try {
+      const input = { ...command, sessionId: String(pageGroup || "default") };
+      if (["fill", "type", "select"].includes(input.operation)) {
+        if (command.options?.replaySensitive || command.value === "[REDACTED]") {
+          const binding = scriptBinding(context.config, command);
+          if (!binding)
+            throw new WorkflowError("\u8BF7\u5728\u8282\u70B9\u8BBE\u7F6E\u7ED1\u5B9A\u51ED\u636E\u3002", "REPLAY_SECRET_REQUIRED");
+          const secret = await context.getCredential(binding.credentialId);
+          const value2 = secret[binding.credentialField];
+          if (typeof value2 !== "string" || !Object.hasOwn(secret, binding.credentialField))
+            throw new WorkflowError("\u65E0\u6CD5\u8BFB\u53D6\u7ED1\u5B9A\u7684\u51ED\u636E\u5B57\u6BB5\u3002", "INVALID_CREDENTIAL_FIELD");
+          input.value = value2;
+        } else if (typeof input.value === "string") {
+          input.value = context.render(input.value);
+        }
+      }
+      last = await browser.execute({
+        runId: context.runId,
+        nodeId: context.node.id,
+        signal: context.signal,
+        input
+      });
+      const data = last;
+      if (input.operation === "extract-text")
+        extracted.push(data?.text);
+      if (input.operation === "extract-elements")
+        extracted.push(data?.elements);
+      const durationMs = Date.now() - started;
+      steps.push({ index, operation: input.operation, durationMs, output: last });
+      context.logger.info(name2 + " \u5B8C\u6210", { durationMs });
+    } catch (error) {
+      if (context.signal.aborted)
+        throw new CancellationError();
+      const message = command.options?.replaySensitive ? "\u654F\u611F\u8F93\u5165\u672A\u5B8C\u6210\uFF0C\u8BF7\u68C0\u67E5\u5B9A\u4F4D\u5668\u548C\u51ED\u636E\u7ED1\u5B9A\u3002" : error instanceof Error ? stripVTControlCharacters(error.message) : "\u6D4F\u89C8\u5668\u64CD\u4F5C\u672A\u5B8C\u6210\u3002";
+      throw new WorkflowError(name2 + " \u5931\u8D25\u3002" + message, "BROWSER_STEP_FAILED");
+    }
+  }
+  return { output: { scriptId, scriptVersion, name: script.name, steps, last, extracted } };
+}
+
+// packages/core/dist/engine.js
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+
 // packages/core/dist/expression.js
+import jsep from "jsep";
 var BLOCKED_PROPERTIES = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
 var CACHE_LIMIT = 1e3;
 var cache = /* @__PURE__ */ new Map();
@@ -416,7 +485,16 @@ function nodeCatalog(type, name2) {
     };
     required = ["code"];
   }
-  if (type === "browser" || type.startsWith("browser-")) {
+  if (type === "browser-script") {
+    description = "\u9009\u62E9\u5DF2\u5F55\u5236\u7684\u811A\u672C\u6216\u6253\u5F00\u5F55\u5236\u5668\u65B0\u5EFA\u3002\u76F8\u540C\u4F1A\u8BDD\u7684\u811A\u672C\u53EF\u63A5\u7EED\u64CD\u4F5C\u540C\u4E00\u9875\u9762\u3002";
+    properties = {
+      scriptId: resource("\u6D4F\u89C8\u5668\u811A\u672C", "browserScripts"),
+      scriptVersion: { type: "integer", title: "\u811A\u672C\u7248\u672C", minimum: 1 },
+      bindings: obj("\u654F\u611F\u5B57\u6BB5\u51ED\u636E"),
+      pageGroup: str("\u6D4F\u89C8\u5668\u4F1A\u8BDD", "\u672C\u6B21\u5DE5\u4F5C\u6D41\u4E2D\u540C\u540D\u4F1A\u8BDD\u5171\u4EAB\u9875\u9762\uFF0C\u5E76\u884C\u5206\u652F\u5EFA\u8BAE\u4F7F\u7528\u4E0D\u540C\u540D\u79F0\u3002", "default")
+    };
+    required = ["scriptId", "scriptVersion"];
+  } else if (type === "browser" || type.startsWith("browser-")) {
     const op = type.slice(8);
     description = "\u4F7F\u7528\u72EC\u7ACB\u7684\u6D4F\u89C8\u5668\u4F1A\u8BDD\u64CD\u4F5C\u7F51\u9875";
     properties = {
@@ -1341,7 +1419,12 @@ ${String(config.prompt ?? "")}`,
     "download-file",
     "close-page"
   ];
-  result.push(executor(definition("browser", "Browser", "browser", {
+  result.push(executor(definition("browser-script", "\u6D4F\u89C8\u5668\u811A\u672C", "browser", {
+    risk: "high",
+    outputs: [{ name: "default", type: "object" }],
+    available: !!adapters.browser,
+    unavailableReason: adapters.browser ? void 0 : "\u5F53\u524D\u672A\u8FDE\u63A5\u6D4F\u89C8\u5668\u6267\u884C\u670D\u52A1"
+  }), (context) => executeBrowserScript(context, adapters.browser)), executor(definition("browser", "Browser", "browser", {
     risk: "high",
     outputs: [{ name: "default", type: "object" }],
     available: !!adapters.browser,
@@ -2869,6 +2952,16 @@ var MIGRATIONS = [
     version: 3,
     name: "execution-signal-values",
     sql: "ALTER TABLE execution_artifacts ADD COLUMN data_private TEXT;"
+  },
+  {
+    version: 4,
+    name: "versioned-browser-scripts",
+    sql: `CREATE TABLE browser_scripts (
+      id TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL,
+      recording_json TEXT NOT NULL, commands_json TEXT NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY(id, version)
+    )`
   }
 ];
 var Storage = class {
@@ -2903,6 +2996,44 @@ var Storage = class {
         throw error;
       }
     }
+  }
+  // Workflow versions refer to immutable script revisions, including during retries.
+  getBrowserScript(id, version) {
+    const row = this.db.prepare("SELECT * FROM browser_scripts WHERE id = ? AND (? IS NULL OR version = ?) ORDER BY version DESC LIMIT 1").get(id, version ?? null, version ?? null);
+    return row ? this.browserScript(row) : null;
+  }
+  // The chooser only needs names and pins. Keep recorded input and large step
+  // arrays off the wire until a specific revision is requested.
+  listBrowserScripts() {
+    return this.db.prepare(`SELECT s.id,s.version,s.name FROM browser_scripts s
+      JOIN (SELECT id, MAX(version) AS version FROM browser_scripts GROUP BY id) current USING(id, version)
+      ORDER BY s.updated_at DESC, s.id`).all().map((row) => ({ id: String(row.id), version: Number(row.version), name: String(row.name) }));
+  }
+  browserScript(row) {
+    return {
+      id: String(row.id),
+      version: Number(row.version),
+      name: String(row.name),
+      recording: parseJson(row.recording_json),
+      commands: parseJson(row.commands_json),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at)
+    };
+  }
+  saveBrowserScript(recording, commands, target) {
+    return this.transaction(() => {
+      const previous = target ? this.getBrowserScript(target.id) : null;
+      if (target && !previous)
+        throw new WorkflowError("\u672A\u627E\u5230\u6D4F\u89C8\u5668\u811A\u672C\u3002", "SCRIPT_NOT_FOUND");
+      if (target && previous?.version !== target.expectedVersion)
+        throw new WorkflowError("\u8BE5\u811A\u672C\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u6700\u65B0\u7248\u672C\u6216\u53E6\u5B58\u4E3A\u526F\u672C\u3002", "SCRIPT_CONFLICT");
+      const id = previous?.id ?? randomUUID2();
+      const version = (previous?.version ?? 0) + 1;
+      const timestamp = now2();
+      this.db.prepare(`INSERT INTO browser_scripts
+        (id,version,name,recording_json,commands_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`).run(id, version, recording.name, json(recording), json(commands), previous?.createdAt ?? timestamp, timestamp);
+      return this.getBrowserScript(id, version);
+    });
   }
   close() {
     this.db.close();
@@ -3326,8 +3457,7 @@ function generatePlaywrightScript(recording) {
   const lines = ["import { chromium } from 'playwright'", ""];
   if (recording.steps.some(requiresValue))
     lines.push("// [REDACTED] Set each required environment variable before running this script.", "function secret(name) {", "  if (!process.env[name]) throw new Error('Missing value for ' + name)", "  return process.env[name]", "}", "");
-  lines.push("const browser = await chromium.launch({ headless: false })", "try {");
-  const start = lines.length;
+  lines.push("const browser = await chromium.launch({ headless: false })");
   lines.push("const page = await browser.newPage()");
   if (recording.initialUrl)
     lines.push(`await page.goto(${JSON.stringify(safeUrl(recording.initialUrl))})`);
@@ -3363,16 +3493,16 @@ function generatePlaywrightScript(recording) {
         lines.push(`await ${target}.${value2 === false ? "uncheck" : "check"}()`);
         break;
       case "wait":
-        lines.push(`await page.waitForTimeout(${JSON.stringify(Number(value2 ?? 0))})`);
+        lines.push(step.locator ? `await ${target}.waitFor()` : `await page.waitForTimeout(${JSON.stringify(Number(value2 ?? 0))})`);
         break;
       case "screenshot":
         lines.push(`await page.screenshot(${JSON.stringify(value2 ?? {})})`);
         break;
       case "extract-text":
-        lines.push(`const extracted_${step.id.replace(/[^a-zA-Z0-9]/g, "_")} = await ${target}.innerText()`);
+        lines.push(`const extracted_${index + 1} = await ${step.locator ? target : "page.locator('body')"}.innerText()`);
         break;
       case "extract-elements":
-        lines.push(`const elements_${step.id.replace(/[^a-zA-Z0-9]/g, "_")} = await ${target}.all()`);
+        lines.push(`const elements_${index + 1} = await ${target}.all()`);
         break;
       case "evaluate":
         lines.push(`// Evaluate step omitted for safety; review and add it explicitly.`);
@@ -3384,16 +3514,14 @@ function generatePlaywrightScript(recording) {
         lines.push(`await ${target}.setInputFiles(${JSON.stringify(value2)})`);
         break;
       case "download-file":
-        lines.push(`const download_${step.id.replace(/[^a-zA-Z0-9]/g, "_")} = await page.waitForEvent('download')`);
+        lines.push(`const download_${index + 1} = await page.waitForEvent('download')`);
         break;
       case "close-page":
         lines.push("await page.close()");
         break;
     }
   }
-  for (let i = start; i < lines.length; i++)
-    lines[i] = "  " + lines[i];
-  lines.push("} finally {", "  await browser.close()", "}", "");
+  lines.push("");
   return lines.join("\n");
 }
 function recordingToBrowserCommands(recording) {
@@ -3693,7 +3821,10 @@ var action = z2.discriminatedUnion("tool", [
   z2.strictObject({ tool: z2.literal("validate_workflow") }),
   z2.strictObject({ tool: z2.literal("explain_workflow"), explanation: z2.string().trim().min(1).max(8e3) })
 ]);
-var envelope = z2.strictObject({ actions: z2.array(action).min(1).max(100), summary: z2.string().max(8e3).optional() });
+var envelope = z2.strictObject({
+  actions: z2.array(action).min(1).max(100),
+  summary: z2.string().max(8e3).optional()
+});
 function reject(message, index) {
   throw invalidAdapterResponse("DSH Copilot", { message, index });
 }
@@ -3730,12 +3861,17 @@ function compileActions(output, original, mode) {
           reject("\u8282\u70B9 ID \u5DF2\u5B58\u5728\u3002", index);
         candidate.nodes.push(item.node);
         break;
-      case "delete_node":
-        if (!candidate.nodes.some((n) => n.id === item.nodeId))
+      case "delete_node": {
+        const target = candidate.nodes.find((n) => n.id === item.nodeId);
+        if (!target)
           reject("\u5220\u9664\u7684\u8282\u70B9\u4E0D\u5B58\u5728\u3002", index);
+        const type = normalizeNodeType(target.type);
+        if (type === "end" && candidate.nodes.filter((n) => normalizeNodeType(n.type) === "end").length === 1 || type.endsWith("-trigger") && candidate.nodes.filter((n) => normalizeNodeType(n.type).endsWith("-trigger")).length === 1)
+          reject("\u8BF7\u4FDD\u7559\u5DE5\u4F5C\u6D41\u7684\u5F00\u59CB\u548C\u7ED3\u675F\u8282\u70B9\u3002", index);
         candidate.nodes = candidate.nodes.filter((n) => n.id !== item.nodeId);
         candidate.edges = candidate.edges.filter((e) => e.source !== item.nodeId && e.target !== item.nodeId);
         break;
+      }
       case "configure_node": {
         const target = candidate.nodes.find((n) => n.id === item.nodeId);
         if (!target)
@@ -3919,7 +4055,11 @@ var jsonPatchOperationSchema = z3.object({
   }
 });
 var jsonPatchSchema = z3.array(jsonPatchOperationSchema).max(5e3);
-var browserStartSchema = z3.object({ url: z3.string().url().max(2048).optional() }).default({});
+var optionalBrowserAddress = z3.preprocess((value2) => typeof value2 === "string" ? value2.trim() || void 0 : value2, z3.string().url().max(2048).optional());
+var browserStartSchema = z3.object({
+  url: optionalBrowserAddress,
+  cdpEndpoint: optionalBrowserAddress
+}).default({});
 var browserSessionSchema = z3.object({ sessionId: z3.string().min(1).max(200) });
 var browserStepsQuerySchema = browserSessionSchema;
 var browserGenerateSchema = z3.object({
@@ -4139,6 +4279,45 @@ function createJsonDiff(before, after, path4 = "", output = []) {
 }
 
 // packages/server/dist/copilot.js
+function completeNewWorkflow(definition3) {
+  const { nodes, edges } = definition3;
+  const ids = new Set([...nodes, ...edges].map((item) => item.id));
+  function allocate(base) {
+    let key = base;
+    for (let i = 1; ids.has(key); i++)
+      key = base + "_" + i;
+    ids.add(key);
+    return key;
+  }
+  const incoming = new Set(edges.filter((e) => e.targetHandle !== "next").map((e) => e.target));
+  const roots = nodes.filter((n) => !incoming.has(n.id));
+  if (!nodes.some((n) => n.type.endsWith("-trigger")) && (roots.length === 1 || !nodes.length)) {
+    const root = roots[0];
+    const id = allocate("start");
+    nodes.unshift(workflowNodeSchema.parse({
+      id,
+      type: "manual-trigger",
+      name: "\u5F00\u59CB",
+      position: { x: root ? root.position.x - 288 : 84, y: root?.position.y ?? 120 }
+    }));
+    if (root)
+      edges.push({ id: allocate("entry_link"), source: id, target: root.id });
+  }
+  const outgoing = new Set(edges.map((e) => e.source));
+  const tails = nodes.filter((n) => !outgoing.has(n.id));
+  const tail = tails[0];
+  if (!nodes.some((n) => n.type === "end") && tails.length === 1 && tail.onError !== "error-branch" && !["if", "switch", "loop", "while", "for", "human-approval", "ai-decision"].includes(tail.type)) {
+    const id = allocate("end");
+    nodes.push(workflowNodeSchema.parse({
+      id,
+      type: "end",
+      name: "\u7ED3\u675F",
+      position: { x: tail.position.x + 288, y: tail.position.y }
+    }));
+    edges.push({ id: allocate("exit_link"), source: tail.id, target: id });
+  }
+  return workflowDefinitionSchema.parse(definition3);
+}
 function definitionIssues(input) {
   const result = workflowDefinitionSchema.safeParse(input);
   return result.success ? void 0 : result.error.issues.map((issue2) => ({
@@ -4182,6 +4361,8 @@ function registerCopilotRoutes(app, services, options2) {
     return adapter;
   }
   async function proposal(definition3, before, summary, target, structured) {
+    if (!before && !structured?.readOnly && services.preflight)
+      definition3 = completeNewWorkflow(definition3);
     const checked = await services.preflight?.(definition3);
     if (checked) {
       const blockers = [
@@ -4264,7 +4445,7 @@ function registerCopilotRoutes(app, services, options2) {
   app.post("/api/copilot/generate", async (request, reply) => {
     const signal = responseSignal(reply);
     const input = parseInput(copilotGenerateSchema, request.body);
-    const nodes = await services.nodes();
+    const nodes = (await services.nodes()).filter((n) => n.category !== "browser" || n.type === "browser-script");
     const output = await generated(() => copilot().generate({ ...redactSensitive(input), nodes, signal }), signal);
     if (output && typeof output === "object" && "actions" in output)
       return actionProposal(output, input.workflow, "generate");
@@ -4276,7 +4457,7 @@ function registerCopilotRoutes(app, services, options2) {
     const signal = responseSignal(reply);
     const input = parseInput(copilotModifySchema, request.body);
     const target = await checkedTarget(input);
-    const nodes = await services.nodes();
+    const nodes = (await services.nodes()).filter((n) => n.category !== "browser" || n.type === "browser-script");
     const output = await generated(() => copilot().modify({ ...redactSensitive(input), nodes, signal }), signal);
     if (output && typeof output === "object" && "actions" in output)
       return actionProposal(output, input.workflow, "modify", target);
@@ -4357,6 +4538,7 @@ function registerCopilotRoutes(app, services, options2) {
 }
 
 // packages/server/dist/routes.js
+import { z as z4 } from "zod";
 import { randomUUID as randomUUID4 } from "node:crypto";
 function credentialMetadata(input) {
   const result = credentialSchema.safeParse(input);
@@ -4490,7 +4672,8 @@ function registerRestRoutes(app, services) {
     const { id, nodeRunId } = parseInput(nodeRunParamsSchema, request.params);
     if (!services.runs.screenshot)
       throw unavailable("Browser screenshots", "no confined browser artifact reader is configured");
-    const screenshot = await services.runs.screenshot(id, nodeRunId);
+    const { step } = parseInput(z4.object({ step: z4.coerce.number().int().positive().max(5001).optional() }), request.query);
+    const screenshot = await services.runs.screenshot(id, nodeRunId, step);
     return reply.headers({
       "content-type": screenshot.contentType,
       "content-length": screenshot.data.byteLength,
@@ -4562,8 +4745,14 @@ function registerRestRoutes(app, services) {
         const code = String(error.code ?? "BROWSER_ERROR");
         if (code === "REPLAY_SECRET_REQUIRED")
           throw new StudioError(400, code, "\u8BF7\u8865\u5168\u654F\u611F\u8F93\u5165\u503C\u540E\u56DE\u653E\u3002");
+        if (code === "INVALID_SENSITIVE_OPERATION")
+          throw new StudioError(400, code, "\u4EC5\u586B\u5199\u8F93\u5165\u6846\uFF08fill\uFF09\u548C\u9010\u5B57\u8F93\u5165\uFF08type\uFF09\u652F\u6301\u654F\u611F\u503C\uFF0C\u8BF7\u68C0\u67E5\u811A\u672C\u6B65\u9AA4\u3002");
         if (code === "BROWSER_SESSION_NOT_FOUND")
           throw new StudioError(404, code, "\u5F55\u5236\u4F1A\u8BDD\u5DF2\u5173\u95ED\u3002");
+        if (code === "INVALID_CDP_ENDPOINT")
+          throw new StudioError(400, code, "\u8BF7\u4F7F\u7528\u672C\u673A CDP \u5730\u5740\uFF0C\u4F8B\u5982 http://127.0.0.1:9222\u3002");
+        if (code === "CDP_UNAVAILABLE")
+          throw new StudioError(503, code, "\u65E0\u6CD5\u8FDE\u63A5\u672C\u673A\u6D4F\u89C8\u5668\uFF0C\u8BF7\u68C0\u67E5 Chromium \u7684\u8FDC\u7A0B\u8C03\u8BD5\u7AEF\u53E3\u548C CDP \u5730\u5740\u3002");
         if (code.startsWith("INVALID_") || code === "BROWSER_URL_BLOCKED")
           throw new StudioError(400, code, "\u6D4F\u89C8\u5668\u8F93\u5165\u65E0\u6548\uFF0C\u8BF7\u68C0\u67E5\u7F51\u5740\u3001\u5B9A\u4F4D\u5668\u548C\u6B65\u9AA4\u3002");
       }
@@ -4582,6 +4771,54 @@ function registerRestRoutes(app, services) {
       throw unavailable("Browser recorder", `${name2} is not supported`);
     return method.bind(adapter);
   }
+  function scripts() {
+    if (!services.browserScripts)
+      throw unavailable("Browser script library");
+    return services.browserScripts;
+  }
+  app.get("/api/browser/scripts", async () => scripts().listBrowserScripts());
+  app.get("/api/browser/scripts/:id", async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params);
+    const { version } = parseInput(z4.object({ version: z4.coerce.number().int().positive().optional() }), request.query);
+    const saved = scripts().getBrowserScript(id, version);
+    if (!saved)
+      throw new StudioError(404, "SCRIPT_NOT_FOUND", "\u672A\u627E\u5230\u8BE5\u811A\u672C\u7248\u672C\u3002");
+    return saved;
+  });
+  const scriptInput = z4.strictObject({ recording: browserGenerateSchema.shape.recording.unwrap() });
+  async function saveScript(raw, target) {
+    const { recording } = parseInput(scriptInput, raw);
+    recording.name = recording.name.trim();
+    if (!recording.name || recording.name.length > 160)
+      throw new StudioError(400, "SCRIPT_NAME", "\u8BF7\u8F93\u5165\u4E0D\u8D85\u8FC7 160 \u4E2A\u5B57\u7B26\u7684\u811A\u672C\u540D\u79F0\u3002");
+    if (new Set(recording.steps.map((step) => step.id)).size !== recording.steps.length)
+      throw new StudioError(400, "DUPLICATE_STEP", "\u811A\u672C\u6B65\u9AA4 ID \u4E0D\u80FD\u91CD\u590D\u3002");
+    const generated = await browserResult(() => browserMethod("generate")({ recording }));
+    if (!Array.isArray(generated?.commands) || !generated.recording)
+      throw invalidAdapterResponse("Browser recorder");
+    if (!generated.commands.length)
+      throw new StudioError(400, "EMPTY_SCRIPT", "\u8BF7\u81F3\u5C11\u4FDD\u7559\u4E00\u4E2A\u64CD\u4F5C\u3002");
+    for (const command of generated.commands) {
+      if (["click", "double-click", "fill", "type", "check", "select", "upload-file"].includes(command.operation) && !command.locator)
+        throw new StudioError(400, "LOCATOR_REQUIRED", "\u8BF7\u4E3A\u76EE\u6807\u5143\u7D20\u8BBE\u7F6E\u5B9A\u4F4D\u5668\u3002");
+    }
+    try {
+      return scripts().saveBrowserScript(generated.recording, generated.commands, target);
+    } catch (error) {
+      if (error instanceof WorkflowError && ["SCRIPT_CONFLICT", "SCRIPT_NOT_FOUND"].includes(error.code))
+        throw new StudioError(error.code === "SCRIPT_CONFLICT" ? 409 : 404, error.code, error.message);
+      throw error;
+    }
+  }
+  app.post("/api/browser/scripts", async (request, reply) => {
+    const result = await saveScript(request.body);
+    return reply.code(201).send(result);
+  });
+  app.patch("/api/browser/scripts/:id", async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params);
+    const { recording, expectedVersion: expectedVersion2 } = parseInput(scriptInput.extend({ expectedVersion: z4.number().int().positive() }), request.body);
+    return saveScript({ recording }, { id, expectedVersion: expectedVersion2 });
+  });
   app.post("/api/browser/recorder/start", async (request) => {
     const input = parseInput(browserStartSchema, request.body ?? {});
     return browserResult(() => browserMethod("start")(input));
@@ -4894,7 +5131,7 @@ function createStudioServer(services, options2 = {}) {
 
 // packages/server/dist/standalone.js
 import { mkdirSync } from "node:fs";
-import { readFile as readFile2, realpath as realpath2, stat as stat3 } from "node:fs/promises";
+import { readFile as readFile2, realpath as realpath2, stat as stat2 } from "node:fs/promises";
 import { dirname, extname, resolve as resolve2, sep } from "node:path";
 
 // packages/server/dist/schedules.js
@@ -5128,7 +5365,11 @@ function references(storage, id, kind) {
   const rows = storage.db.prepare(`SELECT DISTINCT w.id,w.name,n.value FROM workflows w
     JOIN workflow_versions v ON v.workflow_id=w.id, json_each(v.definition_json,'$.nodes') n
     WHERE (v.version=w.version OR EXISTS (SELECT 1 FROM workflow_runs r WHERE r.workflow_id=w.id AND r.workflow_version=v.version AND ${active}))
-    AND json_extract(n.value,'$.config.${key}')=?`).all(id);
+    AND (json_extract(n.value,'$.config.${key}')=?
+      OR (json_extract(n.value,'$.type')='browser-script' AND EXISTS (
+        SELECT 1 FROM json_each(n.value,'$.config.bindings') b
+        WHERE b.type='object' AND json_extract(b.value,'$.credentialId')=?
+      )))`).all(id, kind === "credential" ? id : null);
   const found = /* @__PURE__ */ new Map();
   for (const row of rows) {
     if (kind === "workflow" && normalizeNodeType(JSON.parse(String(row.value)).type) !== "subworkflow")
@@ -5227,7 +5468,10 @@ function stats(storage, timezone = "Asia/Shanghai") {
 // packages/server/dist/preflight.js
 import { randomUUID as randomUUID7 } from "node:crypto";
 function issue(item) {
-  return { ...item, path: item.nodeId ? "nodes." + item.nodeId : item.edgeId ? "edges." + item.edgeId : "definition" };
+  return {
+    ...item,
+    path: item.nodeId ? "nodes." + item.nodeId : item.edgeId ? "edges." + item.edgeId : "definition"
+  };
 }
 function risks(definition3, registry) {
   return definition3.nodes.filter((node2) => {
@@ -5249,6 +5493,27 @@ function preflight(definition3, registry, storage) {
       reject2("CREDENTIAL_NOT_FOUND", "\u5F15\u7528\u7684\u51ED\u636E\u4E0D\u5B58\u5728\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u3002");
     if (type === "subworkflow" && !storage.getWorkflow(String(node2.config.workflowId)))
       reject2("WORKFLOW_NOT_FOUND", "\u5F15\u7528\u7684\u5B50\u5DE5\u4F5C\u6D41\u4E0D\u5B58\u5728\u3002");
+    if (type === "browser-script") {
+      const { scriptId, scriptVersion, pageGroup } = node2.config;
+      const script = typeof scriptId === "string" && typeof scriptVersion === "number" && Number.isSafeInteger(scriptVersion) ? storage.getBrowserScript(scriptId, scriptVersion) : null;
+      if (!script && scriptId && scriptVersion)
+        reject2("SCRIPT_NOT_FOUND", "\u6D4F\u89C8\u5668\u811A\u672C\u7248\u672C\u4E0D\u5B58\u5728\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u811A\u672C\u3002");
+      if (pageGroup && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(String(pageGroup)))
+        reject2("INVALID_BROWSER_SESSION", "\u4F1A\u8BDD\u540D\u8BF7\u4F7F\u7528\u5B57\u6BCD\u3001\u6570\u5B57\u3001\u4E0B\u5212\u7EBF\u3001\u70B9\u6216\u77ED\u6A2A\u7EBF\uFF0C\u4E14\u4EE5\u5B57\u6BCD\u6216\u6570\u5B57\u5F00\u5934\u3002");
+      for (const [i, command] of (script?.commands ?? []).entries()) {
+        if (command.operation === "evaluate" && !registry.get("browser-evaluate").definition.available)
+          warnings.push(issue({ nodeId: node2.id, code: "NODE_UNAVAILABLE", message: "\u5F53\u524D\u6D4F\u89C8\u5668\u672A\u6388\u6743\u6267\u884C\u9875\u9762\u811A\u672C\u3002" }));
+        if (command.options?.replaySensitive || command.value === "[REDACTED]") {
+          const binding = scriptBinding(node2.config, command);
+          if (!binding || !storage.getCredential(binding.credentialId)?.fields.includes(binding.credentialField))
+            warnings.push(issue({
+              nodeId: node2.id,
+              code: "MISSING_SECURE_INPUT",
+              message: node2.name + " \u7B2C " + (i + 1) + " \u6B65\u9700\u8981\u6709\u6548\u7684\u51ED\u636E\u5B57\u6BB5\u3002"
+            }));
+        }
+      }
+    }
     if (type === "schedule-trigger") {
       try {
         nextCronDate(String(node2.config.cron), /* @__PURE__ */ new Date(), String(node2.config.timezone ?? definition3.settings.timezone));
@@ -5353,8 +5618,8 @@ async function testNode(node2, input, confirmRisk, registry, storage, dataDirect
 
 // packages/server/dist/triggers.js
 import { watch } from "node:fs";
-import { stat as stat2 } from "node:fs/promises";
-import { resolve } from "node:path";
+import { lstat as lstat2 } from "node:fs/promises";
+import { basename, resolve } from "node:path";
 var TriggerManager = class {
   storage;
   engine;
@@ -5453,28 +5718,55 @@ var TriggerManager = class {
     } else if (type === "file-trigger") {
       const requested = String(node2.config.path ?? "");
       const filename = await resolveConfinedPath(this.dataDirectory, requested);
+      let previous = await lstat2(filename);
       if (this.subscriptions.get(key) !== sub)
         return;
-      sub.watcher = watch(filename, { persistent: false }, (eventType, changed) => {
+      const read = async () => {
+        const info = await lstat2(filename).catch(() => null);
+        if (!info || info.isSymbolicLink() || this.subscriptions.get(key) !== sub)
+          return null;
+        return info;
+      };
+      const changedSinceLastRun = (info) => previous.ino !== info.ino || previous.mtimeMs !== info.mtimeMs || previous.ctimeMs !== info.ctimeMs || previous.size !== info.size;
+      const schedule = (eventType, name2) => {
         clearTimeout(sub.timer);
-        sub.timer = setTimeout(async () => {
-          const info = await stat2(filename).catch(() => null);
-          if (info && this.subscriptions.get(key) === sub)
-            this.fire(sub, {
-              eventType,
-              path: requested,
-              filename: changed?.toString() ?? null,
-              size: info.size,
-              modifiedAt: info.mtime.toISOString()
-            });
+        const timer = setTimeout(async () => {
+          const info = await read();
+          if (sub.timer !== timer)
+            return;
+          sub.timer = void 0;
+          if (!info || previous.isFile() && !changedSinceLastRun(info))
+            return;
+          previous = info;
+          this.fire(sub, {
+            eventType,
+            path: requested,
+            filename: name2,
+            size: info.size,
+            modifiedAt: info.mtime.toISOString()
+          });
         }, Math.max(50, Math.min(5e3, Number(node2.config.debounceMs ?? 250))));
-        sub.timer.unref();
+        sub.timer = timer;
+        timer.unref();
+      };
+      sub.watcher = watch(filename, { persistent: false }, (eventType, changed) => {
+        schedule(eventType, changed?.toString() ?? null);
       });
+      if (previous.isFile())
+        sub.reconcileFile = async () => {
+          if (sub.timer)
+            return;
+          const info = await read();
+          if (info && !sub.timer && changedSinceLastRun(info))
+            schedule("change", basename(filename));
+        };
       sub.watcher.on("error", () => this.disable(workflow));
     }
   }
   tick(now3 = /* @__PURE__ */ new Date()) {
     for (const sub of this.subscriptions.values()) {
+      if (sub.reconcileFile)
+        void sub.reconcileFile();
       if (!sub.nextAt || sub.nextAt > now3)
         continue;
       const { node: node2, workflow } = sub;
@@ -5577,12 +5869,20 @@ function requireRun(storage, id) {
 function contained(base, candidate) {
   return candidate === base || candidate.startsWith(`${base}${sep}`);
 }
-async function readRunScreenshot(run2, nodeRunId, configuredRoot) {
+async function readRunScreenshot(run2, nodeRunId, configuredRoot, step) {
   if (!configuredRoot)
     throw new StudioError(503, "SCREENSHOTS_UNAVAILABLE", "No confined browser artifact directory is configured");
   const node2 = run2.nodes.find((item) => item.id === nodeRunId);
-  const output = node2?.output;
-  if (!node2 || !["browser", "browser-screenshot"].includes(node2.nodeType) || !output || typeof output !== "object" || Array.isArray(output)) {
+  let output;
+  if (node2?.nodeType === "browser-script" && step !== void 0) {
+    const steps = node2.output?.steps;
+    const entry = Array.isArray(steps) ? steps[step - 1] : null;
+    if (entry?.index === step && entry.operation === "screenshot")
+      output = entry.output;
+  } else if (node2 && ["browser", "browser-screenshot"].includes(node2.nodeType) && step === void 0) {
+    output = node2.output;
+  }
+  if (!output || typeof output !== "object" || Array.isArray(output)) {
     throw new StudioError(404, "SCREENSHOT_NOT_FOUND", "This node run has no browser screenshot");
   }
   const record = output;
@@ -5606,7 +5906,7 @@ async function readRunScreenshot(run2, nodeRunId, configuredRoot) {
   const extension = extname(filename).toLowerCase();
   if (![".png", ".jpg", ".jpeg", ".webp"].includes(extension))
     throw new StudioError(415, "SCREENSHOT_NOT_IMAGE", "Only PNG, JPEG and WebP screenshots can be displayed");
-  const metadata2 = await stat3(filename);
+  const metadata2 = await stat2(filename);
   if (!metadata2.isFile())
     throw new StudioError(404, "SCREENSHOT_NOT_FOUND", "Browser screenshot is not a regular file");
   if (metadata2.size > 20 * 1024 * 1024)
@@ -5811,7 +6111,7 @@ function createStandaloneServices(options2 = {}) {
       list: (query) => listRuns(storage, query),
       get: (id) => requireRun(storage, id),
       logs: (id, query) => listLogs(storage, id, query),
-      screenshot: (id, nodeRunId) => readRunScreenshot(requireRun(storage, id), nodeRunId, options2.browserDataDirectory),
+      screenshot: (id, nodeRunId, step) => readRunScreenshot(requireRun(storage, id), nodeRunId, options2.browserDataDirectory, step),
       cancel: (id) => {
         requireRun(storage, id);
         return engine.cancel(id);
@@ -5870,6 +6170,7 @@ function createStandaloneServices(options2 = {}) {
     },
     dsh: options2.dsh,
     browser: options2.browser,
+    browserScripts: storage,
     triggers: {
       webhook: (workflowId, payload, key, nodeId2) => triggerManager.webhook(workflowId, payload, key, nodeId2),
       emitEvent: (name2, payload) => triggerManager.emitEvent(name2, payload),
@@ -6171,8 +6472,12 @@ function createDshCatalogServices(ctx, { directory } = {}) {
 
 // dsh/browser.js
 import { randomUUID as randomUUID8 } from "node:crypto";
-import { lstat as lstat2, mkdir as mkdir3, realpath as realpath3 } from "node:fs/promises";
-import { basename, dirname as dirname2, resolve as resolve3, sep as sep2 } from "node:path";
+import { once } from "node:events";
+import { lstat as lstat3, mkdir as mkdir3, realpath as realpath3 } from "node:fs/promises";
+import { get as getHttp } from "node:http";
+import { get as getHttps } from "node:https";
+import { basename as basename2, dirname as dirname2, resolve as resolve3, sep as sep2 } from "node:path";
+import WebSocket from "ws";
 var REDACTED2 = "[REDACTED]";
 var OPERATIONS = /* @__PURE__ */ new Set([
   "open",
@@ -6195,7 +6500,7 @@ var OPERATIONS = /* @__PURE__ */ new Set([
 ]);
 var LOCATOR_KINDS = /* @__PURE__ */ new Set(["getByRole", "getByText", "getByLabel", "locator", "getByPlaceholder"]);
 var ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-var SENSITIVE_FIELD = /(pass(word)?|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key)/i;
+var SENSITIVE_FIELD = /(pass(word)?|secret|token|api[-_\s]?key|authorization|cookie|credential|private[-_\s]?key|one[-_\s]?time[-_\s]?code|密码|口令|密钥|验证码|令牌)/i;
 var BrowserSidecarError = class extends Error {
   constructor(message, code = "BROWSER_ERROR", details) {
     super(message);
@@ -6247,12 +6552,77 @@ function visibleUrl(value2) {
   if (!value2) return value2;
   try {
     const url2 = new URL(value2);
+    url2.username = "";
+    url2.password = "";
     for (const name2 of [...url2.searchParams.keys()])
       if (SENSITIVE_FIELD.test(name2)) url2.searchParams.set(name2, REDACTED2);
     if (SENSITIVE_FIELD.test(url2.hash)) url2.hash = "";
     return url2.href;
   } catch {
     return void 0;
+  }
+}
+function localDebuggerAddress(value2) {
+  const invalid2 = () => new BrowserSidecarError("Invalid local browser endpoint", "INVALID_CDP_ENDPOINT");
+  if (typeof value2 !== "string" || value2.length > 2048 || !URL.canParse(value2)) throw invalid2();
+  const endpoint = new URL(value2);
+  if (endpoint.hostname === "localhost") endpoint.hostname = "127.0.0.1";
+  if (!["127.0.0.1", "[::1]"].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || !endpoint.port)
+    throw invalid2();
+  if (["http:", "https:"].includes(endpoint.protocol)) {
+    if (!["/", "/json/version", "/json/version/"].includes(endpoint.pathname)) throw invalid2();
+    endpoint.pathname = "/json/version";
+  } else if (!["ws:", "wss:"].includes(endpoint.protocol) || !/^\/devtools\/browser\/[a-zA-Z0-9._-]+$/.test(endpoint.pathname))
+    throw invalid2();
+  return endpoint;
+}
+async function debuggerSocket(endpoint, timeout) {
+  if (endpoint.protocol.startsWith("ws")) return endpoint;
+  const get2 = endpoint.protocol === "https:" ? getHttps : getHttp;
+  const response = await new Promise((resolve6, reject2) => {
+    get2(endpoint, { agent: false, signal: AbortSignal.timeout(timeout) }, resolve6).on("error", reject2);
+  });
+  try {
+    if (response.statusCode !== 200) throw new Error("CDP discovery unavailable");
+    let body = "";
+    for await (const chunk of response) {
+      body += chunk;
+      if (body.length > 65536) throw new Error("Unexpected CDP response");
+    }
+    const target = localDebuggerAddress(JSON.parse(body).webSocketDebuggerUrl);
+    if (target.host !== endpoint.host || target.protocol !== endpoint.protocol.replace("http", "ws"))
+      throw new Error("CDP address mismatch");
+    return target;
+  } finally {
+    response.destroy();
+  }
+}
+async function attachBrowser(driver, address, timeout) {
+  const endpoint = localDebuggerAddress(address);
+  let socket;
+  try {
+    socket = new WebSocket(await debuggerSocket(endpoint, timeout), {
+      followRedirects: false,
+      handshakeTimeout: timeout
+    });
+    const transport = {
+      send: (message) => socket.send(JSON.stringify(message)),
+      close: () => socket.terminate()
+    };
+    socket.on("error", () => socket.terminate());
+    socket.on("close", () => transport.onclose?.());
+    socket.on("message", (data) => {
+      try {
+        transport.onmessage?.(JSON.parse(data.toString()));
+      } catch {
+        socket.terminate();
+      }
+    });
+    await once(socket, "open");
+    return await driver.chromium.connectOverCDP(transport, { noDefaults: true, timeout });
+  } catch {
+    socket?.terminate();
+    throw new BrowserSidecarError("Could not attach to the local browser", "CDP_UNAVAILABLE");
   }
 }
 function abortReason(signal) {
@@ -6332,11 +6702,13 @@ function makeLocator(page, descriptor) {
   return page[descriptor.kind](descriptor.value, locatorOptions(descriptor.kind, descriptor.options));
 }
 function requiredLocator(page, input) {
-  if (!input.locator) throw new BrowserSidecarError(`${input.operation} requires a locator`, "INVALID_BROWSER_COMMAND");
+  if (!input.locator)
+    throw new BrowserSidecarError(`${input.operation} requires a locator`, "INVALID_BROWSER_COMMAND");
   return makeLocator(page, input.locator);
 }
 function stringValue(value2, name2 = "value") {
-  if (typeof value2 !== "string") throw new BrowserSidecarError(`${name2} must be a string`, "INVALID_BROWSER_COMMAND");
+  if (typeof value2 !== "string")
+    throw new BrowserSidecarError(`${name2} must be a string`, "INVALID_BROWSER_COMMAND");
   if (value2.length > 1e6)
     throw new BrowserSidecarError(`${name2} exceeds the 1 MB limit`, "INVALID_BROWSER_COMMAND");
   return value2;
@@ -6376,7 +6748,7 @@ async function confinedPath(baseDirectory, requested, forWrite) {
   let ancestor = dirname2(candidate);
   while (true) {
     try {
-      await lstat2(ancestor);
+      await lstat3(ancestor);
       break;
     } catch {
       const parent2 = dirname2(ancestor);
@@ -6414,11 +6786,16 @@ async function confinedPath(baseDirectory, requested, forWrite) {
   }
   return candidate;
 }
-function recorderInitScript({ bindingName }) {
+function recorderInitScript({ bindingName, sensitivePattern }) {
+  const privateField = new RegExp(sensitivePattern, "i");
+  if (window !== window.top || window[bindingName + "_stop"]) return;
+  if (location.href !== "about:blank" && !/^https?:$/.test(location.protocol)) return;
+  const controller = new AbortController();
+  const listen = { capture: true, signal: controller.signal };
   const send = (payload) => {
     try {
       const binding = window[bindingName];
-      if (typeof binding === "function") Promise.resolve(binding(payload)).catch(() => {
+      if (typeof binding === "function") return Promise.resolve(binding(payload)).catch(() => {
       });
     } catch {
     }
@@ -6429,11 +6806,12 @@ function recorderInitScript({ bindingName }) {
       element.name,
       element.id,
       element.autocomplete,
+      element.getAttribute("aria-label"),
+      element.getAttribute("placeholder"),
+      ...(element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map((id) => element.ownerDocument.getElementById(id)?.textContent),
       ...Array.from(element.labels ?? [], (label) => label.textContent)
     ].join(" ");
-    return element.type === "password" || /(pass(word)?|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key|current-password|new-password)/i.test(
-      text
-    );
+    return element.type === "password" || privateField.test(text);
   };
   const cssPath = (element) => {
     const parts = [];
@@ -6452,8 +6830,12 @@ function recorderInitScript({ bindingName }) {
     }
     return parts.join(" > ");
   };
-  const locator2 = (element) => {
-    const labels = Array.from(element.labels ?? []).map((label) => label.textContent?.trim()).filter(Boolean);
+  const locator2 = (element, operation) => {
+    const labels = Array.from(element.labels ?? []).map((label) => {
+      const copy = label.cloneNode(true);
+      for (const field of copy.querySelectorAll('select, textarea, input, [aria-hidden="true"]')) field.remove();
+      return copy.textContent?.trim().replace(/\s+/g, " ");
+    }).filter(Boolean);
     if (labels[0]) return { kind: "getByLabel", value: labels[0], options: { exact: true } };
     if (element.getAttribute("placeholder"))
       return { kind: "getByPlaceholder", value: element.getAttribute("placeholder"), options: { exact: true } };
@@ -6463,68 +6845,63 @@ function recorderInitScript({ bindingName }) {
     const text = element.innerText?.trim().replace(/\s+/g, " ").slice(0, 500);
     if (role && text) return { kind: "getByRole", value: role, options: { name: text, exact: true } };
     if (element.id) return { kind: "locator", value: `#${CSS.escape(element.id)}` };
-    if (text && ["click", "double-click"].includes(element.__dshOperation))
+    if (text && ["click", "double-click"].includes(operation))
       return { kind: "getByText", value: text, options: { exact: true } };
     return { kind: "locator", value: cssPath(element) };
   };
   const emit = (event, operation) => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
-    const element = event.target;
-    if (operation === "click") element.__dshOperation = "click";
-    if (operation === "double-click") element.__dshOperation = "double-click";
+    let element = event.target;
+    if (operation === "click" || operation === "double-click") {
+      element = element.closest('button, a, [role="button"], select') ?? element;
+      const field = element.closest("label")?.control ?? element;
+      if (field instanceof HTMLSelectElement || field instanceof HTMLInputElement && ["checkbox", "radio"].includes(field.type))
+        return;
+    }
     const isSensitive = operation === "fill" && sensitive(element);
     let value2;
-    if (element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type)) value2 = element.checked;
+    if (element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type))
+      value2 = element.checked;
     else if (element instanceof HTMLSelectElement && element.multiple)
       value2 = Array.from(element.selectedOptions).map((option) => option.value);
     else if (operation === "fill" && "value" in element)
       value2 = isSensitive ? "[REDACTED]" : String(element.value).slice(0, 1e4);
     else if (operation === "select") value2 = String(element.value);
-    send({
+    return send({
       kind: "interaction",
       operation,
-      locator: locator2(element),
+      locator: locator2(element, operation),
       value: value2,
       sensitive: isSensitive,
       url: location.href
     });
   };
-  const pending = /* @__PURE__ */ new WeakMap();
+  const pending = /* @__PURE__ */ new Map();
   document.addEventListener(
     "click",
     (event) => {
       if (event.button === 0 && event.detail < 2) emit(event, "click");
     },
-    true
+    listen
   );
-  document.addEventListener("dblclick", (event) => emit(event, "double-click"), true);
+  document.addEventListener("dblclick", (event) => emit(event, "double-click"), listen);
+  const flush = (event) => {
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    clearTimeout(pending.get(event.target)?.timer);
+    pending.delete(event.target);
+    const operation = event.target instanceof HTMLSelectElement ? "select" : event.target instanceof HTMLInputElement && ["checkbox", "radio"].includes(event.target.type) ? "check" : "fill";
+    return emit(event, operation);
+  };
   document.addEventListener(
     "input",
     (event) => {
       if (!event.isTrusted || !(event.target instanceof Element)) return;
-      clearTimeout(pending.get(event.target));
-      pending.set(
-        event.target,
-        setTimeout(() => {
-          pending.delete(event.target);
-          const operation = event.target instanceof HTMLSelectElement ? "select" : event.target instanceof HTMLInputElement && ["checkbox", "radio"].includes(event.target.type) ? "check" : "fill";
-          emit(event, operation);
-        }, 250)
-      );
+      clearTimeout(pending.get(event.target)?.timer);
+      pending.set(event.target, { event, timer: setTimeout(() => flush(event), 250) });
     },
-    true
+    listen
   );
-  document.addEventListener(
-    "change",
-    (event) => {
-      if (!event.isTrusted || !(event.target instanceof Element)) return;
-      clearTimeout(pending.get(event.target));
-      pending.delete(event.target);
-      const operation = event.target instanceof HTMLSelectElement ? "select" : event.target instanceof HTMLInputElement && ["checkbox", "radio"].includes(event.target.type) ? "check" : "fill";
-      emit(event, operation);
-    },
-    true
-  );
+  document.addEventListener("change", flush, listen);
   let lastUrl = "";
   const navigation = () => {
     if (location.href === lastUrl || !/^https?:$/.test(location.protocol)) return;
@@ -6532,16 +6909,27 @@ function recorderInitScript({ bindingName }) {
     send({ kind: "navigation", operation: "navigate", url: location.href });
   };
   navigation();
-  addEventListener("popstate", navigation);
-  addEventListener("hashchange", navigation);
+  addEventListener("popstate", navigation, listen);
+  addEventListener("hashchange", navigation, listen);
+  const undo = [];
   for (const method of ["pushState", "replaceState"]) {
     const original = history[method];
-    history[method] = function(...args) {
+    const wrapped = function(...args) {
       const result = original.apply(this, args);
-      navigation();
+      if (!controller.signal.aborted) navigation();
       return result;
     };
+    history[method] = wrapped;
+    undo.push(() => {
+      if (history[method] === wrapped) history[method] = original;
+    });
   }
+  window[bindingName + "_stop"] = async () => {
+    controller.abort();
+    for (const restore of undo) restore();
+    delete window[bindingName + "_stop"];
+    await Promise.allSettled([...pending.values()].map(({ event }) => flush(event)));
+  };
 }
 function createPlaywrightBrowserServices(options2 = {}) {
   const dataDirectory = resolve3(options2.dataDirectory ?? resolve3(process.cwd(), ".data", "browser-artifacts"));
@@ -6606,7 +6994,26 @@ function createPlaywrightBrowserServices(options2 = {}) {
   }
   async function closeSession(session) {
     sessions.delete(session.id);
-    if (session.recorder) session.recorder.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+    if (session.recorder) {
+      await Promise.allSettled(
+        [...session.pages.values()].map(
+          ({ page }) => controlled(
+            () => page.evaluate((name2) => window[name2 + "_stop"]?.(), session.recorder.bindingName),
+            void 0,
+            1500
+          )
+        )
+      );
+      session.recorder.finishedAt = (/* @__PURE__ */ new Date()).toISOString();
+    }
+    if (session.attached) {
+      for (const resource2 of session.resources.reverse())
+        await controlled(() => resource2.dispose(), void 0, 1500).catch(() => {
+        });
+      session.pages.clear();
+      await session.browser.close();
+      return;
+    }
     let firstError;
     for (const entry of [...session.pages.values()].reverse()) {
       try {
@@ -6697,36 +7104,47 @@ function createPlaywrightBrowserServices(options2 = {}) {
     });
     return { recorded: true };
   }
-  async function createSession(sessionId, signal, recording = false) {
+  async function createSession(sessionId, signal, recording = false, cdpEndpoint) {
     const driver = await getDriver();
+    const timeout = options2.timeoutMs ?? 3e4;
     let browser;
     let context;
     try {
-      const launchOptions = {
-        headless: recording ? options2.recorderHeadless ?? false : options2.headless ?? true,
-        ...objectOption(options2.launchOptions, "launchOptions")
-      };
       throwIfAborted(signal);
-      const launch = driver.chromium.launch(launchOptions);
-      try {
-        browser = await controlled(() => launch, signal, options2.timeoutMs ?? 3e4);
-      } catch (error) {
-        void launch.then((late) => late.close()).catch(() => {
+      if (cdpEndpoint) {
+        browser = await attachBrowser(driver, cdpEndpoint, Math.min(timeout, 1e4));
+        context = browser.contexts()[0];
+        if (!context) throw new BrowserSidecarError("No browser context available", "CDP_UNAVAILABLE");
+      } else {
+        const launch = driver.chromium.launch({
+          headless: recording ? options2.recorderHeadless ?? false : options2.headless ?? true,
+          ...objectOption(options2.launchOptions, "launchOptions")
         });
-        throw error;
+        try {
+          browser = await controlled(() => launch, signal, timeout);
+        } catch (error) {
+          void launch.then((late) => late.close()).catch(() => {
+          });
+          throw error;
+        }
+        context = await controlled(
+          () => browser.newContext({
+            acceptDownloads: true,
+            ...objectOption(options2.contextOptions, "contextOptions")
+          }),
+          signal,
+          timeout
+        );
       }
-      context = await controlled(
-        () => browser.newContext({
-          acceptDownloads: true,
-          ...objectOption(options2.contextOptions, "contextOptions")
-        }),
-        signal,
-        options2.timeoutMs ?? 3e4
-      );
       const session = {
         id: sessionId,
+        // Session IDs are redacted in persisted outputs, including inside
+        // filenames. Use an unrelated ID so artifacts remain addressable.
+        artifactId: randomUUID8(),
         browser,
         context,
+        attached: Boolean(cdpEndpoint),
+        resources: [],
         pages: /* @__PURE__ */ new Map(),
         activePageId: void 0,
         createdAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -6740,28 +7158,15 @@ function createPlaywrightBrowserServices(options2 = {}) {
       };
       sessions.set(sessionId, session);
       browser.on?.("disconnected", () => {
-        sessions.delete(sessionId);
+        if (session.recorder) session.recorder.finishedAt ??= (/* @__PURE__ */ new Date()).toISOString();
+        else sessions.delete(sessionId);
       });
-      if (recording) {
-        await controlled(
-          () => context.exposeBinding(
-            session.recorder.bindingName,
-            (source, payload) => bindingHandler(session, source, payload)
-          ),
-          signal,
-          options2.timeoutMs ?? 3e4
-        );
-        await controlled(
-          () => context.addInitScript(recorderInitScript, { bindingName: session.recorder.bindingName }),
-          signal,
-          options2.timeoutMs ?? 3e4
-        );
-      }
+      if (recording && !cdpEndpoint) await listenForSteps(session, context);
       return session;
     } catch (error) {
       sessions.delete(sessionId);
       try {
-        await context?.close();
+        if (!cdpEndpoint) await context?.close();
       } catch {
       }
       try {
@@ -6770,6 +7175,19 @@ function createPlaywrightBrowserServices(options2 = {}) {
       }
       throw error;
     }
+  }
+  async function listenForSteps(session, target) {
+    const { bindingName } = session.recorder;
+    const timeout = options2.timeoutMs ?? 3e4;
+    const handler = (source, payload) => bindingHandler(session, source, payload);
+    session.resources.push(await controlled(() => target.exposeBinding(bindingName, handler), void 0, timeout));
+    session.resources.push(
+      await controlled(
+        () => target.addInitScript(recorderInitScript, { bindingName, sensitivePattern: SENSITIVE_FIELD.source }),
+        void 0,
+        timeout
+      )
+    );
   }
   async function ensureSession(sessionId, signal) {
     const existing = sessions.get(sessionId);
@@ -6782,11 +7200,15 @@ function createPlaywrightBrowserServices(options2 = {}) {
   }
   function existingSession(sessionId) {
     const session = sessions.get(sessionId);
-    if (!session) throw new BrowserSidecarError(`Unknown browser session: ${sessionId}`, "BROWSER_SESSION_NOT_FOUND");
+    if (!session)
+      throw new BrowserSidecarError(`Unknown browser session: ${sessionId}`, "BROWSER_SESSION_NOT_FOUND");
     return session;
   }
   async function newPage(session, signal, timeoutMs) {
     const page = await controlled(() => session.context.newPage(), signal, timeoutMs);
+    return trackPage(session, page);
+  }
+  function trackPage(session, page) {
     const entry = { id: randomUUID8(), page, navigationResponses: /* @__PURE__ */ new Map() };
     session.pages.set(entry.id, entry);
     session.activePageId = entry.id;
@@ -6799,7 +7221,12 @@ function createPlaywrightBrowserServices(options2 = {}) {
       if (!session.recorder || session.recorder.finishedAt || !request.isNavigationRequest()) return;
       if (typeof request.frame === "function" && request.frame() !== page.mainFrame()) return;
       const url2 = visibleUrl(response.url());
-      const network = { method: request.method(), url: url2, status: response.status(), resourceType: request.resourceType() };
+      const network = {
+        method: request.method(),
+        url: url2,
+        status: response.status(),
+        resourceType: request.resourceType()
+      };
       if (entry.navigationResponses.size >= 16)
         entry.navigationResponses.delete(entry.navigationResponses.keys().next().value);
       entry.navigationResponses.set(url2, network);
@@ -6822,7 +7249,13 @@ function createPlaywrightBrowserServices(options2 = {}) {
         currentUrl = null;
       }
     }
-    return serializable({ sessionId: session.id, pageId: entry.id, operation, url: visibleUrl(currentUrl), ...details });
+    return serializable({
+      sessionId: session.id,
+      pageId: entry.id,
+      operation,
+      url: visibleUrl(currentUrl),
+      ...details
+    });
   }
   async function execute(request) {
     const input = request?.input;
@@ -6900,7 +7333,10 @@ function createPlaywrightBrowserServices(options2 = {}) {
       case "select": {
         const locator2 = requiredLocator(page, input);
         const selected = await controlled(
-          () => locator2.selectOption(serializable(input.value), { timeout: timeoutMs, ...pick(commandOptions, ["force"]) }),
+          () => locator2.selectOption(serializable(input.value), {
+            timeout: timeoutMs,
+            ...pick(commandOptions, ["force"])
+          }),
           signal,
           timeoutMs
         );
@@ -6938,7 +7374,7 @@ function createPlaywrightBrowserServices(options2 = {}) {
       }
       case "screenshot": {
         const valueOptions = plainObject(input.value) ? input.value : {};
-        const requested = commandOptions.path ?? valueOptions.path ?? (typeof input.value === "string" ? input.value : void 0) ?? `screenshots/${sessionId}/${Date.now()}-${randomUUID8()}.png`;
+        const requested = commandOptions.path ?? valueOptions.path ?? (typeof input.value === "string" ? input.value : void 0) ?? `screenshots/${session.artifactId}/${Date.now()}-${randomUUID8()}.png`;
         const path4 = await confinedPath(dataDirectory, requested, true);
         const screenshotOptions = {
           path: path4,
@@ -7048,7 +7484,7 @@ function createPlaywrightBrowserServices(options2 = {}) {
           timeoutMs
         );
         const suggested = download.suggestedFilename();
-        const fallback = `downloads/${sessionId}/${basename(suggested).replace(/[^A-Za-z0-9._-]/g, "_") || `${randomUUID8()}.download`}`;
+        const fallback = `downloads/${session.artifactId}/${basename2(suggested).replace(/[^A-Za-z0-9._-]/g, "_") || `${randomUUID8()}.download`}`;
         const requested = commandOptions.path ?? (plainObject(input.value) ? input.value.path : input.value) ?? fallback;
         const path4 = await confinedPath(dataDirectory, requested, true);
         await controlled(() => download.saveAs(path4), signal, timeoutMs);
@@ -7066,18 +7502,48 @@ function createPlaywrightBrowserServices(options2 = {}) {
         return result(session, entry, "close-page", { closed: true }, url2);
       }
       default:
-        throw new BrowserSidecarError(`Unsupported browser operation: ${input.operation}`, "INVALID_BROWSER_COMMAND");
+        throw new BrowserSidecarError(
+          `Unsupported browser operation: ${input.operation}`,
+          "INVALID_BROWSER_COMMAND"
+        );
     }
   }
   async function start(input = {}) {
     await getDriver();
-    const url2 = input.url === void 0 ? void 0 : httpUrl(input.url);
+    const url2 = input.url === void 0 || input.url === "" ? void 0 : httpUrl(input.url);
     const sessionId = randomUUID8();
     let session;
     try {
-      session = await createSession(sessionId, void 0, true);
-      session.recorder.initialUrl = visibleUrl(url2);
-      const entry = await newPage(session, void 0, options2.timeoutMs ?? 3e4);
+      const timeout = options2.timeoutMs ?? 3e4;
+      session = await createSession(sessionId, void 0, true, input.cdpEndpoint);
+      let entry;
+      if (session.attached && !url2) {
+        for (const page of session.context.pages()) {
+          if (page.url() !== "about:blank" && !/^https?:\/\//i.test(page.url())) continue;
+          const visible = await controlled(() => page.evaluate(() => !document.hidden), void 0, 1e3).catch(
+            () => false
+          );
+          if (visible) {
+            entry = trackPage(session, page);
+            break;
+          }
+        }
+      }
+      entry ??= await newPage(session, void 0, timeout);
+      const initialUrl = url2 ?? (session.attached && /^https?:\/\//i.test(entry.page.url()) ? entry.page.url() : void 0);
+      if (initialUrl) session.recorder.initialUrl = visibleUrl(initialUrl);
+      if (session.attached) {
+        await listenForSteps(session, entry.page);
+        if (!url2)
+          await controlled(
+            () => entry.page.evaluate(recorderInitScript, {
+              bindingName: session.recorder.bindingName,
+              sensitivePattern: SENSITIVE_FIELD.source
+            }),
+            void 0,
+            timeout
+          );
+      }
       let response;
       if (url2)
         response = await controlled(
@@ -7087,7 +7553,8 @@ function createPlaywrightBrowserServices(options2 = {}) {
         );
       return {
         ...result(session, entry, "open", { status: response?.status?.() ?? null, recording: true }, url2),
-        initialUrl: visibleUrl(url2) ?? null
+        initialUrl: session.recorder.initialUrl ?? null,
+        ...session.attached ? { attached: true } : {}
       };
     } catch (error) {
       if (session && sessions.has(sessionId)) await closeSession(session).catch(() => {
@@ -7110,6 +7577,13 @@ function createPlaywrightBrowserServices(options2 = {}) {
     return serializable(session.recorder.steps);
   }
   function commandsForRecording(recording) {
+    for (const step of recording.steps) {
+      if (step?.sensitive && !["fill", "type"].includes(step.operation))
+        throw new BrowserSidecarError(
+          "Sensitive input is supported only for fill and type steps",
+          "INVALID_SENSITIVE_OPERATION"
+        );
+    }
     const commands = recordingToBrowserCommands(recording).map((command, index) => ({
       ...command,
       options: {

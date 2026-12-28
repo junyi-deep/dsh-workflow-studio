@@ -312,6 +312,33 @@
   fill: var(--yi-ink);
   font-size: 11px;
 }
+.flow-insert {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  pointer-events: all;
+  cursor: pointer;
+  border: 2px solid var(--yi-panel);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 14%);
+  border-radius: 50%;
+  background: var(--graph-accent);
+  color: var(--yi-on-accent);
+  transition: box-shadow 140ms ease;
+}
+.flow-insert:is(:hover, :focus-visible) {
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--graph-accent) 18%, transparent);
+}
+.flow-insert:focus-visible {
+  outline: 2px solid var(--graph-accent);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .flow-insert {
+    width: 36px;
+    height: 36px;
+  }
+}
 .graph-stage .flow-preview .react-flow__connection-path {
   stroke: var(--signal);
   stroke-width: 2;

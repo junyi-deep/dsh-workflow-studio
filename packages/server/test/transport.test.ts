@@ -88,7 +88,7 @@ describe('transport, WebSocket and optional browser routes', () => {
     const services = makeServices()
     services.browser = {
       status: () => ({ available: true }),
-      start: () => ({ sessionId: 'session-1' }),
+      start: (input) => ({ sessionId: 'session-1', ...input }),
       stop: () => ({ stopped: true }),
       steps: () => [],
       generate: () => ({ definition: 'generated-by-adapter' }),
@@ -100,6 +100,14 @@ describe('transport, WebSocket and optional browser routes', () => {
         (await app.inject({ method: 'POST', url: '/api/browser/recorder/start', headers: csrf, payload: {} })).json()
           .sessionId,
       ).toBe('session-1')
+      const cdpEndpoint = 'http://127.0.0.1:9222'
+      const attached = await app.inject({
+        method: 'POST',
+        url: '/api/browser/recorder/start',
+        headers: csrf,
+        payload: { url: '  ', cdpEndpoint },
+      })
+      expect(attached.json()).toEqual({ sessionId: 'session-1', cdpEndpoint })
       expect(
         (await app.inject({ method: 'GET', url: '/api/browser/recorder/steps?sessionId=session-1' })).json(),
       ).toEqual([])

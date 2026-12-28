@@ -202,7 +202,16 @@ export function nodeCatalog(type: string, name: string) {
     }
     required = ['code']
   }
-  if (type === 'browser' || type.startsWith('browser-')) {
+  if (type === 'browser-script') {
+    description = '选择已录制的脚本或打开录制器新建。相同会话的脚本可接续操作同一页面。'
+    properties = {
+      scriptId: resource('浏览器脚本', 'browserScripts'),
+      scriptVersion: { type: 'integer', title: '脚本版本', minimum: 1 },
+      bindings: obj('敏感字段凭据'),
+      pageGroup: str('浏览器会话', '本次工作流中同名会话共享页面，并行分支建议使用不同名称。', 'default'),
+    }
+    required = ['scriptId', 'scriptVersion']
+  } else if (type === 'browser' || type.startsWith('browser-')) {
     const op = type.slice(8)
     description = '使用独立的浏览器会话操作网页'
     properties = {

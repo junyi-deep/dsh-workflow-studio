@@ -1,3 +1,5 @@
+import { WorkflowError, type BrowserCommand, type BrowserRecording } from '@dsh-workflow/core'
+import { z } from 'zod'
 import { responseSignal } from './cancellation.js'
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
@@ -122,7 +124,11 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.post('/api/workflows/:id/versions/:version/restore', async (request) => {
     const { id, version } = parseInput(versionParamsSchema, request.params)
-    return services.workflows.restore(id, version, parseInput(restoreOptionsSchema, request.body ?? {}).expectedVersion)
+    return services.workflows.restore(
+      id,
+      version,
+      parseInput(restoreOptionsSchema, request.body ?? {}).expectedVersion,
+    )
   })
 
   app.get('/api/runs', async (request) => services.runs.list(parseInput(runQuerySchema, request.query)))
@@ -187,7 +193,11 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
     const { id, nodeRunId } = parseInput(nodeRunParamsSchema, request.params)
     if (!services.runs.screenshot)
       throw unavailable('Browser screenshots', 'no confined browser artifact reader is configured')
-    const screenshot = await services.runs.screenshot(id, nodeRunId)
+    const { step } = parseInput(
+      z.object({ step: z.coerce.number().int().positive().max(5001).optional() }),
+      request.query,
+    )
+    const screenshot = await services.runs.screenshot(id, nodeRunId, step)
     return reply
       .headers({
         'content-type': screenshot.contentType,
@@ -266,7 +276,13 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
       if (error instanceof Error && error.name === 'BrowserSidecarError') {
         const code = String((error as Error & { code?: string }).code ?? 'BROWSER_ERROR')
         if (code === 'REPLAY_SECRET_REQUIRED') throw new StudioError(400, code, '请补全敏感输入值后回放。')
+        if (code === 'INVALID_SENSITIVE_OPERATION')
+          throw new StudioError(400, code, '仅填写输入框（fill）和逐字输入（type）支持敏感值，请检查脚本步骤。')
         if (code === 'BROWSER_SESSION_NOT_FOUND') throw new StudioError(404, code, '录制会话已关闭。')
+        if (code === 'INVALID_CDP_ENDPOINT')
+          throw new StudioError(400, code, '请使用本机 CDP 地址，例如 http://127.0.0.1:9222。')
+        if (code === 'CDP_UNAVAILABLE')
+          throw new StudioError(503, code, '无法连接本机浏览器，请检查 Chromium 的远程调试端口和 CDP 地址。')
         if (code.startsWith('INVALID_') || code === 'BROWSER_URL_BLOCKED')
           throw new StudioError(400, code, '浏览器输入无效，请检查网址、定位器和步骤。')
       }
@@ -287,6 +303,67 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
     if (!adapter || !method) throw unavailable('Browser recorder', `${name} is not supported`)
     return method.bind(adapter) as NonNullable<BrowserServices[K]>
   }
+
+  function scripts() {
+    if (!services.browserScripts) throw unavailable('Browser script library')
+    return services.browserScripts
+  }
+  app.get('/api/browser/scripts', async () => scripts().listBrowserScripts())
+  app.get('/api/browser/scripts/:id', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    const { version } = parseInput(
+      z.object({ version: z.coerce.number().int().positive().optional() }),
+      request.query,
+    )
+    const saved = scripts().getBrowserScript(id, version)
+    if (!saved) throw new StudioError(404, 'SCRIPT_NOT_FOUND', '未找到该脚本版本。')
+    return saved
+  })
+
+  // Always recompile from the same validated recorder format used by preview.
+  // The client cannot supply executable commands, arbitrary code or a CDP endpoint.
+  const scriptInput = z.strictObject({ recording: browserGenerateSchema.shape.recording.unwrap() })
+  async function saveScript(raw: unknown, target?: { id: string; expectedVersion: number }) {
+    const { recording } = parseInput(scriptInput, raw)
+    recording.name = recording.name.trim()
+    if (!recording.name || recording.name.length > 160)
+      throw new StudioError(400, 'SCRIPT_NAME', '请输入不超过 160 个字符的脚本名称。')
+    if (new Set(recording.steps.map((step) => step.id)).size !== recording.steps.length)
+      throw new StudioError(400, 'DUPLICATE_STEP', '脚本步骤 ID 不能重复。')
+    const generated = (await browserResult(() => browserMethod('generate')({ recording }))) as {
+      recording: BrowserRecording
+      commands: BrowserCommand[]
+    }
+    if (!Array.isArray(generated?.commands) || !generated.recording)
+      throw invalidAdapterResponse('Browser recorder')
+    if (!generated.commands.length) throw new StudioError(400, 'EMPTY_SCRIPT', '请至少保留一个操作。')
+    for (const command of generated.commands) {
+      if (
+        ['click', 'double-click', 'fill', 'type', 'check', 'select', 'upload-file'].includes(command.operation) &&
+        !command.locator
+      )
+        throw new StudioError(400, 'LOCATOR_REQUIRED', '请为目标元素设置定位器。')
+    }
+    try {
+      return scripts().saveBrowserScript(generated.recording, generated.commands, target)
+    } catch (error) {
+      if (error instanceof WorkflowError && ['SCRIPT_CONFLICT', 'SCRIPT_NOT_FOUND'].includes(error.code))
+        throw new StudioError(error.code === 'SCRIPT_CONFLICT' ? 409 : 404, error.code, error.message)
+      throw error
+    }
+  }
+  app.post('/api/browser/scripts', async (request, reply) => {
+    const result = await saveScript(request.body)
+    return reply.code(201).send(result)
+  })
+  app.patch('/api/browser/scripts/:id', async (request) => {
+    const { id } = parseInput(idParamsSchema, request.params)
+    const { recording, expectedVersion } = parseInput(
+      scriptInput.extend({ expectedVersion: z.number().int().positive() }),
+      request.body,
+    )
+    return saveScript({ recording }, { id, expectedVersion })
+  })
 
   app.post('/api/browser/recorder/start', async (request) => {
     const input = parseInput(browserStartSchema, request.body ?? {})
@@ -333,7 +410,9 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
         headers: { 'content-type': request.headers['content-type'], 'user-agent': request.headers['user-agent'] },
       },
       header,
-      typeof request.headers['x-workflow-trigger'] === 'string' ? request.headers['x-workflow-trigger'] : undefined,
+      typeof request.headers['x-workflow-trigger'] === 'string'
+        ? request.headers['x-workflow-trigger']
+        : undefined,
     )
     return reply.code(202).send(run)
   })

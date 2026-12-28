@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" />
+  <title>仓配核验 · 本地演示</title>
+  <style>
+    body {
+      margin: 50px auto;
+      max-width: 1050px;
+      font: 16px/1.6 system-ui;
+      color: #233659;
+      background: #f2f5fa;
+    }
+    h1 {
+      margin-bottom: 8px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    fieldset {
+      background: white;
+      border: 1px solid #dae3f1;
+      border-radius: 14px;
+      padding: 18px 24px;
+    }
+    fieldset:disabled {
+      opacity: 0.45;
+    }
+    label {
+      display: inline-block;
+      margin: 8px 6px 6px 0;
+    }
+    input,
+    select,
+    button {
+      border: 1px solid #b7c6de;
+      padding: 6px;
+      border-radius: 6px;
+      font: inherit;
+    }
+    input[type='text'] {
+      width: 200px;
+    }
+    button {
+      background: #345fd7;
+      color: white;
+      display: block;
+      margin: 12px 0;
+    }
+    output {
+      color: #2347af;
+      font-weight: bold;
+    }
+    ol {
+      padding-left: 20px;
+    }
+  </style>
+  <h1>仓配核验</h1>
+  <p>本地模拟仓库 · 订单必须按顺序流转，离开页面后需重新开始</p>
+  <main></main>
+  <script>
+    const stages = [
+      ['检索待发订单', '订单编号', '发货仓', '杭州', '订单已核实', '查询库存', '拣货'],
+      ['核验商品和包装', '拣货凭单', '包装', '防震箱', '包裹无破损', '生成面单', '面单'],
+      ['分配承运服务', '面单编号', '配送', '次日达', '已购买保价', '确认发运', '运单'],
+      ['核对签收回执', '运单编号', '回执', '电子签收', '签收信息一致', '归档回执', '已归档'],
+    ]
+    const items = ['工位灯 × 2', '线夹 × 6', '支架 × 1']
+    let reference
+    for (const [i, [name, ref, label, choice, confirmation, action, result]] of stages.entries()) {
+      const step = document.createElement('fieldset')
+      step.disabled = i > 0
+      step.innerHTML =
+        '<h2>0' +
+        (i + 1) +
+        '　' +
+        name +
+        '</h2>' +
+        '<label for="ref' +
+        i +
+        '">' +
+        ref +
+        '</label><input type="text" id="ref' +
+        i +
+        '"><br>' +
+        '<label for="option' +
+        i +
+        '">' +
+        label +
+        '</label><select size="2" id="option' +
+        i +
+        '"><option value="" selected>请选择</option><option>' +
+        choice +
+        '</option></select> ' +
+        '<label><input type="checkbox">' +
+        confirmation +
+        '</label><button>' +
+        action +
+        '</button>' +
+        '<output id="result' +
+        i +
+        '"></output>'
+      document.querySelector('main').append(step)
+      step.querySelector('button').onclick = () => {
+        const input = step.querySelector('input').value
+        const valid = i === 0 ? /^SO-\d{4}$/.test(input) : input === reference
+        if (
+          !valid ||
+          !step.querySelector('input[type=checkbox]').checked ||
+          step.querySelector('select').value !== choice
+        ) {
+          step.querySelector('output').textContent = '核验未通过'
+          return
+        }
+        reference = result + '-' + input.slice(-4)
+        step.querySelector('output').textContent = reference
+        if (step.nextElementSibling) step.nextElementSibling.disabled = false
+        else {
+          const list = document.createElement('ol')
+          for (const text of items) {
+            const item = document.createElement('li')
+            item.textContent = text
+            list.append(item)
+          }
+          step.append(list)
+        }
+      }
+    }
+  </script>
+</html>

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import type { BrowserScript } from '@/lib/recording'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { inConversation } from '@/lib/session-draft'
 import {
   addEdge,
@@ -49,10 +50,12 @@ import { RunDialog, type RunInput } from './workbench/RunDialog'
 import {
   autoArrange,
   asDefinition,
+  boundaryIds,
   checkConnection,
   drawing,
   inspectDrawing,
   cardSize,
+  names,
   parseDefinition,
   ports,
   toEdge,
@@ -62,7 +65,15 @@ import {
   type Definition,
 } from './workbench/graph'
 import { QuickInsert } from './workbench/QuickInsert'
-import { copySelection, insertNode, nextId, pasteSelection, type Placement } from './workbench/insert'
+import {
+  copySelection,
+  insertNode,
+  nextId,
+  paletteSplit,
+  pasteSelection,
+  splitPorts,
+  type Placement,
+} from './workbench/insert'
 import { draftKey, problem, putDraft, useDocument } from './workbench/editor'
 
 const CopilotPanel = lazy(() => import('./Copilot').then((module) => ({ default: module.CopilotPanel })))
@@ -83,6 +94,11 @@ function Editor({
 }) {
   const navigate = useNavigate()
   const graph = useReactFlow<GraphNode>()
+  const route = useLocation()
+  const paletteItems = useMemo(
+    () => catalog.filter((item) => item.category !== 'browser' || item.type === 'browser-script'),
+    [catalog],
+  )
   const editor = useDocument(initial, draftId)
   const { state, update, save, saving, dirty, base, conflict, recovered, error } = editor
   const { present: doc, revision } = state
@@ -105,9 +121,13 @@ function Editor({
   const clipboard = useRef<{ clip: ReturnType<typeof copySelection>; step: number } | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const selection = nodes.filter((n) => n.selected)
+  const anchors = useMemo(() => boundaryIds(nodes), [nodes])
+  const editable = selection.filter((n) => !anchors.has(n.id))
   const selected = selection.length === 1 ? selection[0] : undefined
   const selectedEdges = edges.filter((e) => e.selected)
   const edge = selectedEdges.length === 1 ? selectedEdges[0] : undefined
+  const canRemove = editable.length > 0 || (!selection.length && !!selectedEdges.length)
+  const fresh = !base && !dirty && !recovered
   const definition = useMemo(() => asDefinition(doc), [doc])
   const issues = useMemo(() => inspectDrawing(doc, catalog), [doc, catalog])
   const currentIssues = report?.revision === revision ? report.data.errors : issues
@@ -116,10 +136,19 @@ function Editor({
     const categories = new Map(catalog.map((item) => [item.type, item.category]))
     return nodes.map((n) => ({
       ...n,
+      deletable: !anchors.has(n.id),
       data: { ...n.data, category: categories.get(n.data.node.type), invalid: badIds.has(n.id) },
     }))
-  }, [nodes, catalog, currentIssues])
+  }, [nodes, catalog, currentIssues, anchors])
   const displayNodes = dragging.length ? applyNodeChanges(dragging, marked) : marked
+  // The insertion action belongs to this editor only. Keep callbacks out of
+  // the serializable drawing, clipboard, execution inspector and previews.
+  const displayEdges =
+    edge && !locked && !selection.length
+      ? edges.map((item) =>
+          item === edge ? { ...item, data: { insert: (screen: XYPosition) => splitEdge(edge, screen) } } : item,
+        )
+      : edges
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -130,6 +159,70 @@ function Editor({
     if (host.current) observer.observe(host.current)
     return () => observer.disconnect()
   }, [])
+
+  const hasReturnNode =
+    !!route.state?.browserScript &&
+    nodes.some((n) => n.id === route.state.browserScript.nodeId && n.data.node.type === 'browser-script')
+  // The recorder only passes identifiers back. Resolve the pinned revision on
+  // this host and rebind exactly the node that opened it, in a single undo step.
+  useEffect(() => {
+    const result = route.state?.browserScript
+    if (
+      !result ||
+      typeof result.nodeId !== 'string' ||
+      typeof result.scriptId !== 'string' ||
+      !Number.isSafeInteger(result.scriptVersion)
+    )
+      return
+    if (!hasReturnNode) {
+      toast.error('找不到原节点，脚本已保存，可在节点设置中重新选择。')
+      navigate(route.pathname + route.search, { replace: true, state: null })
+      return
+    }
+    const controller = new AbortController()
+    const { nodeId, scriptId, scriptVersion } = result
+    void api<BrowserScript>('/browser/scripts/' + encodeURIComponent(scriptId) + '?version=' + scriptVersion, {
+      signal: controller.signal,
+    })
+      .then((script) => {
+        if (controller.signal.aborted) return
+        // Keep the same node selected when undoing the version change.
+        update(
+          (current) => ({
+            ...current,
+            edges: current.edges.map(clearSelection),
+            nodes: current.nodes.map((n) => ({ ...n, selected: n.id === nodeId })),
+          }),
+          'view',
+        )
+        update((current) => ({
+          ...current,
+          nodes: current.nodes.map((n) => {
+            if (n.id !== nodeId || n.data.node.type !== 'browser-script') return n
+            const { config } = n.data.node
+            const next =
+              config.scriptId === scriptId && config.scriptVersion === scriptVersion
+                ? config
+                : { pageGroup: config.pageGroup || 'default', scriptId, scriptVersion }
+            return {
+              ...n,
+              selected: true,
+              data: { ...n.data, node: { ...n.data.node, name: script.name, config: next } },
+            }
+          }),
+        }))
+        showPanel('settings')
+        refit((v) => v + 1)
+        toast.success('已选择「' + script.name + '」v' + scriptVersion + '，可撤销')
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) toast.error(problem(cause))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) navigate(route.pathname + route.search, { replace: true, state: null })
+      })
+    return () => controller.abort()
+  }, [route, navigate, update, hasReturnNode])
 
   // Only synchronize stable, already saved drafts. Publishing is a separate user action.
   const auto =
@@ -204,7 +297,19 @@ function Editor({
       x: Math.max(-210, ...nodes.map((n) => n.position.x)) + 270,
       y: nodes.at(-1)?.position.y ?? 100,
     }
-    const destination = where ?? { point, screen: center() }
+    const split = where ? where.split : paletteSplit(doc)
+    let destination: Placement = where ?? { point, screen: center() }
+    if (split && !where?.via) {
+      const outputs = splitPorts(item, split, nodes, catalog)
+      if (outputs.length) {
+        const from = { source: split.source, sourceHandle: split.sourceHandle ?? 'default' }
+        destination = { ...destination, from, split, via: outputs[0] }
+        if (outputs.length > 1) {
+          setPlacement({ ...destination, via: undefined, outputs: { item, ports: outputs } })
+          return
+        }
+      }
+    }
     const ids = [nextId(item.type), nextId('edge')]
     update((current) => insertNode(current, item, destination, ids))
     setPlacement(undefined)
@@ -215,13 +320,17 @@ function Editor({
   }
 
   function duplicate() {
-    if (!selection.length || locked) return
-    update(pasteSelection(copySelection(selection, edges, doc.fields), 1))
+    if (!editable.length || locked) return
+    update(pasteSelection(copySelection(editable, edges, doc.fields), 1))
   }
 
   function remove() {
     if (locked || (!selection.length && !selectedEdges.length)) return
-    const ids = new Set(selection.map((n) => n.id))
+    if (!canRemove) {
+      toast.info('工作流必须保留开始和结束节点')
+      return
+    }
+    const ids = new Set(editable.map((n) => n.id))
     update((current) => ({
       ...current,
       nodes: current.nodes.filter((n) => !ids.has(n.id)),
@@ -240,6 +349,9 @@ function Editor({
         changes = changes.filter((c) => c.type !== 'position')
       } else if (moves.length) setDragging([])
       if (locked) changes = changes.filter((c) => c.type === 'select' || c.type === 'dimensions')
+      // Deletion runs through remove() so links and invalid form fields are
+      // removed atomically and protected entry/exit nodes cannot be dropped.
+      changes = changes.filter((c) => c.type !== 'remove')
       if (!changes.length) return
       update(
         (current) => ({ ...current, nodes: applyNodeChanges(changes, current.nodes) }),
@@ -390,8 +502,9 @@ function Editor({
       }
       if (command && key === 'c' && selection.length && !window.getSelection()?.toString()) {
         event.preventDefault()
-        clipboard.current = { clip: copySelection(selection, edges, doc.fields), step: 0 }
-        toast.success('已复制 ' + selection.length + ' 个节点，可在当前画布粘贴')
+        clipboard.current = editable.length ? { clip: copySelection(editable, edges, doc.fields), step: 0 } : null
+        if (editable.length) toast.success('已复制 ' + editable.length + ' 个节点，可在当前画布粘贴')
+        else toast.info('请选择开始和结束以外的节点')
         return
       }
       if (key === 'escape') {
@@ -646,7 +759,9 @@ function Editor({
             }}
           />
         )}
-        {palette && <Palette catalog={catalog} add={add} error={catalogError} close={() => showPalette(false)} />}
+        {palette && (
+          <Palette catalog={paletteItems} add={add} error={catalogError} close={() => showPalette(false)} />
+        )}
         <section
           className="graph-stage"
           aria-label="工作流无限画布"
@@ -658,7 +773,7 @@ function Editor({
         >
           <ReactFlow<GraphNode, Edge>
             nodes={displayNodes}
-            edges={edges}
+            edges={displayEdges}
             nodeTypes={graphNodeTypes}
             edgeTypes={graphEdgeTypes}
             onNodesChange={changeNodes}
@@ -719,7 +834,7 @@ function Editor({
             onNodeClick={(event) => {
               if (!event.metaKey && !event.ctrlKey && !event.shiftKey) openProperties()
             }}
-            onEdgeClick={() => openProperties()}
+            onEdgeClick={() => (compact ? showPanel(null) : openProperties())}
             onPaneClick={() => {
               if (panel !== 'copilot') showPanel(null)
             }}
@@ -772,8 +887,9 @@ function Editor({
             <QuickInsert
               placement={placement}
               nodes={nodes}
-              catalog={catalog}
-              insert={(item) => add(item, placement)}
+              catalog={paletteItems}
+              insert={(item, via) => add(item, { ...placement, via })}
+              back={() => setPlacement({ ...placement, outputs: undefined })}
               close={() => setPlacement(undefined)}
             />
           )}
@@ -813,19 +929,30 @@ function Editor({
                     variant="ghost"
                     size="icon-sm"
                     label="复制所选节点"
-                    tooltip="复制所选节点和内部连线（⌘/Ctrl D）"
-                    disabled={locked}
+                    tooltip={editable.length ? '复制所选步骤和内部连线（⌘/Ctrl D）' : '开始和结束节点无需复制'}
+                    disabled={locked || !editable.length}
                     onClick={duplicate}
                   >
                     <Copy aria-hidden />
+                  </ActionButton>
+                )}
+                {edge && !selection.length && panel !== 'settings' && (
+                  <ActionButton
+                    label="连线设置"
+                    tooltip="设置连线条件或插入节点"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={openProperties}
+                  >
+                    <Settings2 aria-hidden />
                   </ActionButton>
                 )}
                 <ActionButton
                   variant="ghost"
                   size="icon-sm"
                   label="删除所选节点与连线"
-                  tooltip="删除选中项（Delete）"
-                  disabled={locked}
+                  tooltip={canRemove ? '删除选中项，保留开始和结束（Delete）' : '开始和结束节点不可删除'}
+                  disabled={locked || !canRemove}
                   onClick={remove}
                 >
                   <Trash2 aria-hidden />
@@ -917,7 +1044,7 @@ function Editor({
               {panel === 'copilot' ? (
                 <Suspense fallback={<PageLoading />}>
                   <CopilotPanel
-                    definition={nodes.length ? definition : undefined}
+                    definition={fresh || !nodes.length ? undefined : definition}
                     workflowId={base?.id}
                     version={base?.version}
                     onApply={(next: Definition) => {
@@ -929,15 +1056,58 @@ function Editor({
                 </Suspense>
               ) : selected ? (
                 <>
+                  {!locked && selected.data.node.type.endsWith('-trigger') && (
+                    <div className="px-3 pb-3">
+                      <p className="mb-1.5 text-xs text-muted-foreground">触发方式</p>
+                      <Choice
+                        title="触发方式"
+                        options={catalog
+                          .filter((item) => item.available && item.category === 'trigger')
+                          .map((item) => [item.type, names[item.type] || item.name])}
+                        value={selected.data.node.type}
+                        set={(type) => {
+                          const trigger = catalog.find((item) => item.type === type)
+                          if (!trigger || type === selected.data.node.type) return
+                          update((current) => ({
+                            ...current,
+                            fields: Object.fromEntries(
+                              Object.entries(current.fields).filter(([key]) => !key.startsWith(selected.id + '/')),
+                            ),
+                            nodes: current.nodes.map((item) => {
+                              if (item.id !== selected.id) return item
+                              const node = item.data.node
+                              const name = node.name === names[node.type] ? names[type] || trigger.name : node.name
+                              return {
+                                ...item,
+                                data: {
+                                  ...item.data,
+                                  node: {
+                                    ...node,
+                                    name,
+                                    type,
+                                    config: structuredClone(trigger.defaultConfig),
+                                    risk: trigger.risk,
+                                  },
+                                },
+                              }
+                            }),
+                          }))
+                        }}
+                      />
+                    </div>
+                  )}
                   <NodeSettings
-                    key={selected.id}
+                    canLeave={
+                      !saving && !editor.localError && !editor.incomplete && !Object.keys(doc.fields).length
+                    }
+                    key={selected.id + '/' + selected.data.node.type}
                     doc={doc}
                     node={selected.data.node}
                     update={update}
                     definition={catalog.find((item) => item.type === selected.data.node.type)}
                     workflowId={base?.id}
                   />
-                  {!locked && (
+                  {!locked && selected.data.node.type !== 'end' && (
                     <AddConnection
                       key={'connection-' + selected.id}
                       node={selected.data.node}
@@ -1001,7 +1171,9 @@ function Editor({
           {nodes.length} 个节点 · {edges.length} 条连线
         </span>
         <span>{base?.enabled ? '自动触发已开启' : '自动触发已停用'}</span>
-        <span className="ml-auto hidden lg:block">双击添加 · 拖线到空白处续接 · Shift 拖动框选 · 滚轮缩放</span>
+        <span className="ml-auto hidden lg:block">
+          选中连线后点 ＋ 插入 · 双击空白处添加 · Shift 拖动框选 · 滚轮缩放
+        </span>
       </footer>
       {preview && (
         <RunDialog

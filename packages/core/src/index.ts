@@ -1,7 +1,14 @@
+export { scriptBinding } from './script-node.js'
 export { WorkflowEngine } from './engine.js'
 export { Registry } from './registry.js'
 export { createDefaultRegistry } from './nodes.js'
-export { Storage, type StoredNodeRun, type StorageOptions, type WorkflowVersion } from './storage.js'
+export {
+  Storage,
+  type BrowserScript,
+  type StoredNodeRun,
+  type StorageOptions,
+  type WorkflowVersion,
+} from './storage.js'
 export { validateWorkflow, assertValidWorkflow, portsCompatible, matchesPortType } from './validation.js'
 export { evaluateExpression, renderTemplate } from './expression.js'
 export { CredentialCipher, redactSensitive, collectSecrets, REDACTION_PLACEHOLDER } from './credentials.js'

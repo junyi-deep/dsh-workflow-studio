@@ -54,7 +54,7 @@ dsh --profile web
 | 分支、循环、汇合、批次队列、重试、信号、人工审批与子工作流 | 内置执行引擎和 SQLite |
 | 手动、Cron、间隔、文件、事件与 Webhook 触发 | 保存后按版本显式启用，手动运行无需启用 |
 | HTTP、数据转换、文件与 SQLite 节点 | 本机服务，文件访问限制在数据目录下的 `triggers` |
-| 浏览器录制、回放、截图和步骤插入 | 独立 Playwright Chromium，需要本机浏览器二进制文件 |
+| 浏览器录制、脚本库、回放与步骤截图 | 录制可连接本机 CDP 或启动 Chromium。回放与执行使用独立 Playwright Chromium |
 | 模型、AI 判断、Copilot 直连 | DSH 配置可用的模型提供方 |
 | Agent 与 Skill | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
 | 加密凭据与跨进程恢复敏感输入 | 启动前提供稳定的 `DSH_WORKFLOW_MASTER_KEY` |
@@ -81,10 +81,12 @@ npm run dev
 ```bash
 npm run verify
 npm run test:examples
+npm run test:pipeline
 npm run test:sandbox
 ```
 
 - `verify` 构建前后端、生成 Schema、检查类型和 ESLint、运行单元及浏览器用例，并验证可独立安装的压缩包。浏览器测试默认使用隔离服务。
+- `npm run test:pipeline -- --preview` 在隔离工作台中运行 32 节点的仓配样例，打印工作流、四段 CDP 录制和执行记录的本地链接。可在浏览器里修改、重跑，用 Ctrl+C 退出。详见[录制与串联](docs/USER_GUIDE.md#浏览器录制)。
 - `test:examples` 包含一次真实 GitHub API 请求，需要网络。`test:sandbox` 需要 Docker 和预拉取的镜像。
 - 修改源码后，重新执行 `npm run build && npm run schema` 并同时提交生成的 `plugin/` 和 `schemas/`。发布前用干净的 DSH 配置重复安装检查。
 

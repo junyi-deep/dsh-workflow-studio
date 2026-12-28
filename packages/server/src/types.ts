@@ -140,6 +140,7 @@ export interface DshServices {
 
 export interface BrowserStartInput {
   url?: string
+  cdpEndpoint?: string
 }
 
 export interface BrowserSessionInput {
@@ -186,6 +187,10 @@ export interface LaunchInput {
 }
 
 export interface StudioServices {
+  browserScripts?: Pick<
+    import('@dsh-workflow/core').Storage,
+    'listBrowserScripts' | 'getBrowserScript' | 'saveBrowserScript'
+  >
   capabilities(): MaybePromise<Capabilities>
   stats(timezone?: string): MaybePromise<DashboardStats>
   nodes(): MaybePromise<NodeDefinition[]>
@@ -216,7 +221,7 @@ export interface StudioServices {
     list(query: RunListQuery): MaybePromise<Page<WorkflowRun>>
     get(id: string): MaybePromise<WorkflowRun>
     logs(id: string, query: RunLogQuery): MaybePromise<ExecutionLog[]>
-    screenshot?(id: string, nodeRunId: string): MaybePromise<RunScreenshot>
+    screenshot?(id: string, nodeRunId: string, step?: number): MaybePromise<RunScreenshot>
     cancel(id: string): MaybePromise<WorkflowRun>
     pause(id: string): MaybePromise<WorkflowRun>
     resume(id: string): MaybePromise<WorkflowRun>
@@ -238,7 +243,12 @@ export interface StudioServices {
   dsh?: DshServices
   browser?: BrowserServices
   triggers?: {
-    webhook(workflowId: string, payload: unknown, idempotencyKey?: string, nodeId?: string): MaybePromise<WorkflowRun>
+    webhook(
+      workflowId: string,
+      payload: unknown,
+      idempotencyKey?: string,
+      nodeId?: string,
+    ): MaybePromise<WorkflowRun>
     emitEvent(name: string, payload: unknown): MaybePromise<number>
     approve(runId: string, nodeId: string, approved: boolean, comment?: string): MaybePromise<WorkflowRun>
     signal(runId: string, key: string, value: unknown): MaybePromise<WorkflowRun>

@@ -2,6 +2,7 @@ import { stat, readFile, writeFile, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { NodeDefinition } from '@dsh-workflow/shared'
+import { executeBrowserScript } from './script-node.js'
 import type { BrowserOperation, CodeExecutionAdapter } from './adapters.js'
 import { NodeUnavailableError, NodeWaitError, TimeoutError, WorkflowError, CancellationError } from './errors.js'
 import { nodeCatalog } from './catalog.js'
@@ -775,6 +776,15 @@ function integrationExecutors(options: RegistryOptions): NodeExecutor[] {
     'close-page',
   ]
   result.push(
+    executor(
+      definition('browser-script', '浏览器脚本', 'browser', {
+        risk: 'high',
+        outputs: [{ name: 'default', type: 'object' }],
+        available: !!adapters.browser,
+        unavailableReason: adapters.browser ? undefined : '当前未连接浏览器执行服务',
+      }),
+      (context) => executeBrowserScript(context, adapters.browser),
+    ),
     executor(
       definition('browser', 'Browser', 'browser', {
         risk: 'high',

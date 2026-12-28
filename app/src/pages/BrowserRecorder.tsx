@@ -1,22 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowDown,
-  ArrowUp,
+  ArrowLeft,
+  Circle,
   CircleStop,
   Code2,
+  CopyPlus,
   Download,
+  FilePlus2,
+  GitBranch,
   Globe2,
-  LockKeyhole,
-  MousePointerClick,
   Play,
-  Plus,
   RefreshCw,
-  RotateCcw,
+  Save,
   Trash2,
 } from 'lucide-react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { ActionButton } from '@/components/action-button'
+import { ErrorState, PageLoading } from '@/components/page-state'
 import { RecordingInsert } from '@/components/recording-insert'
 import { Button } from '@/components/ui/button'
 import {
@@ -32,44 +33,55 @@ import { useApiData } from '@/hooks/use-api'
 import { api, downloadText, jsonBody, post } from '@/lib/api'
 import {
   emptyList,
-  locatorKinds,
+  makeStep,
   needsSecret,
+  operationTitle,
   protectStep,
   reconcile,
+  stepError,
+  validAddress,
+  type BrowserScript,
+  type ScriptSummary,
   type Generated,
-  type Locator,
+  type Operation,
   type RecorderStep,
   type Recording,
   type StepList,
 } from '@/lib/recording'
+import { RecordingCanvas } from './RecordingCanvas'
+import { RecordingInspector } from './RecordingInspector'
 import './recorder.css'
 
 type Status = { available: boolean; reason: string | null; backend: string; sessions: number }
 type Replay = { replayId: string; status: string; stepsExecuted: number }
 type Capture = { sessionId: string; replacing?: string }
-type Draft = { list: StepList; url: string; startedAt: string; dirty: boolean }
-type Modal = 'replace' | 'replay' | 'insert' | 'clear' | 'new' | null
+type Draft = { list: StepList; url: string; name: string; startedAt: string; dirty: boolean }
+type Modal = 'replace' | 'replay' | 'insert' | 'clear' | 'new' | 'switch' | 'source' | null
 const endpoint = '/browser/recorder/'
-const labels: Record<string, string> = {
-  navigate: '打开网页',
-  click: '点击',
-  'double-click': '双击',
-  fill: '填写输入框',
-  type: '逐字输入',
-  select: '选择选项',
-  check: '勾选状态',
-}
+const library = '/browser/scripts'
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : '请求失败，请稍后重试')
-const blank = (url = 'https://example.com/'): Draft => ({
+const blank = (url = '', name = '未命名脚本'): Draft => ({
   url,
+  name,
   startedAt: new Date().toISOString(),
   list: emptyList(),
   dirty: false,
 })
+function fromScript(script: BrowserScript): Draft {
+  const { recording } = script
+  const steps = recording.steps.map(protectStep)
+  if (recording.initialUrl && !(steps[0]?.operation === 'navigate' && steps[0].url === recording.initialUrl))
+    steps.unshift({ ...makeStep('navigate'), url: recording.initialUrl })
+  return {
+    ...blank(recording.initialUrl, script.name),
+    startedAt: recording.startedAt,
+    list: { ...emptyList(), steps },
+  }
+}
 
-// Keep the editable recording across client-side navigation in this tab.
-// Replay secrets are component-local and never enter the draft.
-let cached: Draft | undefined
+// Keep each recorder route's unsaved edits in this tab only. Replay secrets
+// and CDP connection details live outside Draft and never enter this map.
+const drafts = new Map<string, { draft: Draft; baseVersion?: number }>()
 function release(sessionId: string) {
   return api<{ recording: Recording }>(endpoint + 'stop', {
     method: 'POST',
@@ -77,16 +89,45 @@ function release(sessionId: string) {
     ...jsonBody({ sessionId }),
   })
 }
-
 export default function BrowserRecorder() {
+  const [params] = useSearchParams()
+  return <LoadScript key={params.toString()} params={params} />
+}
+function LoadScript({ params }: { params: URLSearchParams }) {
+  const id = params.get('scriptId')
+  const key = params.toString()
+  const saved = useApiData<BrowserScript | null>(() => {
+    if (!id) return Promise.resolve(null)
+    // A URL without a version must not silently rebase a draft on a newer revision.
+    const version = params.get('version') || drafts.get(key)?.baseVersion
+    return api(library + '/' + encodeURIComponent(id) + (version ? '?version=' + encodeURIComponent(version) : ''))
+  }, [id, key])
+  if (id && saved.loading) return <PageLoading />
+  if (saved.error) return <ErrorState message={saved.error.message} retry={() => void saved.refresh()} />
+  return <Recorder params={params} script={saved.data} />
+}
+
+function Recorder({ params, script }: { params: URLSearchParams; script: BrowserScript | null }) {
   const navigate = useNavigate()
+  const scripts = useApiData<ScriptSummary[]>(() => api(library))
+  const key = params.toString()
+  const back = params.get('returnTo') ?? ''
+  const nodeId = params.get('nodeId') ?? ''
+  const fromDesigner = /^\/designer\/[\w-]+(?:\?[^#]*)?$/.test(back) && !!nodeId
+  const [destination, setDestination] = useState('')
+  const [cdp, setCdp] = useState(false)
+  const [cdpEndpoint, setCdpEndpoint] = useState('http://127.0.0.1:9222')
+  const [selected, select] = useState('')
+  const [draft, setDraft] = useState<Draft>(
+    () => drafts.get(key)?.draft ?? (script ? fromScript(script) : blank()),
+  )
   const {
     data: status,
     loading,
     error: statusError,
     refresh,
   } = useApiData<Status>(() => api('/dsh/browser/status'))
-  const [draft, setDraft] = useState<Draft>(() => cached ?? blank())
+
   const [capture, setCapture] = useState<Capture | null>(null)
   const [candidates, setCandidates] = useState<RecorderStep[]>([])
   const [candidateId, setCandidateId] = useState('')
@@ -106,12 +147,12 @@ export default function BrowserRecorder() {
   const recording = useMemo<Recording>(
     () => ({
       version: '1.0',
-      name: 'Browser recording',
+      name: draft.name.trim(),
       startedAt: draft.startedAt,
       initialUrl: steps[0]?.operation === 'navigate' ? steps[0].url : undefined,
       steps,
     }),
-    [draft.startedAt, steps],
+    [draft.name, draft.startedAt, steps],
   )
   const result = generated?.source === recording ? generated.result : null
   const sensitive = result?.steps.filter(needsSecret) ?? []
@@ -120,13 +161,14 @@ export default function BrowserRecorder() {
     error ||
     pollError ||
     generationError ||
+    scripts.error?.message ||
     statusError?.message ||
     (status && !status.available ? status.reason : '')
   const runnable = !!result && !!steps.length && !capture && !busy && status?.available
 
   useEffect(() => {
-    cached = draft
-  }, [draft])
+    if (draft.dirty) drafts.set(key, { draft, baseVersion: script?.version })
+  }, [key, draft, script?.version])
   useEffect(() => {
     mounted.current = true
     function closeSession() {
@@ -182,12 +224,9 @@ export default function BrowserRecorder() {
   useEffect(() => {
     setGenerationError('')
     if (!recording.steps.length) return
-    if (recording.steps[0].operation !== 'navigate') {
-      setGenerationError('请将打开网页步骤移到第一位，再生成脚本或回放。')
-      return
-    }
-    if (recording.steps.some((step) => step.locator && !step.locator.value.trim())) {
-      setGenerationError('请填写所有步骤的定位值。')
+    const invalid = recording.steps.findIndex((step) => stepError(step))
+    if (invalid >= 0) {
+      setGenerationError('第 ' + (invalid + 1) + ' 步 · ' + stepError(recording.steps[invalid]))
       return
     }
     const controller = new AbortController()
@@ -217,9 +256,6 @@ export default function BrowserRecorder() {
       list: { ...old.list, edited: new Set([...old.list.edited, id]), steps: transform(old.list.steps) },
     }))
   }
-  function patch(id: string, changes: Partial<RecorderStep>) {
-    edit(id, (items) => items.map((step) => (step.id === id ? protectStep({ ...step, ...changes }) : step)))
-  }
   function move(id: string, offset: number) {
     edit(id, (items) => {
       const from = items.findIndex((item) => item.id === id)
@@ -237,16 +273,22 @@ export default function BrowserRecorder() {
     setBusy('start')
     setModal(null)
     try {
-      if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) throw new Error('请填写有效的 HTTP 或 HTTPS 网址')
-      const info = await post<{ sessionId: string; initialUrl?: string }>(endpoint + 'start', { url })
+      if (url && !validAddress(url)) throw new Error('请填写有效的 HTTP 或 HTTPS 网址，或者留空。')
+      if (cdp && !cdpEndpoint.trim()) throw new Error('请填写本机 CDP 调试地址。')
+      const info = await post<{ sessionId: string; initialUrl?: string | null }>(endpoint + 'start', {
+        ...(url ? { url } : {}),
+        ...(cdp ? { cdpEndpoint: cdpEndpoint.trim() } : {}),
+      })
       if (!mounted.current) {
         await release(info.sessionId)
         return
       }
       const next = { sessionId: info.sessionId, replacing: step?.id }
       session.current = next
-      if (!step) setDraft(blank(info.initialUrl ?? url))
-      else {
+      if (!step) {
+        select('')
+        setDraft({ ...blank(url ? (info.initialUrl ?? url) : '', draft.name), dirty: true })
+      } else {
         setCandidateId('')
         setCandidates([])
         setModal('replace')
@@ -312,8 +354,7 @@ export default function BrowserRecorder() {
   function download() {
     if (!result) return
     if (tab === 'script') downloadText('dsh-recording.mjs', result.script, 'text/javascript')
-    else downloadText('dsh-browser-nodes.json', JSON.stringify(result.commands, null, 2))
-    setDraft((old) => ({ ...old, dirty: false }))
+    else downloadText('dsh-browser-steps.json', JSON.stringify(result.commands, null, 2))
   }
   function close() {
     if (busy) return
@@ -323,353 +364,408 @@ export default function BrowserRecorder() {
       setSecrets({})
     }
   }
+  const selectedIndex = steps.findIndex((s) => s.id === selected)
+  const current = steps[selectedIndex]
+  const locked = !!capture || !!busy
+  const canRecord = !!status?.available || (cdp && !!status)
+  const ready = !!result && !!draft.name.trim() && !!steps.length && !locked
+  const saveLabel = fromDesigner ? '保存并返回画布' : '保存脚本'
+  const latest = scripts.data?.find((s) => s.id === script?.id)
+  const oldVersion = !!script && !!latest && latest.version !== script.version
+  function locationFor(id?: string, version?: number) {
+    const next = new URLSearchParams(params)
+    if (id) next.set('scriptId', id)
+    else next.delete('scriptId')
+    if (version) next.set('version', String(version))
+    else next.delete('version')
+    return '/recorder' + (next.size ? '?' + next.toString() : '')
+  }
+  function leave(location: string) {
+    drafts.delete(key)
+    if (
+      location === window.location.pathname + window.location.search ||
+      location === '/recorder' + (key ? '?' + key : '')
+    ) {
+      setDraft(blank())
+      setError('')
+      select('')
+      setModal(null)
+      return
+    }
+    navigate(location, { replace: true })
+  }
+  function open(location: string) {
+    if (locked) return
+    if (!draft.dirty) return leave(location)
+    setDestination(location)
+    setModal('switch')
+  }
+  async function save(copy = false) {
+    if (locked) return
+    setBusy('save')
+    setError('')
+    try {
+      let saved = script
+      if (!saved || copy || draft.dirty) {
+        if (!ready || !result) throw new Error('请先填写名称并检查操作。')
+        const source = copy
+          ? { ...result.recording, name: result.recording.name.slice(0, 157) + ' 副本' }
+          : result.recording
+        saved =
+          script && !copy
+            ? await post<BrowserScript>(
+                library + '/' + script.id,
+                { recording: source, expectedVersion: script.version },
+                'PATCH',
+              )
+            : await post<BrowserScript>(library, { recording: source })
+        toast.success('已保存「' + saved.name + '」v' + saved.version)
+      }
+      if (!mounted.current) return
+      drafts.delete(key)
+      if (fromDesigner) {
+        navigate(back, {
+          replace: true,
+          state: { browserScript: { scriptId: saved.id, scriptVersion: saved.version, nodeId } },
+        })
+      } else {
+        navigate(locationFor(saved.id, saved.version), { replace: true })
+      }
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy('')
+    }
+  }
+  function add(index: number, operation: Operation) {
+    const step = makeStep(operation)
+    if (operation === 'navigate' && index === 0) step.url = draft.url
+    insert(index, step)
+  }
+  function insert(index: number, step: RecorderStep) {
+    edit(step.id, (items) => [...items.slice(0, index), step, ...items.slice(index)])
+    select(step.id)
+    setError('')
+  }
+  function remove(id: string) {
+    edit(id, (items) => items.filter((step) => step.id !== id))
+    select('')
+  }
   return (
-    <div className="studio-page recorder">
-      <div className="page-heading">
-        <div>
-          <h1>浏览器录制</h1>
-          <p>在独立 Chromium 窗口操作，生成可回放的脚本或工作流节点。</p>
-        </div>
-        <div className="toolbar">
-          <span className="recorder-status">
-            <i data-ok={!!status?.available} />
-            {status?.available ? 'Chromium 可用' : loading ? '检查浏览器…' : '浏览器不可用'}
-          </span>
-          <ActionButton
-            label="刷新录制器状态"
-            tooltip="检查浏览器和活动会话"
-            loading={loading}
-            variant="outline"
-            size="icon-sm"
-            onClick={() => void refresh()}
+    <div className="graph-workspace recorder">
+      <h1 className="sr-only">浏览器录制</h1>
+      <header className="graph-bar">
+        <div className="graph-document">
+          {fromDesigner && (
+            <ActionButton
+              label="返回画布"
+              tooltip="返回原工作流，不更新脚本引用"
+              size="icon-sm"
+              variant="ghost"
+              disabled={locked}
+              onClick={() => open(back)}
+            >
+              <ArrowLeft aria-hidden />
+            </ActionButton>
+          )}
+          <select
+            aria-label="脚本库"
+            className="rec-library"
+            data-tip={
+              script ? '打开其他脚本 · 当前「' + script.name + '」v' + script.version : '打开已保存的浏览器脚本'
+            }
+            disabled={locked}
+            value={script?.id ?? ''}
+            onChange={(event) => {
+              const id = event.target.value
+              open(locationFor(id, scripts.data?.find((item) => item.id === id)?.version))
+            }}
           >
-            <RefreshCw aria-hidden />
+            <option value="">新建脚本</option>
+            {script && !latest && (
+              <option value={script.id}>
+                {script.name} · v{script.version}
+              </option>
+            )}
+            {scripts.data?.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id === script?.id ? script.name : item.name} · v
+                {item.id === script?.id ? script.version : item.version}
+              </option>
+            ))}
+          </select>
+          <ActionButton
+            label="新建脚本"
+            tooltip="开始编辑一份空白脚本"
+            size="icon-sm"
+            variant="ghost"
+            disabled={locked}
+            onClick={() => open(locationFor())}
+          >
+            <FilePlus2 aria-hidden />
+          </ActionButton>
+          <Input
+            aria-label="脚本名称"
+            maxLength={160}
+            className="graph-name"
+            value={draft.name}
+            disabled={!!busy}
+            placeholder="输入脚本名称"
+            onChange={(e) => {
+              const name = e.target.value
+              setDraft((old) => ({ ...old, name, dirty: true }))
+            }}
+          />
+          <span className="graph-save-state">
+            {script ? 'v' + script.version : ''} {draft.dirty ? '未保存' : script ? '已保存' : ''}
+          </span>
+        </div>
+        <div className="graph-actions">
+          <ActionButton
+            label="预览与下载"
+            tooltip="查看并下载 Playwright 脚本或步骤 JSON"
+            variant="ghost"
+            size="sm"
+            disabled={!result || !!busy}
+            onClick={() => setModal('source')}
+          >
+            <Code2 aria-hidden />
+            <span className="graph-word">预览与下载</span>
+          </ActionButton>
+          <ActionButton
+            label="在独立浏览器回放"
+            tooltip={recording.initialUrl ? '在独立浏览器中回放当前步骤' : '独立回放需要先添加「打开网页」步骤'}
+            variant="ghost"
+            size="sm"
+            disabled={!runnable || !recording.initialUrl}
+            loading={busy === 'replay'}
+            onClick={() => setModal('replay')}
+          >
+            <Play aria-hidden />
+            <span>回放</span>
+          </ActionButton>
+          {!fromDesigner && (
+            <ActionButton
+              label="插入现有工作流"
+              tooltip={
+                !script || draft.dirty ? '请先保存脚本，再选择插入位置' : '将当前脚本版本插入一条工作流连线'
+              }
+              variant="ghost"
+              size="sm"
+              disabled={!script || draft.dirty || locked}
+              onClick={() => setModal('insert')}
+            >
+              <GitBranch aria-hidden />
+              <span>插入工作流</span>
+            </ActionButton>
+          )}
+          {script && (
+            <ActionButton
+              label="另存为副本"
+              tooltip="创建独立脚本，原版本不变"
+              variant="ghost"
+              size="icon-sm"
+              disabled={!ready}
+              onClick={() => void save(true)}
+            >
+              <CopyPlus aria-hidden />
+            </ActionButton>
+          )}
+          <ActionButton
+            label={saveLabel}
+            tooltip={
+              oldVersion && draft.dirty
+                ? '此脚本已有更新，请另存为副本或打开最新版本'
+                : fromDesigner
+                  ? '保存当前脚本，并更新画布中该节点的引用'
+                  : '保存一个可在多个工作流中复用的版本'
+            }
+            size="sm"
+            loading={busy === 'save'}
+            disabled={!ready || (oldVersion && draft.dirty) || (!fromDesigner && !draft.dirty && !!script)}
+            onClick={() => void save()}
+          >
+            <Save aria-hidden />
+            <span>{saveLabel}</span>
           </ActionButton>
         </div>
-      </div>
-      {warning && (
-        <div
-          role="alert"
-          className="rounded-xl bg-[var(--yi-danger-soft)] px-4 py-3 text-sm text-[var(--yi-danger)]"
+      </header>
+      <section className="rec-controls" aria-label="录制控制">
+        <select
+          aria-label="录制方式"
+          data-tip="选择独立浏览器或连接本地 Chromium 调试端口"
+          value={cdp ? 'cdp' : 'local'}
+          disabled={locked}
+          onChange={(e) => setCdp(e.target.value === 'cdp')}
         >
+          <option value="local">独立浏览器</option>
+          <option value="cdp">连接 CDP</option>
+        </select>
+        {cdp && (
+          <Input
+            aria-label="CDP 地址"
+            className="rec-cdp"
+            type="url"
+            disabled={locked}
+            placeholder="http://127.0.0.1:9222"
+            autoComplete="off"
+            value={cdpEndpoint}
+            onChange={(e) => setCdpEndpoint(e.target.value)}
+          />
+        )}
+        <label className="rec-url">
+          <Globe2 aria-hidden />
+          <Input
+            aria-label="起始 URL"
+            type="url"
+            autoComplete="off"
+            placeholder={cdp ? '起始 URL 可选，留空使用当前标签页' : '起始 URL 可选，留空打开空白页'}
+            value={draft.url}
+            disabled={!!busy}
+            data-tip={
+              capture ? '设置下次录制的起始网址，点击「打开网页」节点可修改当前步骤' : '设置录制起始网址，可以留空'
+            }
+            onChange={(e) => {
+              const url = e.target.value
+              setDraft((old) => ({ ...old, url }))
+            }}
+          />
+        </label>
+        {!capture ? (
+          <ActionButton
+            label="开始录制"
+            size="sm"
+            tooltip={cdp ? '连接本地 CDP 并采集当前页面操作' : '打开独立浏览器并采集网页操作'}
+            disabled={locked || !canRecord}
+            loading={busy === 'start'}
+            onClick={() => (steps.length ? setModal('new') : void start())}
+          >
+            <Circle className="rec-dot" aria-hidden />
+            开始录制
+          </ActionButton>
+        ) : (
+          <ActionButton
+            label="停止录制"
+            size="sm"
+            tooltip={cdp ? '结束采集，保留外部浏览器和页面' : '结束采集并释放本次临时浏览器'}
+            variant="destructive"
+            disabled={!!busy}
+            loading={busy === 'stop'}
+            onClick={() => void stop()}
+          >
+            <CircleStop aria-hidden />
+            停止录制
+          </ActionButton>
+        )}
+      </section>
+      {warning && (
+        <div role="alert" className="graph-notice">
           {warning}
         </div>
       )}
-      <section className="panel recorder-control" aria-label="录制控制">
-        <label className="field flex-1" htmlFor="recorder-url">
-          起始 URL
-          <span className="relative block">
-            <Globe2
-              aria-hidden
-              className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              id="recorder-url"
-              className="pl-9"
-              type="url"
-              placeholder="https://example.com/"
-              value={draft.url}
-              disabled={!!capture || !!busy}
-              onChange={(e) => setDraft({ ...draft, url: e.target.value })}
-            />
-          </span>
-        </label>
-        <div className="toolbar">
-          {!capture ? (
-            <Button
-              data-tip="打开独立浏览器并开始采集操作"
-              disabled={!!busy || !status?.available}
-              onClick={() => (draft.dirty && steps.length ? setModal('new') : void start())}
-            >
-              <Play aria-hidden />
-              {busy === 'start' ? '正在启动…' : '开始录制'}
-            </Button>
-          ) : (
-            <Button
-              data-tip="保留编辑内容，停止采集并关闭浏览器"
-              variant="destructive"
-              disabled={!!busy}
-              onClick={() => void stop()}
-            >
-              <CircleStop aria-hidden />
-              {busy === 'stop' ? '正在停止…' : '停止并关闭'}
-            </Button>
-          )}
+      {oldVersion && (
+        <div className="graph-notice">
+          正在查看 v{script.version}，最新版本是 v{latest.version}。可以另存为副本。
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={locked}
+            onClick={() => open(locationFor(script.id, latest.version))}
+          >
+            打开最新版本
+          </Button>
         </div>
-        <div className="recorder-meta">
-          <span role="status">
-            {capture
-              ? replacing
-                ? '正在重录单步'
-                : '正在录制'
-              : steps.length
-                ? '录制已生成，可继续编辑'
-                : '等待录制'}
-          </span>
-          <span>{status?.sessions ?? 0} 个活动会话</span>
-          {draft.dirty && <span>草稿仅在当前标签页保留</span>}
-        </div>
-      </section>
-
-      <div className="recorder-layout">
-        <section className="panel recorder-column" aria-label="录制步骤">
-          <header>
-            <h2>
-              操作步骤 <span className="recorder-count">{steps.length}</span>
-            </h2>
-            <Button
-              data-tip="清空当前录制草稿"
-              variant="ghost"
-              size="sm"
-              disabled={!steps.length || !!capture || !!busy}
-              onClick={() => setModal('clear')}
-            >
-              <Trash2 aria-hidden />
-              清空
-            </Button>
-          </header>
-          {!steps.length ? (
-            <div className="recorder-blank">
-              <MousePointerClick aria-hidden />
-              <h3>{capture ? '等待浏览器操作' : '尚未录制步骤'}</h3>
-              <p>
-                {capture
-                  ? '切换到录制窗口，点击页面或填写表单。'
-                  : '输入起始网址后开始录制。点击、输入和跳转将在这里按顺序显示。'}
-              </p>
-            </div>
-          ) : (
-            <div className="pretty-scroll recorder-steps">
-              {steps.map((step, i) => (
-                <article key={step.id}>
-                  <div className="recorder-step-title">
-                    <span className="recorder-number">{i + 1}</span>
-                    <strong>{labels[step.operation] ?? step.operation}</strong>
-                    <code>{step.operation}</code>
-                    <div className="ml-auto flex">
-                      <ActionButton
-                        label={'上移步骤 ' + (i + 1)}
-                        tooltip="将这一步提前"
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={!i || !!busy}
-                        onClick={() => move(step.id, -1)}
-                      >
-                        <ArrowUp aria-hidden />
-                      </ActionButton>
-                      <ActionButton
-                        label={'下移步骤 ' + (i + 1)}
-                        tooltip="将这一步后移"
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={i === steps.length - 1 || !!busy}
-                        onClick={() => move(step.id, 1)}
-                      >
-                        <ArrowDown aria-hidden />
-                      </ActionButton>
-                      <ActionButton
-                        label={'重录步骤 ' + (i + 1)}
-                        tooltip="重新打开页面，选择一项操作替换这一步"
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={!!capture || !!busy || !status?.available}
-                        onClick={() => void start(step)}
-                      >
-                        <RotateCcw aria-hidden />
-                      </ActionButton>
-                      <ActionButton
-                        label={'删除步骤 ' + (i + 1)}
-                        tooltip="移除这一步，继续录制时不会恢复"
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={!!busy}
-                        onClick={() => edit(step.id, (items) => items.filter((s) => s.id !== step.id))}
-                      >
-                        <Trash2 aria-hidden />
-                      </ActionButton>
-                    </div>
-                  </div>
-                  {step.operation === 'navigate' && (
-                    <label className="field">
-                      页面地址
-                      <Input
-                        value={step.url ?? ''}
-                        onChange={(e) => patch(step.id, { url: e.target.value, network: undefined })}
-                      />
-                    </label>
-                  )}
-                  {step.network && (
-                    <details>
-                      <summary data-tip="展开主文档请求与响应状态">
-                        HTTP {step.network.status ?? '—'} · {step.network.method} ·{' '}
-                        {step.network.resourceType ?? 'document'}
-                      </summary>
-                      <p className="break-all">{step.network.url}</p>
-                    </details>
-                  )}
-                  {step.locator && (
-                    <div className="recorder-locator">
-                      <label className="field">
-                        定位方式
-                        <select
-                          className="recorder-select"
-                          aria-label={'步骤 ' + (i + 1) + ' 定位方式'}
-                          data-tip="选择 Playwright 定位方法"
-                          value={step.locator.kind}
-                          onChange={(e) =>
-                            patch(step.id, {
-                              locator: { kind: e.target.value as Locator['kind'], value: step.locator!.value },
-                            })
-                          }
-                        >
-                          {locatorKinds.map((kind) => (
-                            <option key={kind}>{kind}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="field">
-                        定位值
-                        <Input
-                          value={step.locator.value}
-                          onChange={(e) =>
-                            patch(step.id, { locator: { ...step.locator!, value: e.target.value } })
-                          }
-                        />
-                      </label>
-                    </div>
-                  )}
-                  {step.locator?.kind === 'getByRole' && (
-                    <label className="field">
-                      可访问名称
-                      <Input
-                        value={String(step.locator.options?.name ?? '')}
-                        onChange={(e) =>
-                          patch(step.id, {
-                            locator: {
-                              ...step.locator!,
-                              options: { ...step.locator!.options, name: e.target.value || undefined },
-                            },
-                          })
-                        }
-                      />
-                    </label>
-                  )}
-                  {needsSecret(step) ? (
-                    <p className="flex items-center gap-1.5">
-                      <LockKeyhole className="size-3.5" aria-hidden />
-                      已脱敏，回放时重新输入
-                    </p>
-                  ) : (
-                    ['fill', 'type', 'select'].includes(step.operation) && (
-                      <label className="field">
-                        {Array.isArray(step.value) ? '多个选项，每行一个' : '输入值'}
-                        {Array.isArray(step.value) ? (
-                          <textarea
-                            value={step.value.join('\n')}
-                            onChange={(e) => patch(step.id, { value: e.target.value.split('\n') })}
-                          />
-                        ) : (
-                          <Input
-                            value={String(step.value ?? '')}
-                            onChange={(e) => patch(step.id, { value: e.target.value })}
-                          />
-                        )}
-                      </label>
-                    )
-                  )}
-                  {step.operation === 'check' && (
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={step.value !== false}
-                        onChange={(e) => patch(step.id, { value: e.target.checked })}
-                      />
-                      勾选
-                    </label>
-                  )}
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-        <section className="panel recorder-column" aria-label="生成与回放">
-          <header>
-            <div className="recorder-tabs">
-              <Button
-                size="sm"
-                variant={tab === 'script' ? 'secondary' : 'ghost'}
-                aria-pressed={tab === 'script'}
-                onClick={() => setTab('script')}
-              >
-                Playwright 脚本
-              </Button>
-              <Button
-                size="sm"
-                variant={tab === 'commands' ? 'secondary' : 'ghost'}
-                aria-pressed={tab === 'commands'}
-                onClick={() => setTab('commands')}
-              >
-                节点 JSON
-              </Button>
-            </div>
-            <ActionButton
-              tooltip={tab === 'script' ? '下载 Playwright 脚本' : '下载 Browser 节点 JSON'}
-              label="下载生成结果"
-              variant="ghost"
-              size="icon-sm"
-              disabled={!result}
-              onClick={download}
-            >
-              <Download aria-hidden />
-            </ActionButton>
-          </header>
-          {result ? (
-            <textarea
-              className="recorder-source pretty-scroll"
-              aria-label={tab === 'script' ? '生成的 Playwright 脚本' : '生成的 Browser 节点序列'}
-              readOnly
-              spellCheck={false}
-              value={tab === 'script' ? result.script : JSON.stringify(result.commands, null, 2)}
-            />
-          ) : (
-            <div className="recorder-blank">
-              <Code2 aria-hidden />
-              <h3>{steps.length ? (generationError ? '请检查步骤' : '正在生成…') : '录制结果将在这里显示'}</h3>
-              <p>编辑步骤后自动更新预览。敏感输入只在回放时使用。</p>
-            </div>
-          )}
-          {replayResult && (
-            <p role="status" className="mx-4 rounded-lg bg-[var(--yi-success-soft)] p-3 text-sm">
-              回放 {replayResult.status} · {replayResult.stepsExecuted} 步
-            </p>
-          )}
-          <footer className="toolbar">
-            <Button
-              variant="outline"
-              disabled={!runnable}
-              data-tip="停止录制后，在新浏览器会话中执行当前步骤"
-              onClick={() => setModal('replay')}
-            >
-              <Play aria-hidden />
-              {busy === 'replay' ? '正在回放…' : '在独立浏览器回放'}
-            </Button>
-            <Button
-              data-tip="选择工作流和插入位置，预览更改后保存新版本"
-              disabled={!result || !!capture || !!busy}
-              onClick={() => setModal('insert')}
-            >
-              <Plus aria-hidden />
-              插入现有工作流
-            </Button>
-          </footer>
-        </section>
+      )}
+      <div className="rec-body">
+        <RecordingCanvas
+          steps={steps}
+          selected={current?.id ?? ''}
+          recording={!!capture}
+          disabled={!!busy}
+          select={select}
+          add={add}
+          move={move}
+          remove={remove}
+        />
+        {current && (
+          <RecordingInspector
+            key={current.id}
+            step={current}
+            number={selectedIndex + 1}
+            count={steps.length}
+            busy={!!busy}
+            canRecord={!capture && canRecord}
+            close={() => select('')}
+            update={(next) =>
+              edit(current.id, (items) => items.map((step) => (step.id === current.id ? protectStep(next) : step)))
+            }
+            move={(offset) => move(current.id, offset)}
+            remove={() => remove(current.id)}
+            duplicate={() =>
+              insert(selectedIndex + 1, {
+                ...current,
+                id: crypto.randomUUID(),
+                timestamp: new Date().toISOString(),
+              })
+            }
+            replace={() => void start(current)}
+          />
+        )}
       </div>
-      {modal === 'insert' && result && (
+      <footer className="rec-footer">
+        <span role="status" className="rec-state" data-live={!!capture} data-ok={!!status?.available}>
+          {capture
+            ? replacing
+              ? '正在重录单步'
+              : '正在录制'
+            : loading
+              ? '正在检查浏览器'
+              : !status?.available
+                ? '浏览器不可用'
+                : replayResult
+                  ? '回放 ' + replayResult.status + ' · ' + replayResult.stepsExecuted + ' 步'
+                  : steps.length
+                    ? '可继续编辑'
+                    : '等待录制'}
+        </span>
+        <ActionButton
+          label="刷新录制器状态"
+          tooltip={'重新检查服务 · ' + (status?.sessions ?? 0) + ' 个活动会话'}
+          size="icon-sm"
+          variant="ghost"
+          loading={loading}
+          onClick={() => void refresh()}
+        >
+          <RefreshCw aria-hidden />
+        </ActionButton>
+        <span className="rec-hint">
+          {capture
+            ? '在浏览器中操作，步骤会自动加入流程图。'
+            : !steps.length && cdp
+              ? '只连接本机调试端口，停止录制后保留外部浏览器。'
+              : steps.length && !recording.initialUrl
+                ? '此脚本需要前序页面。独立回放请先加「打开网页」。'
+                : '选择连线插入操作 · 点击节点编辑 · 拖动节点排序'}
+        </span>
+        <ActionButton
+          label="清空录制步骤"
+          tooltip="清空所有操作，保留开始和结束节点"
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          disabled={!steps.length || locked}
+          onClick={() => setModal('clear')}
+        >
+          <Trash2 aria-hidden />
+          清空
+        </ActionButton>
+      </footer>
+      {modal === 'insert' && script && (
         <RecordingInsert
-          data={result}
+          data={script}
           close={close}
           saved={(saved) => {
-            cached = undefined
+            drafts.delete(key)
             toast.success('已保存为 v' + saved.version)
             navigate('/designer/' + saved.id)
           }}
@@ -681,13 +777,70 @@ export default function BrowserRecorder() {
           if (!open) close()
         }}
       >
-        <DialogContent className="max-h-[85dvh] overflow-y-auto">
-          {modal === 'replace' ? (
+        <DialogContent className={modal === 'source' ? 'sm:max-w-3xl' : 'sm:max-w-lg'}>
+          {modal === 'source' && result ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>脚本预览</DialogTitle>
+                <DialogDescription>下载使用当前步骤，敏感内容将保留为占位符。</DialogDescription>
+              </DialogHeader>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant={tab === 'script' ? 'secondary' : 'ghost'}
+                  aria-pressed={tab === 'script'}
+                  onClick={() => setTab('script')}
+                >
+                  Playwright 脚本
+                </Button>
+                <Button
+                  size="sm"
+                  variant={tab === 'commands' ? 'secondary' : 'ghost'}
+                  aria-pressed={tab === 'commands'}
+                  onClick={() => setTab('commands')}
+                >
+                  步骤 JSON
+                </Button>
+              </div>
+              <textarea
+                className="rec-source pretty-scroll"
+                aria-label={tab === 'script' ? '生成的 Playwright 脚本' : '生成的浏览器步骤'}
+                readOnly
+                spellCheck={false}
+                value={tab === 'script' ? result.script : JSON.stringify(result.commands, null, 2)}
+              />
+              <DialogFooter>
+                <ActionButton
+                  label="下载生成结果"
+                  tooltip={tab === 'script' ? '下载 Playwright 脚本' : '下载录制步骤 JSON'}
+                  onClick={download}
+                >
+                  <Download aria-hidden />
+                  下载生成结果
+                </ActionButton>
+              </DialogFooter>
+            </>
+          ) : modal === 'switch' ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>放弃未保存的修改？</DialogTitle>
+                <DialogDescription>切换后当前脚本的修改将丢失。你可以先返回保存。</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={close}>
+                  继续编辑
+                </Button>
+                <Button variant="destructive" onClick={() => leave(destination)}>
+                  放弃修改
+                </Button>
+              </DialogFooter>
+            </>
+          ) : modal === 'replace' ? (
             <>
               <DialogHeader>
                 <DialogTitle>重录单个步骤</DialogTitle>
                 <DialogDescription>
-                  在新窗口中操作，再选中需要的步骤。只替换原位置，其他操作会丢弃。
+                  在录制浏览器中操作，再选中需要的步骤。只替换原位置，其他操作会丢弃。
                 </DialogDescription>
               </DialogHeader>
               <div className="max-h-60 space-y-2 overflow-auto">
@@ -703,7 +856,7 @@ export default function BrowserRecorder() {
                       onChange={() => setCandidateId(step.id)}
                     />
                     <span className="min-w-0 break-all">
-                      {labels[step.operation]} · {step.locator?.value ?? step.url}
+                      {operationTitle(step)} · {step.locator?.value ?? step.url}
                     </span>
                   </label>
                 ))}
@@ -755,7 +908,7 @@ export default function BrowserRecorder() {
               <DialogHeader>
                 <DialogTitle>{modal === 'clear' ? '清空录制步骤？' : '开始新的录制？'}</DialogTitle>
                 <DialogDescription>
-                  当前 {steps.length} 个步骤将被清除。若还需要这些内容，请先下载脚本或节点 JSON。
+                  当前 {steps.length} 个步骤将被清除。若还需要这些内容，请先保存为脚本。
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -767,7 +920,8 @@ export default function BrowserRecorder() {
                   onClick={() => {
                     if (modal === 'new') void start()
                     else {
-                      setDraft(blank(draft.url))
+                      setDraft({ ...blank(draft.url, draft.name), dirty: true })
+                      select('')
                       setError('')
                       setModal(null)
                     }

@@ -74,18 +74,19 @@ function contained(base: string, candidate: string): boolean {
   return candidate === base || candidate.startsWith(`${base}${sep}`)
 }
 
-async function readRunScreenshot(run: WorkflowRun, nodeRunId: string, configuredRoot?: string) {
+async function readRunScreenshot(run: WorkflowRun, nodeRunId: string, configuredRoot?: string, step?: number) {
   if (!configuredRoot)
     throw new StudioError(503, 'SCREENSHOTS_UNAVAILABLE', 'No confined browser artifact directory is configured')
   const node = run.nodes.find((item) => item.id === nodeRunId)
-  const output = node?.output
-  if (
-    !node ||
-    !['browser', 'browser-screenshot'].includes(node.nodeType) ||
-    !output ||
-    typeof output !== 'object' ||
-    Array.isArray(output)
-  ) {
+  let output: unknown
+  if (node?.nodeType === 'browser-script' && step !== undefined) {
+    const steps = (node.output as { steps?: unknown } | null)?.steps
+    const entry = Array.isArray(steps) ? steps[step - 1] : null
+    if (entry?.index === step && entry.operation === 'screenshot') output = entry.output
+  } else if (node && ['browser', 'browser-screenshot'].includes(node.nodeType) && step === undefined) {
+    output = node.output
+  }
+  if (!output || typeof output !== 'object' || Array.isArray(output)) {
     throw new StudioError(404, 'SCREENSHOT_NOT_FOUND', 'This node run has no browser screenshot')
   }
   const record = output as Record<string, unknown>
@@ -354,8 +355,8 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       list: (query) => listRuns(storage, query),
       get: (id) => requireRun(storage, id),
       logs: (id, query) => listLogs(storage, id, query),
-      screenshot: (id, nodeRunId) =>
-        readRunScreenshot(requireRun(storage, id), nodeRunId, options.browserDataDirectory),
+      screenshot: (id, nodeRunId, step) =>
+        readRunScreenshot(requireRun(storage, id), nodeRunId, options.browserDataDirectory, step),
       cancel: (id) => {
         requireRun(storage, id)
         return engine.cancel(id)
@@ -412,6 +413,7 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
     },
     dsh: options.dsh,
     browser: options.browser,
+    browserScripts: storage,
     triggers: {
       webhook: (workflowId, payload, key, nodeId) => triggerManager.webhook(workflowId, payload, key, nodeId),
       emitEvent: (name, payload) => triggerManager.emitEvent(name, payload),

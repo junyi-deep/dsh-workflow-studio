@@ -113,9 +113,13 @@ export function references(storage: Storage, id: string, kind: 'workflow' | 'cre
       `SELECT DISTINCT w.id,w.name,n.value FROM workflows w
     JOIN workflow_versions v ON v.workflow_id=w.id, json_each(v.definition_json,'$.nodes') n
     WHERE (v.version=w.version OR EXISTS (SELECT 1 FROM workflow_runs r WHERE r.workflow_id=w.id AND r.workflow_version=v.version AND ${active}))
-    AND json_extract(n.value,'$.config.${key}')=?`,
+    AND (json_extract(n.value,'$.config.${key}')=?
+      OR (json_extract(n.value,'$.type')='browser-script' AND EXISTS (
+        SELECT 1 FROM json_each(n.value,'$.config.bindings') b
+        WHERE b.type='object' AND json_extract(b.value,'$.credentialId')=?
+      )))`,
     )
-    .all(id)
+    .all(id, kind === 'credential' ? id : null)
   const found = new Map<string, WorkflowReference>()
   for (const row of rows) {
     if (kind === 'workflow' && normalizeNodeType(JSON.parse(String(row.value)).type) !== 'subworkflow') continue

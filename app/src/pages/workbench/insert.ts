@@ -7,6 +7,8 @@ export type Placement = {
   point: XYPosition
   from?: Pick<Connection, 'source' | 'sourceHandle'>
   split?: Edge
+  outputs?: { item: NodeDefinition; ports: string[] }
+  via?: string
 }
 export function nextId(type: string) {
   return type.replace(/[^a-zA-Z0-9]/g, '_') + '_' + crypto.randomUUID().slice(0, 8)
@@ -19,7 +21,7 @@ function createNode(item: NodeDefinition, position: XYPosition, id: string): Gra
     type: item.type,
     position,
     config: item.defaultConfig,
-    timeoutMs: 30000,
+    timeoutMs: item.type === 'browser-script' ? 120000 : 30000,
     retry: { maxAttempts: 1, delayMs: 0, backoff: 'fixed' },
     onError: 'fail',
     risk: item.risk,
@@ -27,31 +29,41 @@ function createNode(item: NodeDefinition, position: XYPosition, id: string): Gra
   return { id, data: { node }, type: 'workflow', position, measured: cardSize(node), selected: true }
 }
 
+export function splitPorts(item: NodeDefinition, split: Edge, nodes: GraphNode[], catalog: NodeDefinition[]) {
+  if (item.type === 'end' || item.category === 'trigger') return []
+  const node = createNode(item, { x: 0, y: 0 }, '')
+  const list = [...nodes, node]
+  const from = { source: split.source, sourceHandle: split.sourceHandle ?? 'default' }
+  if (checkConnection({ ...from, target: node.id, targetHandle: 'default' }, list, catalog)) return []
+  return ports(node.data.node).filter(
+    (sourceHandle) =>
+      !checkConnection(
+        { source: node.id, sourceHandle, target: split.target, targetHandle: split.targetHandle ?? 'default' },
+        list,
+        catalog,
+      ),
+  )
+}
+
 export function candidates(placement: Placement, nodes: GraphNode[], catalog: NodeDefinition[]) {
   const { from, split } = placement
   return catalog.filter((item) => {
     if (!item.available || item.type === 'retry') return false
+    if (split) return !!splitPorts(item, split, nodes, catalog).length
     if (!from) return true
     const node = createNode(item, placement.point, '')
-    const list = [...nodes, node]
-    if (checkConnection({ ...from, target: node.id, targetHandle: 'default' }, list, catalog)) return false
-    if (!split) return true
-    // Splitting should never choose a branch on the user's behalf.
-    return (
-      ports(node.data.node).length === 1 &&
-      item.type !== 'end' &&
-      !checkConnection(
-        {
-          source: node.id,
-          sourceHandle: 'default',
-          target: split.target,
-          targetHandle: split.targetHandle ?? 'default',
-        },
-        list,
-        catalog,
-      )
-    )
+    return !checkConnection({ ...from, target: node.id, targetHandle: 'default' }, [...nodes, node], catalog)
   })
+}
+
+// A palette click can extend a chain without asking the user to reconnect
+// both ends. Never guess between branches or rewrite a selected node.
+export function paletteSplit(doc: Drawing) {
+  const selected = doc.edges.filter((e) => e.selected)
+  if (selected.length) return selected.length === 1 ? selected[0] : undefined
+  const ends = new Set(doc.nodes.filter((n) => n.data.node.type === 'end').map((n) => n.id))
+  const incoming = doc.edges.filter((e) => ends.has(e.target))
+  return incoming.length === 1 ? incoming[0] : undefined
 }
 
 function clear<T extends { selected?: boolean }>(item: T) {
@@ -70,7 +82,7 @@ export function insertNode(doc: Drawing, item: NodeDefinition, placement: Placem
     const end = nodes.find((n) => n.id === split.target)!
     const gap = end.position.x - start.position.x
     if (gap > 0 && split.targetHandle !== 'next') {
-      const shift = Math.max(0, 528 - gap)
+      const shift = Math.max(0, 576 - gap)
       point.x = start.position.x + (gap + shift) / 2
       point.y = (start.position.y + end.position.y) / 2
       if (shift)
@@ -85,7 +97,7 @@ export function insertNode(doc: Drawing, item: NodeDefinition, placement: Placem
       toEdge({
         id: ids[1],
         source: node.id,
-        sourceHandle: 'default',
+        sourceHandle: placement.via ?? 'default',
         target: split.target,
         targetHandle: split.targetHandle ?? 'default',
       }),

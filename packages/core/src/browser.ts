@@ -69,8 +69,7 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
       '}',
       '',
     )
-  lines.push('const browser = await chromium.launch({ headless: false })', 'try {')
-  const start = lines.length
+  lines.push('const browser = await chromium.launch({ headless: false })')
   lines.push('const page = await browser.newPage()')
   if (recording.initialUrl) lines.push(`await page.goto(${JSON.stringify(safeUrl(recording.initialUrl))})`)
   for (const [index, step] of recording.steps.entries()) {
@@ -105,16 +104,22 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
         lines.push(`await ${target}.${value === false ? 'uncheck' : 'check'}()`)
         break
       case 'wait':
-        lines.push(`await page.waitForTimeout(${JSON.stringify(Number(value ?? 0))})`)
+        lines.push(
+          step.locator
+            ? `await ${target}.waitFor()`
+            : `await page.waitForTimeout(${JSON.stringify(Number(value ?? 0))})`,
+        )
         break
       case 'screenshot':
         lines.push(`await page.screenshot(${JSON.stringify(value ?? {})})`)
         break
       case 'extract-text':
-        lines.push(`const extracted_${step.id.replace(/[^a-zA-Z0-9]/g, '_')} = await ${target}.innerText()`)
+        lines.push(
+          `const extracted_${index + 1} = await ${step.locator ? target : "page.locator('body')"}.innerText()`,
+        )
         break
       case 'extract-elements':
-        lines.push(`const elements_${step.id.replace(/[^a-zA-Z0-9]/g, '_')} = await ${target}.all()`)
+        lines.push(`const elements_${index + 1} = await ${target}.all()`)
         break
       case 'evaluate':
         lines.push(`// Evaluate step omitted for safety; review and add it explicitly.`)
@@ -126,15 +131,14 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
         lines.push(`await ${target}.setInputFiles(${JSON.stringify(value)})`)
         break
       case 'download-file':
-        lines.push(`const download_${step.id.replace(/[^a-zA-Z0-9]/g, '_')} = await page.waitForEvent('download')`)
+        lines.push(`const download_${index + 1} = await page.waitForEvent('download')`)
         break
       case 'close-page':
         lines.push('await page.close()')
         break
     }
   }
-  for (let i = start; i < lines.length; i++) lines[i] = '  ' + lines[i]
-  lines.push('} finally {', '  await browser.close()', '}', '')
+  lines.push('')
   return lines.join('\n')
 }
 

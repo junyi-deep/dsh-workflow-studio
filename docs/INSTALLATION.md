@@ -36,10 +36,10 @@ dsh --profile web
 
 ## 安装指定版本
 
-从 [v0.1.6 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.1.6) 下载 `dsh-workflow-studio-0.1.6.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
+从 [v0.1.7 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.1.7) 下载 `dsh-workflow-studio-0.1.7.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
 
 ```bash
-shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.1.6.tgz"
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.1.7.tgz"
 ```
 
 独立的 DSH Web 实例将 `tauri` 换成 `web`。在插件列表中确认版本和启用状态。
@@ -53,7 +53,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.6.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.7.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。
@@ -74,13 +74,13 @@ dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.6.tgz"
 
 ## 浏览器和代码执行
 
-浏览器节点和录制器使用单独的 Playwright Chromium。请在启动宿主的同一操作系统账号下安装匹配版本。
+录制支持连接本机已经开启 CDP 的 Chromium。新建独立录制、回放和工作流执行使用单独的 Playwright Chromium。请在启动宿主的同一操作系统账号下安装匹配版本。
 
 ```bash
 npx playwright@1.66.1 install chromium
 ```
 
-Linux 服务器可按 Playwright 提示安装系统依赖。手动录制需要可交互的图形桌面。`DSH_WORKFLOW_BROWSER_HEADLESS=true` 可供自动运行，`DSH_WORKFLOW_RECORDER_HEADLESS=true` 仅用于自动化验收。浏览器脚本执行默认关闭。
+Linux 服务器可按 Playwright 提示安装系统依赖。手动录制需要可交互的图形桌面。`DSH_WORKFLOW_BROWSER_HEADLESS=true` 可供自动运行，`DSH_WORKFLOW_RECORDER_HEADLESS=true` 仅用于自动化验收。页面内任意 JavaScript 求值默认关闭，按操作录制的脚本可正常使用。
 
 代码节点默认关闭。先准备 Docker，再在启动服务的环境中显式启用。
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow-studio",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "icon": "./icon.svg",
   "private": true,
   "type": "module",
@@ -46,6 +46,7 @@
     "docs/TEST_PLAN.md",
     "docs/USER_GUIDE.md",
     "docs/images/designer.png",
+    "docs/images/recording.png",
     "docs/images/session-proposal.png",
     "docs/images/overview.png",
     "DEVELOPMENT_PROGRESS.md",
@@ -77,10 +78,11 @@
     "package": "node scripts/package.mjs",
     "build:runtime": "npm run build -w @dsh-workflow/shared && npm run build -w @dsh-workflow/core && npm run build -w @dsh-workflow/server",
     "bundle": "node scripts/bundle.mjs",
-    "test:ui": "node scripts/verify-ui.mjs && node scripts/verify-workbench.mjs && node scripts/verify-auth-ui.mjs && node scripts/verify-retry-ui.mjs && node scripts/verify-screenshot-ui.mjs && node scripts/verify-recorder-ui.mjs && node scripts/verify-schedules-ui.mjs && node scripts/verify-library-ui.mjs && node scripts/verify-hosted-ui.mjs && node scripts/verify-canvas-ui.mjs && node scripts/verify-theme-ui.mjs && npm run test:slots",
+    "test:ui": "node scripts/verify-ui.mjs && node scripts/verify-workbench.mjs && node scripts/verify-auth-ui.mjs && node scripts/verify-retry-ui.mjs && node scripts/verify-screenshot-ui.mjs && node scripts/verify-recorder-ui.mjs && node scripts/verify-script-ui.mjs && node scripts/verify-schedules-ui.mjs && node scripts/verify-library-ui.mjs && node scripts/verify-hosted-ui.mjs && node scripts/verify-canvas-ui.mjs && node scripts/verify-theme-ui.mjs && npm run test:slots",
     "test:slots": "node scripts/verify-slots.mjs --simulated && node scripts/verify-session-events.mjs",
     "test:package": "npm run package && node scripts/verify-package.mjs",
     "test:sandbox": "node scripts/verify-sandbox.mjs",
+    "test:pipeline": "node scripts/verify-browser-pipeline.mjs",
     "test:host": "node scripts/verify-host-agents.mjs",
     "verify": "npm run build && npm run schema && npm run typecheck && npm run lint && npm test && npm run test:ui && npm run test:package"
   },

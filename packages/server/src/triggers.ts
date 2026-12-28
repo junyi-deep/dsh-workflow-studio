@@ -1,6 +1,6 @@
 import { watch, type FSWatcher } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { lstat } from 'node:fs/promises'
+import { basename, resolve } from 'node:path'
 import { normalizeNodeType, resolveConfinedPath, type Storage, type WorkflowEngine } from '@dsh-workflow/core'
 import type { WorkflowNode, WorkflowRecord } from '@dsh-workflow/shared'
 import { nextCronDate } from './schedules.js'
@@ -12,6 +12,7 @@ interface Subscription {
   type: string
   timer?: NodeJS.Timeout
   watcher?: FSWatcher
+  reconcileFile?: () => Promise<void>
   nextAt?: Date
 }
 
@@ -76,7 +77,9 @@ export class TriggerManager {
 
   private disable(workflow: WorkflowRecord): void {
     if (this.disposed || !this.enabled(workflow)) return
-    this.storage.db.prepare("UPDATE workflow_triggers SET enabled=0 WHERE id=? AND kind='activation'").run(workflow.id)
+    this.storage.db
+      .prepare("UPDATE workflow_triggers SET enabled=0 WHERE id=? AND kind='activation'")
+      .run(workflow.id)
     for (const [key, sub] of this.subscriptions) if (sub.workflow.id === workflow.id) this.release(key)
     this.onSubscriptionsChanged?.()
   }
@@ -134,31 +137,59 @@ export class TriggerManager {
     } else if (type === 'file-trigger') {
       const requested = String(node.config.path ?? '')
       const filename = await resolveConfinedPath(this.dataDirectory, requested)
+      let previous = await lstat(filename)
       if (this.subscriptions.get(key) !== sub) return
-      sub.watcher = watch(filename, { persistent: false }, (eventType, changed) => {
+      const read = async () => {
+        const info = await lstat(filename).catch(() => null)
+        if (!info || info.isSymbolicLink() || this.subscriptions.get(key) !== sub) return null
+        return info
+      }
+      const changedSinceLastRun = (info: typeof previous) =>
+        previous.ino !== info.ino ||
+        previous.mtimeMs !== info.mtimeMs ||
+        previous.ctimeMs !== info.ctimeMs ||
+        previous.size !== info.size
+      const schedule = (eventType: string, name: string | null) => {
         clearTimeout(sub.timer)
-        sub.timer = setTimeout(
+        const timer = setTimeout(
           async () => {
-            const info = await stat(filename).catch(() => null)
-            if (info && this.subscriptions.get(key) === sub)
-              this.fire(sub, {
-                eventType,
-                path: requested,
-                filename: changed?.toString() ?? null,
-                size: info.size,
-                modifiedAt: info.mtime.toISOString(),
-              })
+            const info = await read()
+            if (sub.timer !== timer) return
+            sub.timer = undefined
+            if (!info || (previous.isFile() && !changedSinceLastRun(info))) return
+            previous = info
+            this.fire(sub, {
+              eventType,
+              path: requested,
+              filename: name,
+              size: info.size,
+              modifiedAt: info.mtime.toISOString(),
+            })
           },
           Math.max(50, Math.min(5000, Number(node.config.debounceMs ?? 250))),
         )
-        sub.timer.unref()
+        sub.timer = timer
+        timer.unref()
+      }
+      sub.watcher = watch(filename, { persistent: false }, (eventType, changed) => {
+        schedule(eventType, changed?.toString() ?? null)
       })
+      // Native watches can miss fast writes on macOS or stay attached to a
+      // replaced inode. Reconcile regular files on the existing clock and
+      // debounce through the same path so a late event cannot start a second run.
+      if (previous.isFile())
+        sub.reconcileFile = async () => {
+          if (sub.timer) return
+          const info = await read()
+          if (info && !sub.timer && changedSinceLastRun(info)) schedule('change', basename(filename))
+        }
       sub.watcher.on('error', () => this.disable(workflow))
     }
   }
 
   tick(now = new Date()): void {
     for (const sub of this.subscriptions.values()) {
+      if (sub.reconcileFile) void sub.reconcileFile()
       if (!sub.nextAt || sub.nextAt > now) continue
       const { node, workflow } = sub
       const cron = String(node.config.cron)

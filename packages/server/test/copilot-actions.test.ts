@@ -34,7 +34,12 @@ async function scenario(
   const generate = () => ({ actions })
   const { services } = createStandaloneServices({
     recover: false,
-    dsh: { listAgents: () => [], listModels: () => [], listSkills: () => [], copilot: { generate, modify: generate } },
+    dsh: {
+      listAgents: () => [],
+      listModels: () => [],
+      listSkills: () => [],
+      copilot: { generate, modify: generate },
+    },
   })
   await withApp(services, async (app) => {
     const original = await services.workflows.create(first)
@@ -170,7 +175,9 @@ describe('local review of pasted DSH conversation actions', () => {
       expect(response.statusCode, response.body).toBe(200)
       const preview = response.json()
       expect(preview).toMatchObject({ tools: ['create_workflow'], readOnly: false, summary: create.summary })
-      expect(preview.plan).toHaveLength(2)
+      expect(preview.plan).toHaveLength(3)
+      expect(preview.definition.nodes.at(-1)).toMatchObject({ type: 'end' })
+      expect(preview.definition.nodes.slice(0, -1)).toEqual(first.nodes)
       expect(preview.diff.length).toBeGreaterThan(0)
       expect(preview.confirmToken).toHaveLength(43)
       expect(await services.stats()).toMatchObject({ workflows: 0, todayRuns: 0 })
@@ -183,7 +190,7 @@ describe('local review of pasted DSH conversation actions', () => {
         })
       const draft = await apply(true)
       expect(draft.statusCode).toBe(200)
-      expect(draft.json()).toEqual({ definition: first, diff: preview.diff })
+      expect(draft.json()).toEqual({ definition: preview.definition, diff: preview.diff })
       const replay = await apply(false)
       expect(replay.statusCode).toBe(409)
       expect(replay.json().error.code).toBe('CONFIRMATION_EXPIRED')
@@ -261,7 +268,10 @@ describe('local review of pasted DSH conversation actions', () => {
         { output: rename },
         { workflow: first, output: create },
         { workflow: first, output: { actions: [{ tool: 'run_workflow' }] } },
-        { workflow: first, output: { actions: [{ tool: 'configure_node', nodeId: 'a', config: { prototype: 1 } }] } },
+        {
+          workflow: first,
+          output: { actions: [{ tool: 'configure_node', nodeId: 'a', config: { prototype: 1 } }] },
+        },
         { workflow: first, output: { actions: [{ tool: 'update_workflow', changes: { enabled: true } }] } },
         { workflow: first, output: { actions: [{ tool: 'configure_node', nodeId: 'a', config: { ms: -1 } }] } },
         { workflow: first, output: { actions: [add] } },

@@ -159,7 +159,16 @@ const jsonPatchOperationSchema = z
 
 export const jsonPatchSchema = z.array(jsonPatchOperationSchema).max(5000)
 
-export const browserStartSchema = z.object({ url: z.string().url().max(2048).optional() }).default({})
+const optionalBrowserAddress = z.preprocess(
+  (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+  z.string().url().max(2048).optional(),
+)
+export const browserStartSchema = z
+  .object({
+    url: optionalBrowserAddress,
+    cdpEndpoint: optionalBrowserAddress,
+  })
+  .default({})
 export const browserSessionSchema = z.object({ sessionId: z.string().min(1).max(200) })
 export const browserStepsQuerySchema = browserSessionSchema
 export const browserGenerateSchema = z

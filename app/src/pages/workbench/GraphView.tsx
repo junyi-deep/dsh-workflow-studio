@@ -11,6 +11,7 @@ import {
   useStore,
   useUpdateNodeInternals,
   type NodeProps,
+  type Viewport,
 } from '@xyflow/react'
 import {
   AlignHorizontalDistributeCenter,
@@ -58,7 +59,7 @@ import {
 } from 'lucide-react'
 import { ActionButton } from '@/components/action-button'
 import { formatDuration, stateLabels } from '@/lib/format'
-import { cardSize, categories, names, ports, type GraphNode } from './graph'
+import { cardSize, categories, names, ports, portTitles, type GraphNode } from './graph'
 import './workbench.css'
 import './canvas.css'
 export { ConnectionPreview } from './FlowEdge'
@@ -115,20 +116,9 @@ export function NodeIcon({ type, category }: { type: string; category?: string }
   )
 }
 
-const portTitles: Record<string, string> = {
-  true: '是',
-  false: '否',
-  loop: '循环',
-  done: '完成',
-  approved: '通过',
-  rejected: '拒绝',
-  error: '错误',
-  default: '默认',
-}
-
 export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectable }: NodeProps<GraphNode>) {
   const { node, category, record, inspect, invalid } = data
-  const outputs = ports(node)
+  const outputs = node.type === 'end' && !data.legacyEndOutput ? [] : ports(node)
   const hasReturn = ['loop', 'while', 'for'].includes(node.type)
   const signature = outputs.join(',')
   const update = useUpdateNodeInternals()
@@ -138,12 +128,15 @@ export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectab
   const state = record?.state
   const multiPort = outputs.length > 1 || hasReturn
   const kind = names[node.type]
+  const title =
+    node.type === 'manual-trigger' && ['手动触发', 'Manual Trigger'].includes(node.name)
+      ? '开始'
+      : node.name || '未命名节点'
   const description =
     node.type === 'http'
       ? String(node.config.method || 'GET') + ' · HTTP'
-      : (node.name !== kind && kind) || categories[category ?? ''] || node.type
+      : (title !== kind && kind) || categories[category ?? ''] || node.type
   const connectable = isConnectable && !inspect
-  const title = node.name || '未命名节点'
   return (
     <div
       className="graph-card"
@@ -202,7 +195,7 @@ export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectab
           aria-label={(portTitles[output] || output) + '输出'}
           type="source"
           position={Position.Right}
-          isConnectable={connectable}
+          isConnectable={connectable && node.type !== 'end'}
           data-output={output}
           data-tip={connectable ? (portTitles[output] || output) + '输出 · 拖动连线' : undefined}
           style={{ top: ((index + 0.5) / outputs.length) * 100 + '%' }}
@@ -293,21 +286,29 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
     }
   }, [canvas, motion, reduced, count, duration, fit, fullSize, zoomIn, zoomOut, locked])
 
-  const previous = useRef<{ width: number; height: number; fitToken?: number } | null>(null)
+  const previous = useRef<{ width: number; height: number; fitToken?: number; auto?: Viewport } | null>(null)
   useEffect(() => {
     if (!count) previous.current = null
     if (!initialized || !count || !width || !height) return
     // Wait for panels to finish resizing. Preserve manual pan/zoom during edits.
     const timer = setTimeout(() => {
       const last = previous.current
-      previous.current = { width, height, fitToken }
-      const arrange = !last || last.fitToken !== fitToken
       const nodes = getNodes()
       const selected = nodes.find((n) => n.selected)
       const bounds = getNodesBounds(nodes)
       const current = getViewport()
+      // Keep short flows in view when opening the inspector or inserting a first step.
+      // Stop following the bounds as soon as the user pans or zooms.
+      const auto = last?.auto
+      const following =
+        count <= 3 &&
+        auto &&
+        Math.abs(auto.x - current.x) < 1 &&
+        Math.abs(auto.y - current.y) < 1 &&
+        Math.abs(auto.zoom - current.zoom) < 0.001
+      const arrange = !last || last.fitToken !== fitToken || following
       const available = Math.min((width - 56) / bounds.width, (height - 100) / bounds.height)
-      const scale = arrange ? Math.min(1.12, Math.max(0.8, available)) : current.zoom
+      const scale = arrange ? Math.min(1.12, Math.max(count <= 3 ? 0.32 : 0.8, available)) : current.zoom
       let x = arrange
         ? (width - bounds.width * scale) / 2 - bounds.x * scale
         : current.x + (width - last.width) / 2
@@ -323,8 +324,10 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
         x = Math.max(26 - left, Math.min(x, width - 26 - left - size.width * scale))
         y = Math.max(34 - top, Math.min(y, height - 76 - top - size.height * scale))
       }
+      const viewport = { x, y, zoom: scale }
+      previous.current = { width, height, fitToken, auto: arrange ? viewport : undefined }
       if (x !== current.x || y !== current.y || scale !== current.zoom)
-        void setViewport({ x, y, zoom: scale }, { duration: last ? duration : 0 })
+        void setViewport(viewport, { duration: last ? duration : 0 })
     }, 55)
     return () => clearTimeout(timer)
   }, [initialized, width, height, count, fitToken, getNodes, getNodesBounds, getViewport, setViewport, duration])

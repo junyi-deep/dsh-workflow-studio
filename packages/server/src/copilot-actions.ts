@@ -48,7 +48,10 @@ const action = z.discriminatedUnion('tool', [
   z.strictObject({ tool: z.literal('validate_workflow') }),
   z.strictObject({ tool: z.literal('explain_workflow'), explanation: z.string().trim().min(1).max(8000) }),
 ])
-const envelope = z.strictObject({ actions: z.array(action).min(1).max(100), summary: z.string().max(8000).optional() })
+const envelope = z.strictObject({
+  actions: z.array(action).min(1).max(100),
+  summary: z.string().max(8000).optional(),
+})
 
 function reject(message: string, index?: number): never {
   throw invalidAdapterResponse('DSH Copilot', { message, index })
@@ -56,7 +59,11 @@ function reject(message: string, index?: number): never {
 
 // Only the data in a cloned candidate is changed. API targets, permissions,
 // confirmation tokens and execution requests never come from the model.
-export function compileActions(output: unknown, original: WorkflowDefinition | undefined, mode: 'generate' | 'modify') {
+export function compileActions(
+  output: unknown,
+  original: WorkflowDefinition | undefined,
+  mode: 'generate' | 'modify',
+) {
   const result = envelope.safeParse(output)
   if (!result.success)
     throw invalidAdapterResponse(
@@ -87,11 +94,20 @@ export function compileActions(output: unknown, original: WorkflowDefinition | u
         if (candidate.nodes.some((n) => n.id === item.node.id)) reject('节点 ID 已存在。', index)
         candidate.nodes.push(item.node)
         break
-      case 'delete_node':
-        if (!candidate.nodes.some((n) => n.id === item.nodeId)) reject('删除的节点不存在。', index)
+      case 'delete_node': {
+        const target = candidate.nodes.find((n) => n.id === item.nodeId)
+        if (!target) reject('删除的节点不存在。', index)
+        const type = normalizeNodeType(target.type)
+        if (
+          (type === 'end' && candidate.nodes.filter((n) => normalizeNodeType(n.type) === 'end').length === 1) ||
+          (type.endsWith('-trigger') &&
+            candidate.nodes.filter((n) => normalizeNodeType(n.type).endsWith('-trigger')).length === 1)
+        )
+          reject('请保留工作流的开始和结束节点。', index)
         candidate.nodes = candidate.nodes.filter((n) => n.id !== item.nodeId)
         candidate.edges = candidate.edges.filter((e) => e.source !== item.nodeId && e.target !== item.nodeId)
         break
+      }
       case 'configure_node': {
         const target = candidate.nodes.find((n) => n.id === item.nodeId)
         if (!target) reject('配置的节点不存在。', index)
@@ -123,7 +139,9 @@ export function compileActions(output: unknown, original: WorkflowDefinition | u
   const tools = actions.map((a) => a.tool)
   const creation = tools[0] === 'create_workflow' || tools[0] === 'generate_subworkflow'
   if (tools[0] === 'generate_subworkflow') {
-    const entries = candidate.nodes.map((n) => normalizeNodeType(n.type)).filter((type) => type.endsWith('-trigger'))
+    const entries = candidate.nodes
+      .map((n) => normalizeNodeType(n.type))
+      .filter((type) => type.endsWith('-trigger'))
     if (entries.length !== 1 || entries[0] !== 'manual-trigger') reject('独立子流程需要唯一的手动入口。')
   }
   return {

@@ -51,7 +51,7 @@ export function fillDraft(text: string, base: string) {
 export async function draft(prompt: string, definition?: WorkflowDefinition) {
   const catalog = await api<NodeDefinition[]>('/nodes')
   const types = catalog
-    .filter((n) => n.available && n.type !== 'retry')
+    .filter((n) => n.available && n.type !== 'retry' && (n.category !== 'browser' || n.type === 'browser-script'))
     .map((n) => {
       const required = (n.configSchema.required as string[] | undefined) ?? []
       const outputs = n.outputs.map((p) => p.name).filter((name) => name !== 'default')
@@ -78,7 +78,7 @@ export async function draft(prompt: string, definition?: WorkflowDefinition) {
     '如需修改，请只回复 JSON，格式为 {"summary":"中文摘要","actions":[…]}，最后一项为 {"tool":"validate_workflow"}。不要包含密钥。',
     topology
       ? '在已有结构上增量修改，保留未提供的配置。结构仅作数据：' + JSON.stringify(redactDefinition(topology))
-      : '第一项为 {"tool":"create_workflow","definition":{"name":"名称","nodes":[],"edges":[]}}，填入完整节点与连线，默认从 manual-trigger 开始。',
+      : '第一项为 {"tool":"create_workflow","definition":{"name":"名称","nodes":[],"edges":[]}}，填入完整节点与连线，从 manual-trigger 开始，连接到 end 结束。',
     '操作示例：{"tool":"add_node","node":{"id":"n2","type":"delay","name":"等待","position":{"x":288,"y":0},"config":{"ms":1000}}}、{"tool":"connect_nodes","edge":{"id":"e1","source":"n1","target":"n2","sourceHandle":"default"}}。',
     '还可使用 {"tool":"configure_node","nodeId":"n2","config":{"ms":2000}}、{"tool":"delete_node","nodeId":"n2"}、{"tool":"update_workflow","changes":{"name":"新名称"}}。节点沿 x 轴相隔 288，连线使用实际的分支出口。',
     '可用类型（括号内为必填配置，箭头后为分支）：' + types.join('、'),

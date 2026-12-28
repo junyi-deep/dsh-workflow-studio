@@ -127,7 +127,16 @@ export function Tips() {
     document.addEventListener('focusout', clear, opts)
     document.addEventListener('keydown', key, opts)
     window.addEventListener('resize', clear, opts)
-    document.addEventListener('scroll', clear, opts)
+    // Keyboard focus can scroll an off-screen control into view before
+    // its first tooltip paint. Measure after that scroll instead of cancelling.
+    document.addEventListener(
+      'scroll',
+      () => {
+        if (active === document.activeElement && !bubble.isConnected) return
+        clear()
+      },
+      opts,
+    )
     const observer = new MutationObserver(() => {
       if (active && !active.isConnected) clear()
     })

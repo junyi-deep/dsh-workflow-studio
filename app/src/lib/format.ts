@@ -1,4 +1,4 @@
-import type { ExecutionState, NodeRunState } from './types'
+import type { ExecutionState, NodeRunState, WorkflowDefinition } from './types'
 
 export const stateLabels: Record<ExecutionState | NodeRunState, string> = {
   CREATED: '已创建',
@@ -56,7 +56,13 @@ export function prettyJson(value: unknown) {
   }
 }
 
-export function emptyDefinition(name = '未命名工作流') {
+export function emptyDefinition(name = '未命名工作流'): WorkflowDefinition {
+  const defaults = {
+    timeoutMs: 30000,
+    retry: { maxAttempts: 1, delayMs: 0, backoff: 'fixed' },
+    onError: 'fail',
+    risk: 'low',
+  } as const
   return {
     schemaVersion: '1.0' as const,
     name,
@@ -64,8 +70,11 @@ export function emptyDefinition(name = '未命名工作流') {
     tags: [],
     category: 'general',
     favorite: false,
-    nodes: [],
-    edges: [],
+    nodes: [
+      { ...defaults, id: 'start', type: 'manual-trigger', name: '开始', position: { x: 84, y: 120 }, config: {} },
+      { ...defaults, id: 'end', type: 'end', name: '结束', position: { x: 564, y: 120 }, config: {} },
+    ],
+    edges: [{ id: 'start_end', source: 'start', target: 'end' }],
     settings: {
       maxConcurrency: 4,
       maxExecutionMs: 3_600_000,

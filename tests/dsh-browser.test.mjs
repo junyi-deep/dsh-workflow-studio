@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { access, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { createPlaywrightBrowserServices } from '../dsh/browser.js'
@@ -348,6 +349,7 @@ test('confines screenshots, uploads and downloads, including symlink traversal',
   })
   const screenshot = await execute(sidecar, 'screenshot', { value: { fullPage: true } })
   assert.ok(screenshot.path.startsWith(`${resolve(dataDirectory)}/`))
+  assert.ok(!screenshot.path.includes(screenshot.sessionId))
   assert.equal(await readFile(screenshot.path, 'utf8'), 'fake screenshot')
 
   await writeFile(join(dataDirectory, 'upload.txt'), 'safe upload')
@@ -372,9 +374,106 @@ test('confines screenshots, uploads and downloads, including symlink traversal',
     locator: { kind: 'getByRole', value: 'link', options: { name: 'Download' } },
   })
   assert.ok(download.path.startsWith(resolve(dataDirectory)))
+  assert.ok(!download.path.includes(download.sessionId))
   assert.equal(download.path.endsWith('report_final.txt'), true)
   assert.equal(download.path.includes('..'), false)
   assert.equal(await readFile(download.path, 'utf8'), 'downloaded by fake driver')
+})
+
+test('blank recording does not add navigation or close commands and can continue an existing workflow', async (t) => {
+  const driver = createFakeDriver()
+  const sidecar = createPlaywrightBrowserServices({ driver })
+  t.after(() => sidecar.close())
+  const { sessionId, initialUrl } = await sidecar.services.start({ url: '' })
+  assert.equal(initialUrl, null)
+  assert.equal(
+    driver.calls.some(({ method }) => method === 'goto'),
+    false,
+  )
+  const { recording } = await sidecar.services.stop({ sessionId })
+  assert.equal(Object.hasOwn(recording, 'initialUrl'), false)
+  const step = {
+    id: 'second',
+    timestamp: recording.startedAt,
+    operation: 'click',
+    locator: { kind: 'locator', value: '#next' },
+  }
+  const generated = await sidecar.services.generate({ recording: { ...recording, steps: [step] } })
+  assert.doesNotMatch(generated.script, /browser\.close|page\.close|page\.goto/)
+  assert.deepEqual(generated.commands, [
+    { operation: 'click', locator: step.locator, options: { recorderStepId: 'second' } },
+  ])
+})
+
+test('only fill and type may carry a sensitive value in generation or replay', async (t) => {
+  const driver = createFakeDriver()
+  const sidecar = createPlaywrightBrowserServices({ driver })
+  t.after(() => sidecar.close())
+  const startedAt = new Date().toISOString()
+  const step = {
+    id: 's1',
+    timestamp: startedAt,
+    locator: { kind: 'locator', value: '#field' },
+    sensitive: true,
+    value: 'do-not-return-this',
+  }
+  for (const operation of ['select', 'check', 'click', 'wait', 'screenshot', 'fill', 'type']) {
+    const recording = { version: '1.0', name: 'protected', startedAt, steps: [{ ...step, operation }] }
+    if (['fill', 'type'].includes(operation)) {
+      const result = await sidecar.services.generate({ recording })
+      assert.equal(result.commands[0].options.replaySensitive, true)
+      assert.doesNotMatch(JSON.stringify(result), /do-not-return-this/)
+      continue
+    }
+    const invalid = (error) => {
+      assert.equal(error.code, 'INVALID_SENSITIVE_OPERATION')
+      assert.doesNotMatch(error.message, /do-not-return-this/)
+      return true
+    }
+    await assert.rejects(sidecar.services.generate({ recording }), invalid)
+    await assert.rejects(sidecar.services.replay({ steps: recording.steps }), invalid)
+  }
+  assert.equal(driver.launches.length, 0)
+})
+
+test('CDP refuses remote hosts, redirects and debugger endpoints on another port', async (t) => {
+  const driver = createFakeDriver()
+  const sidecar = createPlaywrightBrowserServices({ driver })
+  t.after(() => sidecar.close())
+  for (const cdpEndpoint of [
+    'https://example.com:9222',
+    'http://127.0.0.1:9222/private',
+    'http://127.0.0.1:9222/?key=hidden',
+    'ws://foo:bar@127.0.0.1:9222/devtools/browser/abcd',
+    'ws://[::1]:9222/devtools/page/abcd',
+    'file:///private',
+  ])
+    await assert.rejects(sidecar.services.start({ cdpEndpoint }), { code: 'INVALID_CDP_ENDPOINT' })
+  let unexpected = 0
+  const other = createServer((_req, res) => {
+    unexpected++
+    res.end()
+  })
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve))
+  t.after(() => other.close())
+  let redirect = true
+  const server = createServer((_req, res) => {
+    const authority = '127.0.0.1:' + other.address().port
+    if (redirect) res.writeHead(302, { location: 'http://' + authority + '/json/version' })
+    res.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://' + authority + '/devtools/browser/other' }))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const host = '127.0.0.1:' + server.address().port
+  await assert.rejects(sidecar.services.start({ cdpEndpoint: 'http://' + host }), { code: 'CDP_UNAVAILABLE' })
+  await assert.rejects(sidecar.services.start({ cdpEndpoint: 'ws://' + host + '/devtools/browser/test' }), {
+    code: 'CDP_UNAVAILABLE',
+  })
+  redirect = false
+  await assert.rejects(sidecar.services.start({ cdpEndpoint: 'http://' + host }), { code: 'CDP_UNAVAILABLE' })
+  assert.equal(unexpected, 0)
+  assert.equal(driver.launches.length, 0)
+  assert.equal((await sidecar.services.status()).sessions, 0)
 })
 
 test('records actual binding events, redacts secrets, generates and stops cleanly', async (t) => {

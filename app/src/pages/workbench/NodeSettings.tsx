@@ -12,6 +12,7 @@ import { api, apiAll, jsonBody } from '@/lib/api'
 import { formatDuration, prettyJson } from '@/lib/format'
 import type { Credential, DshResource, NodeDefinition, WorkflowNode, WorkflowRecord } from '@/lib/types'
 import { categories, names, type Drawing, type Field, type Schema } from './graph'
+import { BrowserScriptSettings } from './BrowserScriptSettings'
 import { NodeIcon } from './GraphView'
 import { AdvancedEditor } from './AdvancedEditor'
 import { problem } from './editor'
@@ -361,6 +362,7 @@ function JsonField({
 
 type Update = (modify: (doc: Drawing) => Drawing, group?: string) => void
 type SettingsProps = {
+  canLeave?: boolean
   node: WorkflowNode
   definition?: NodeDefinition
   doc: Drawing
@@ -741,7 +743,11 @@ export function NodeSettings(props: SettingsProps) {
             {!definition?.available && (
               <p className="graph-error">{definition?.unavailableReason || '此节点不可用'}</p>
             )}
-            <ConfigFields {...props} />
+            {node.type === 'browser-script' ? (
+              <BrowserScriptSettings node={node} patch={patch} canLeave={props.canLeave !== false} />
+            ) : (
+              <ConfigFields {...props} />
+            )}
             <FieldRow title="说明">
               <Textarea
                 aria-label="节点说明"

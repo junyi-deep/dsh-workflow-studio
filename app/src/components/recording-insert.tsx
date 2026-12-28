@@ -3,7 +3,7 @@ import { GitBranch, Save } from 'lucide-react'
 import { useApiData } from '@/hooks/use-api'
 import { api, post } from '@/lib/api'
 import type { Credential, WorkflowRecord } from '@/lib/types'
-import { insertCommands, positions, type Generated } from '@/lib/recording'
+import { insertScript, positions, type BrowserScript, type ScriptBindings } from '@/lib/recording'
 import {
   Dialog,
   DialogContent,
@@ -19,7 +19,7 @@ export function RecordingInsert({
   close,
   saved,
 }: {
-  data: Generated
+  data: BrowserScript
   close: () => void
   saved: (record: WorkflowRecord) => void
 }) {
@@ -40,12 +40,13 @@ export function RecordingInsert({
     setBusy(true)
     setError('')
     try {
-      const commands = data.commands.map((command) => {
-        if (!command.options?.replaySensitive) return command
-        const [credentialId, credentialField] = JSON.parse(bindings[command.options.recorderStepId!])
-        return { ...command, credentialId, credentialField }
-      })
-      const definition = insertCommands(workflow.definition, commands, location.key)
+      const fields: ScriptBindings = {}
+      for (const command of sensitive) {
+        const step = command.options!.recorderStepId!
+        const [credentialId, credentialField] = JSON.parse(bindings[step])
+        fields[step] = { credentialId, credentialField }
+      }
+      const definition = insertScript(workflow.definition, data, fields, location.key)
       const checked = await post<{ valid: boolean; errors: { message: string }[] }>('/workflows/validate', {
         definition,
       })
@@ -68,8 +69,10 @@ export function RecordingInsert({
     >
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>插入浏览器步骤</DialogTitle>
-          <DialogDescription>选择一条连线，在两端节点之间插入录制序列。原版本和其他分支将保留。</DialogDescription>
+          <DialogTitle>插入浏览器脚本</DialogTitle>
+          <DialogDescription>
+            将「{data.name}」v{data.version} 作为单个脚本节点插入。保留其他分支和原工作流版本。
+          </DialogDescription>
         </DialogHeader>
         <label className="field">
           目标工作流
@@ -145,8 +148,8 @@ export function RecordingInsert({
         {workflow && location && (
           <section aria-label="版本变更预览" className="rounded-xl border bg-muted p-4 text-sm">
             <div className="flex items-center gap-2 font-medium">
-              <GitBranch aria-hidden className="size-4" />v{workflow.version} → v{workflow.version + 1} · 新增{' '}
-              {data.commands.length} 个浏览器节点
+              <GitBranch aria-hidden className="size-4" />v{workflow.version} → v{workflow.version + 1} · 新增 1
+              个浏览器脚本节点，共 {data.commands.length} 步
             </div>
             <p className="mt-2 break-words">{location.title}</p>
             {location.detail && <code className="break-all">保留条件 {location.detail}</code>}

@@ -1,1 +1,0 @@
-import{j as t,B as n}from"./index-4vo5_Dsr.js";import{L as m}from"./loader-circle-9zxb8kY3.js";function p({tooltip:r,label:i,loading:a=!1,children:s,disabled:e,...o}){return t.jsx(n,{...o,disabled:e||a,"data-tip":r,"aria-label":i,"aria-busy":a||void 0,children:a?t.jsx(m,{className:"animate-spin","aria-hidden":!0}):s})}export{p as A};

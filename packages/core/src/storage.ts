@@ -14,6 +14,8 @@ import {
   type WorkflowRun,
 } from '@dsh-workflow/shared'
 import { collectSecrets, CredentialCipher, redactSensitive } from './credentials.js'
+import type { BrowserCommand } from './adapters.js'
+import type { BrowserRecording } from './browser.js'
 import type { RunOptions } from './types.js'
 import { WorkflowError } from './errors.js'
 
@@ -27,6 +29,16 @@ export interface WorkflowVersion {
   version: number
   definition: WorkflowDefinition
   createdAt: string
+}
+
+export interface BrowserScript {
+  id: string
+  version: number
+  name: string
+  recording: BrowserRecording
+  commands: BrowserCommand[]
+  createdAt: string
+  updatedAt: string
 }
 
 export interface StorageOptions {
@@ -120,6 +132,16 @@ const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
     name: 'execution-signal-values',
     sql: 'ALTER TABLE execution_artifacts ADD COLUMN data_private TEXT;',
   },
+  {
+    version: 4,
+    name: 'versioned-browser-scripts',
+    sql: `CREATE TABLE browser_scripts (
+      id TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL,
+      recording_json TEXT NOT NULL, commands_json TEXT NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY(id, version)
+    )`,
+  },
 ]
 
 export class Storage {
@@ -164,6 +186,72 @@ export class Storage {
         throw error
       }
     }
+  }
+
+  // Workflow versions refer to immutable script revisions, including during retries.
+  getBrowserScript(id: string, version?: number): BrowserScript | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM browser_scripts WHERE id = ? AND (? IS NULL OR version = ?) ORDER BY version DESC LIMIT 1',
+      )
+      .get(id, version ?? null, version ?? null)
+    return row ? this.browserScript(row) : null
+  }
+
+  // The chooser only needs names and pins. Keep recorded input and large step
+  // arrays off the wire until a specific revision is requested.
+  listBrowserScripts(): Pick<BrowserScript, 'id' | 'version' | 'name'>[] {
+    return this.db
+      .prepare(
+        `SELECT s.id,s.version,s.name FROM browser_scripts s
+      JOIN (SELECT id, MAX(version) AS version FROM browser_scripts GROUP BY id) current USING(id, version)
+      ORDER BY s.updated_at DESC, s.id`,
+      )
+      .all()
+      .map((row) => ({ id: String(row.id), version: Number(row.version), name: String(row.name) }))
+  }
+
+  private browserScript(row: Record<string, unknown>): BrowserScript {
+    return {
+      id: String(row.id),
+      version: Number(row.version),
+      name: String(row.name),
+      recording: parseJson(row.recording_json) as BrowserRecording,
+      commands: parseJson(row.commands_json) as BrowserCommand[],
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    }
+  }
+
+  saveBrowserScript(
+    recording: BrowserRecording,
+    commands: BrowserCommand[],
+    target?: { id: string; expectedVersion: number },
+  ): BrowserScript {
+    return this.transaction(() => {
+      const previous = target ? this.getBrowserScript(target.id) : null
+      if (target && !previous) throw new WorkflowError('未找到浏览器脚本。', 'SCRIPT_NOT_FOUND')
+      if (target && previous?.version !== target.expectedVersion)
+        throw new WorkflowError('该脚本已更新，请重新打开最新版本或另存为副本。', 'SCRIPT_CONFLICT')
+      const id = previous?.id ?? randomUUID()
+      const version = (previous?.version ?? 0) + 1
+      const timestamp = now()
+      this.db
+        .prepare(
+          `INSERT INTO browser_scripts
+        (id,version,name,recording_json,commands_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
+        )
+        .run(
+          id,
+          version,
+          recording.name,
+          json(recording),
+          json(commands),
+          previous?.createdAt ?? timestamp,
+          timestamp,
+        )
+      return this.getBrowserScript(id, version)!
+    })
   }
 
   close(): void {

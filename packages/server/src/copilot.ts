@@ -3,7 +3,7 @@ import { compileActions } from './copilot-actions.js'
 import { responseSignal } from './cancellation.js'
 import { randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { workflowDefinitionSchema, type WorkflowDefinition } from '@dsh-workflow/shared'
+import { workflowDefinitionSchema, workflowNodeSchema, type WorkflowDefinition } from '@dsh-workflow/shared'
 import { StudioError, unavailable } from './errors.js'
 import { applyJsonPatch, createJsonDiff, type JsonPatchOperation } from './json-patch.js'
 import {
@@ -16,6 +16,55 @@ import {
 } from './schemas.js'
 import type { CopilotDebugInput, StudioServices, StudioServerOptions } from './types.js'
 import { invalidAdapterResponse, parseInput } from './validation.js'
+
+// Add boundaries before generating the diff and token. Never guess which arm
+// of a branching node to connect or rewrite an existing workflow's topology.
+function completeNewWorkflow(definition: WorkflowDefinition) {
+  const { nodes, edges } = definition
+  const ids = new Set([...nodes, ...edges].map((item) => item.id))
+  function allocate(base: string) {
+    let key = base
+    for (let i = 1; ids.has(key); i++) key = base + '_' + i
+    ids.add(key)
+    return key
+  }
+  const incoming = new Set(edges.filter((e) => e.targetHandle !== 'next').map((e) => e.target))
+  const roots = nodes.filter((n) => !incoming.has(n.id))
+  if (!nodes.some((n) => n.type.endsWith('-trigger')) && (roots.length === 1 || !nodes.length)) {
+    const root = roots[0]
+    const id = allocate('start')
+    nodes.unshift(
+      workflowNodeSchema.parse({
+        id,
+        type: 'manual-trigger',
+        name: '开始',
+        position: { x: root ? root.position.x - 288 : 84, y: root?.position.y ?? 120 },
+      }),
+    )
+    if (root) edges.push({ id: allocate('entry_link'), source: id, target: root.id })
+  }
+  const outgoing = new Set(edges.map((e) => e.source))
+  const tails = nodes.filter((n) => !outgoing.has(n.id))
+  const tail = tails[0]
+  if (
+    !nodes.some((n) => n.type === 'end') &&
+    tails.length === 1 &&
+    tail.onError !== 'error-branch' &&
+    !['if', 'switch', 'loop', 'while', 'for', 'human-approval', 'ai-decision'].includes(tail.type)
+  ) {
+    const id = allocate('end')
+    nodes.push(
+      workflowNodeSchema.parse({
+        id,
+        type: 'end',
+        name: '结束',
+        position: { x: tail.position.x + 288, y: tail.position.y },
+      }),
+    )
+    edges.push({ id: allocate('exit_link'), source: tail.id, target: id })
+  }
+  return workflowDefinitionSchema.parse(definition)
+}
 
 interface ProposalTarget {
   workflowId: string
@@ -93,6 +142,7 @@ export function registerCopilotRoutes(
     target?: ProposalTarget,
     structured?: ReturnType<typeof compileActions>,
   ) {
+    if (!before && !structured?.readOnly && services.preflight) definition = completeNewWorkflow(definition)
     const checked = await services.preflight?.(definition)
     if (checked) {
       const blockers = [
@@ -111,7 +161,8 @@ export function registerCopilotRoutes(
     }
     if (structured?.readOnly) return { ...review, diff: [] }
     const now = Date.now()
-    for (const [token, pending] of proposals) if (pending.expiresAt <= now && !pending.applying) proposals.delete(token)
+    for (const [token, pending] of proposals)
+      if (pending.expiresAt <= now && !pending.applying) proposals.delete(token)
     if (proposals.size >= 100) {
       const oldest = [...proposals].find(([, item]) => !item.applying)
       if (!oldest) throw new StudioError(429, 'COPILOT_BUSY', '请稍后再试。')
@@ -163,7 +214,12 @@ export function registerCopilotRoutes(
       return await actionProposal(input.output, input.workflow, input.workflow ? 'modify' : 'generate', target)
     } catch (error) {
       if (error instanceof StudioError && error.code === 'INVALID_ADAPTER_RESPONSE')
-        throw new StudioError(400, 'VALIDATION_ERROR', '会话返回的操作未通过校验，请检查 JSON 和工作流配置。', error.details)
+        throw new StudioError(
+          400,
+          'VALIDATION_ERROR',
+          '会话返回的操作未通过校验，请检查 JSON 和工作流配置。',
+          error.details,
+        )
       throw error
     }
   })
@@ -184,7 +240,7 @@ export function registerCopilotRoutes(
   app.post('/api/copilot/generate', async (request, reply) => {
     const signal = responseSignal(reply)
     const input = parseInput(copilotGenerateSchema, request.body)
-    const nodes = await services.nodes()
+    const nodes = (await services.nodes()).filter((n) => n.category !== 'browser' || n.type === 'browser-script')
     const output = await generated(
       () => copilot().generate({ ...(redactSensitive(input) as typeof input), nodes, signal }),
       signal,
@@ -203,7 +259,7 @@ export function registerCopilotRoutes(
     const signal = responseSignal(reply)
     const input = parseInput(copilotModifySchema, request.body)
     const target = await checkedTarget(input)
-    const nodes = await services.nodes()
+    const nodes = (await services.nodes()).filter((n) => n.category !== 'browser' || n.type === 'browser-script')
     const output = await generated(
       () => copilot().modify({ ...(redactSensitive(input) as typeof input), nodes, signal }),
       signal,

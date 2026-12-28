@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronDown, RotateCcw, Send, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { actions, type Operation } from '@/lib/recording'
+import { Check, ChevronDown, Copy, RotateCcw, Send, X } from 'lucide-react'
 import { ActionButton } from '@/components/action-button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -11,7 +13,7 @@ import { problem } from './editor'
 import { Choice } from './NodeSettings'
 import { NodeIcon } from './GraphView'
 
-function Screenshot({ node }: { node: NodeRun }) {
+function Screenshot({ node, step }: { node: NodeRun; step?: number }) {
   const [src, setSrc] = useState('')
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -22,7 +24,8 @@ function Screenshot({ node }: { node: NodeRun }) {
       encodeURIComponent(node.runId) +
       '/nodes/' +
       encodeURIComponent(node.id) +
-      '/screenshot'
+      '/screenshot' +
+      (step ? '?step=' + step : '')
     let blobUrl = ''
     void authFetch(url, { signal: controller.signal })
       .then(async (response) => {
@@ -39,7 +42,7 @@ function Screenshot({ node }: { node: NodeRun }) {
       controller.abort()
       if (blobUrl) URL.revokeObjectURL(blobUrl)
     }
-  }, [node.runId, node.id])
+  }, [node.runId, node.id, step])
   if (error) return <p className="graph-error">截图不可用或已超出安全预览限制。</p>
   if (!src) return <p className="text-xs">读取截图…</p>
   return (
@@ -168,17 +171,85 @@ function Fold({ title, value }: { title: string; value: unknown }) {
   )
 }
 
+function DataBlock({ title, value }: { title: string; value: unknown }) {
+  const json = prettyJson(value)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(json)
+      toast.success('已复制' + title)
+    } catch {
+      toast.error('剪贴板不可用，请选中文本手动复制。')
+    }
+  }
+  return (
+    <section>
+      <div className="mb-1 flex items-center justify-between">
+        <h4 className="text-xs font-semibold">{title}</h4>
+        <ActionButton
+          size="icon-sm"
+          variant="ghost"
+          tooltip={'复制' + title + ' JSON'}
+          label={'复制' + title}
+          onClick={() => void copy()}
+        >
+          <Copy aria-hidden />
+        </ActionButton>
+      </div>
+      <pre className="graph-output pretty-scroll max-h-72" tabIndex={0} aria-label={title + '数据'}>
+        {json}
+      </pre>
+    </section>
+  )
+}
+
+type StepResult = { index: number; operation: string; durationMs: number; output: unknown }
+function BrowserStepResults({ node, steps }: { node: NodeRun; steps: StepResult[] }) {
+  const [expanded, expand] = useState<number>()
+  return (
+    <section className="space-y-2">
+      <h4 className="text-xs font-semibold">脚本步骤 · {steps.length}</h4>
+      <div className="pretty-scroll max-h-80 divide-y overflow-y-auto rounded-lg border">
+        {steps.map((step) => {
+          const open = expanded === step.index
+          const name = actions[step.operation as Operation] || step.operation
+          const label = '第 ' + step.index + ' 步 · ' + name
+          return (
+            <div key={step.index}>
+              <ActionButton
+                size="sm"
+                variant="ghost"
+                aria-expanded={open}
+                className="w-full justify-start rounded-none text-xs"
+                label={label}
+                tooltip={(open ? '收起' : '查看') + '这一步的结果'}
+                onClick={() => expand(open ? undefined : step.index)}
+              >
+                <Check aria-hidden className="text-primary" />
+                <span className="truncate">{label}</span>
+                <span className="ml-auto text-muted-foreground tabular-nums">
+                  {formatDuration(step.durationMs)}
+                </span>
+                <ChevronDown aria-hidden className={open ? 'rotate-180' : ''} />
+              </ActionButton>
+              {open && (
+                <div className="space-y-2 px-2 pb-2">
+                  {step.operation === 'screenshot' && <Screenshot node={node} step={step.index} />}
+                  <pre className="graph-output">{prettyJson(step.output)}</pre>
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 export function DataPair({ input, output }: { input: unknown; output: unknown }) {
   return (
     <>
-      <section>
-        <h4 className="mb-2 text-xs font-semibold">输入</h4>
-        <pre className="graph-output">{prettyJson(input)}</pre>
-      </section>
-      <section>
-        <h4 className="mb-2 text-xs font-semibold">输出</h4>
-        <pre className="graph-output">{prettyJson(output)}</pre>
-      </section>
+      <DataBlock title="输入" value={input} />
+      <DataBlock title="输出" value={output} />
     </>
   )
 }
@@ -259,6 +330,9 @@ export function NodeDetails({
         </section>
       )}
       {screenshot && <Screenshot node={node} />}
+      {node.nodeType === 'browser-script' && Array.isArray(output?.steps) && (
+        <BrowserStepResults node={node} steps={output.steps} />
+      )}
       <DataPair input={node.input} output={node.output} />
     </div>
   )

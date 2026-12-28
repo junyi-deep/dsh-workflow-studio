@@ -32,35 +32,16 @@ await verifyUi(
     const shot = (name) => page.screenshot({ path: `${out}${name}.png` })
     const workflowName = `UI 验收 ${Date.now()}`
 
-    async function connect(sourceText, targetText) {
-      const source = page.locator('.react-flow__node').filter({ hasText: sourceText })
-      const target = page.locator('.react-flow__node').filter({ hasText: targetText })
-      const from = await source.locator('.react-flow__handle-right').first().boundingBox()
-      const to = await target.locator('.react-flow__handle-left').first().boundingBox()
-      assert.ok(from && to, `Cannot connect ${sourceText} to ${targetText}`)
-      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
-      await page.mouse.down()
-      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 16 })
-      await page.mouse.up()
-      await page.waitForTimeout(150)
-      console.log(
-        `Connected ${sourceText} -> ${targetText}; edges=${await page.locator('.react-flow__edge').count()}`,
-      )
-    }
-
     try {
       await page.goto(`${origin}/`)
       await page.getByRole('heading',{ name:'工作区概览',exact:true }).waitFor()
       await shot('01-dashboard')
 
       await page.goto(`${origin}/designer/new`)
-      await page.getByRole('button', { name: /Manual Trigger trigger/ }).click()
+      await page.locator('.react-flow__edge').waitFor()
+      assert.equal(await page.locator('.react-flow__node').count(), 2)
       await page.getByRole('button', { name: /Template data/ }).click()
-      await page.getByRole('button', { name: /End control/ }).click()
-      await page.getByRole('button', { name: '自动布局' }).click()
-      await page.waitForTimeout(300)
-      await connect('manual-trigger', 'template')
-      await connect('template', 'end')
+      await page.locator('.react-flow__node').filter({hasText: 'template'}).waitFor()
       await page.getByRole('button', { name: '自动布局' }).click()
       await page.waitForTimeout(300)
       assert.equal(await page.locator('.react-flow__edge').count(), 2)

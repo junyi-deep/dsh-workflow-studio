@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { ReactFlow, ReactFlowProvider, type Edge } from '@xyflow/react'
+import { ReactFlow, ReactFlowProvider, useReactFlow, type Edge } from '@xyflow/react'
 import {
   ArrowLeft,
   Bot,
   CirclePause,
   CirclePlay,
+  Crosshair,
   Download,
   FileText,
   Pencil,
@@ -43,6 +44,7 @@ type Control = 'pause' | 'resume' | 'cancel' | 'retry' | 'retry-from'
 type Insight = { explanation: string; suggestions: string[] }
 function Inspector({ id }: { id: string }) {
   const navigate = useNavigate()
+  const flow = useReactFlow<GraphNode, Edge>()
   const { run, version, logs, error, refresh } = useExecution(id)
   const catalog = useApiData<NodeDefinition[]>(() => api('/nodes'))
   const [selectedId, setSelectedId] = useState('')
@@ -153,6 +155,17 @@ function Inspector({ id }: { id: string }) {
     )
   const selectedNode = version.definition.nodes.find((n) => n.id === selected?.nodeId)
   const waiting = run.nodes.find((n) => n.state === 'WAITING')
+  const failure = run.nodes.find((n) => n.state === 'FAILED')
+  function focusRecord(record: NodeRun) {
+    setSelectedId(record.id)
+    setTab('nodes')
+    void flow.fitView({
+      nodes: [{ id: record.nodeId }],
+      padding: 0.25,
+      maxZoom: 1.1,
+      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240,
+    })
+  }
   const list: [string, string][] = run.nodes.map((n) => {
     const def = version.definition.nodes.find((item) => item.id === n.nodeId)
     return [n.id, `${def?.name || n.nodeId} · 迭代 ${n.iteration} · ${stateLabels[n.state]}`]
@@ -290,22 +303,28 @@ function Inspector({ id }: { id: string }) {
         </span>
         <span className="ml-auto truncate font-mono">{id}</span>
       </div>
-      {run.error && (
-        <div className="graph-notice max-h-24 overflow-auto break-all" role="alert">
-          {run.error}
+      {(run.error || (failure && run.state === 'FAILED')) && (
+        <div className="graph-notice" role="alert">
+          <span className="min-w-0 max-h-24 overflow-auto break-all">{run.error || failure?.error}</span>
+          {failure && (
+            <ActionButton
+              className="shrink-0"
+              variant="outline"
+              size="sm"
+              label="定位失败节点"
+              tooltip="居中查看失败节点、错误和尝试记录"
+              onClick={() => focusRecord(failure)}
+            >
+              <Crosshair aria-hidden />
+              定位失败节点
+            </ActionButton>
+          )}
         </div>
       )}
       {run.state === 'WAITING' && waiting && (
         <div className="graph-notice">
           等待{waiting.nodeType === 'human-approval' ? '人工审批' : '外部信号'} · {waiting.nodeId}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setSelectedId(waiting.id)
-              setTab('nodes')
-            }}
-          >
+          <Button size="sm" variant="outline" onClick={() => focusRecord(waiting)}>
             前往处理
           </Button>
         </div>
@@ -347,7 +366,15 @@ function Inspector({ id }: { id: string }) {
             <TabsContent value="nodes" className="execution-tab pretty-scroll">
               {selected ? (
                 <>
-                  <Choice title="选择节点运行" options={list} value={selected.id} set={setSelectedId} />
+                  <Choice
+                    title="选择节点运行"
+                    options={list}
+                    value={selected.id}
+                    set={(id) => {
+                      const record = run.nodes.find((n) => n.id === id)
+                      if (record) focusRecord(record)
+                    }}
+                  />
                   <NodeDetails
                     key={selected.id}
                     node={selected}

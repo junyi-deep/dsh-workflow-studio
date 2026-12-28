@@ -10,6 +10,7 @@ export type GraphNode = Node<
     record?: NodeRun
     inspect?: boolean
     invalid?: boolean
+    legacyEndOutput?: boolean
   },
   'workflow'
 >
@@ -82,6 +83,7 @@ export const names: Record<string, string> = {
   agent: '智能体',
   skill: '调用技能',
   browser: '浏览器操作',
+  'browser-script': '浏览器脚本',
   'code-javascript': 'JavaScript 脚本',
   'code-typescript': 'TypeScript 脚本',
   'code-python': 'Python 脚本',
@@ -107,6 +109,28 @@ export const names: Record<string, string> = {
     }).map(([key, value]) => ['browser-' + key, value]),
   ),
 }
+
+// Keep one entry and exit stable. Workflows with several triggers or branch
+// endings can still remove their additional endpoints independently.
+export function boundaryIds(nodes: GraphNode[]) {
+  const entries = nodes.filter((n) => n.data.node.type.endsWith('-trigger'))
+  const exits = nodes.filter((n) => n.data.node.type === 'end')
+  const start = entries.find((n) => n.id === 'start') ?? entries[0]
+  const end = exits.find((n) => n.id === 'end') ?? exits[0]
+  return new Set([start?.id, end?.id].filter((id) => id !== undefined))
+}
+
+export const portTitles: Record<string, string> = {
+  true: '是',
+  false: '否',
+  loop: '循环',
+  done: '完成',
+  approved: '通过',
+  rejected: '拒绝',
+  error: '错误',
+  default: '默认',
+}
+
 export function ports(node: WorkflowNode) {
   let outputs = ['default']
   if (node.type === 'if') outputs = ['true', 'false']
@@ -125,6 +149,7 @@ export function checkConnection(link: Connection, nodes: GraphNode[], catalog: N
   const right = nodes.find((n) => n.id === link.target)?.data.node
   if (!left || !right) return '请选择连线两端的节点'
   if (left.id === right.id) return '不能将节点连接到自身'
+  if (left.type === 'end') return '结束节点不能再连接下游节点'
   const from = catalog.find((n) => n.type === left.type)
   const to = catalog.find((n) => n.type === right.type)
   if (!from || !to) return '尚未加载节点定义'
@@ -181,6 +206,7 @@ export function cardSize(node: WorkflowNode) {
 }
 export function drawing(definition: Definition, fields: Record<string, string> = {}): Drawing {
   const { nodes, edges, ...meta } = definition
+  const sources = new Set(edges.map((edge) => edge.source))
   return {
     meta,
     fields,
@@ -189,7 +215,7 @@ export function drawing(definition: Definition, fields: Record<string, string> =
       type: 'workflow',
       position: node.position,
       measured: cardSize(node),
-      data: { node },
+      data: { node, legacyEndOutput: node.type === 'end' && sources.has(node.id) },
     })),
     edges: edges.map(toEdge),
   }

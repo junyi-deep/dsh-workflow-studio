@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import {
   createDefaultRegistry,
   normalizeNodeType,
+  scriptBinding,
   Storage,
   validateWorkflow,
   WorkflowEngine,
@@ -14,7 +15,10 @@ import { StudioError } from './errors.js'
 import { nextCronDate } from './schedules.js'
 
 function issue(item: ValidationIssue) {
-  return { ...item, path: item.nodeId ? 'nodes.' + item.nodeId : item.edgeId ? 'edges.' + item.edgeId : 'definition' }
+  return {
+    ...item,
+    path: item.nodeId ? 'nodes.' + item.nodeId : item.edgeId ? 'edges.' + item.edgeId : 'definition',
+  }
 }
 
 export function risks(definition: WorkflowDefinition, registry: Registry): string[] {
@@ -51,14 +55,47 @@ export function preflight(
       reject('CREDENTIAL_NOT_FOUND', '引用的凭据不存在，请重新选择。')
     if (type === 'subworkflow' && !storage.getWorkflow(String(node.config.workflowId)))
       reject('WORKFLOW_NOT_FOUND', '引用的子工作流不存在。')
+    if (type === 'browser-script') {
+      const { scriptId, scriptVersion, pageGroup } = node.config
+      const script =
+        typeof scriptId === 'string' && typeof scriptVersion === 'number' && Number.isSafeInteger(scriptVersion)
+          ? storage.getBrowserScript(scriptId, scriptVersion)
+          : null
+      if (!script && scriptId && scriptVersion)
+        reject('SCRIPT_NOT_FOUND', '浏览器脚本版本不存在，请重新选择脚本。')
+      if (pageGroup && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(String(pageGroup)))
+        reject('INVALID_BROWSER_SESSION', '会话名请使用字母、数字、下划线、点或短横线，且以字母或数字开头。')
+      for (const [i, command] of (script?.commands ?? []).entries()) {
+        if (command.operation === 'evaluate' && !registry.get('browser-evaluate').definition.available)
+          warnings.push(
+            issue({ nodeId: node.id, code: 'NODE_UNAVAILABLE', message: '当前浏览器未授权执行页面脚本。' }),
+          )
+        if (command.options?.replaySensitive || command.value === '[REDACTED]') {
+          const binding = scriptBinding(node.config, command)
+          if (!binding || !storage.getCredential(binding.credentialId)?.fields.includes(binding.credentialField))
+            warnings.push(
+              issue({
+                nodeId: node.id,
+                code: 'MISSING_SECURE_INPUT',
+                message: node.name + ' 第 ' + (i + 1) + ' 步需要有效的凭据字段。',
+              }),
+            )
+        }
+      }
+    }
     if (type === 'schedule-trigger') {
       try {
-        nextCronDate(String(node.config.cron), new Date(), String(node.config.timezone ?? definition.settings.timezone))
+        nextCronDate(
+          String(node.config.cron),
+          new Date(),
+          String(node.config.timezone ?? definition.settings.timezone),
+        )
       } catch {
         reject('INVALID_SCHEDULE', 'Cron 表达式或时区无效。')
       }
     }
-    if (type === 'event-trigger' && !String(node.config.event ?? '').trim()) reject('INVALID_EVENT', '请输入事件名称。')
+    if (type === 'event-trigger' && !String(node.config.event ?? '').trim())
+      reject('INVALID_EVENT', '请输入事件名称。')
     if (type === 'interval-trigger') {
       const interval = Number(node.config.intervalMs ?? node.config.ms ?? 60_000)
       if (!Number.isFinite(interval) || interval < 1000 || interval > 86_400_000)
@@ -69,7 +106,9 @@ export function preflight(
       node.config.operation === 'evaluate' &&
       !registry.get('browser-evaluate').definition.available
     ) {
-      warnings.push(issue({ nodeId: node.id, code: 'NODE_UNAVAILABLE', message: '当前浏览器未授权执行页面脚本。' }))
+      warnings.push(
+        issue({ nodeId: node.id, code: 'NODE_UNAVAILABLE', message: '当前浏览器未授权执行页面脚本。' }),
+      )
     }
     if (type.startsWith('browser') && node.config.value === '[REDACTED]' && !credential) {
       warnings.push(
@@ -79,7 +118,8 @@ export function preflight(
     const next = definition.edges
       .filter((edge) => edge.source === node.id)
       .map(
-        (edge) => (edge.sourceHandle && edge.sourceHandle !== 'default' ? edge.sourceHandle + ' → ' : '') + edge.target,
+        (edge) =>
+          (edge.sourceHandle && edge.sourceHandle !== 'default' ? edge.sourceHandle + ' → ' : '') + edge.target,
       )
     plan.push(node.id + ' · ' + node.name + (next.length ? ' → ' + next.join('，') : ''))
   }
@@ -167,7 +207,8 @@ export async function testNode(
   try {
     if (node.config.credentialId) {
       const credential = storage.getCredential(String(node.config.credentialId), true)
-      if (credential && 'values' in credential) temporary.saveCredential({ ...credential, fields: credential.values })
+      if (credential && 'values' in credential)
+        temporary.saveCredential({ ...credential, fields: credential.values })
     }
     const workflow = engine.saveWorkflow(definition)
     const run = engine.startRun(workflow.id, input)

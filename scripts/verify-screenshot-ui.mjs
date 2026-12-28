@@ -72,6 +72,9 @@ await verifyUi(async ({ origin }) => {
     await page.waitForTimeout(250)
     const source = page.locator('.react-flow__node').filter({ hasText: 'file-read' })
     const target = page.locator('.react-flow__node').filter({ hasText: 'map' })
+    const edgeIds = () => page.locator('.react-flow__edge').evaluateAll(edges => edges.map(e => e.dataset.id).sort())
+    const before = await edgeIds()
+    assert.equal(before.length, 2, 'File Read is inserted between the protected start and end nodes')
     const from = await source.locator('.react-flow__handle-right').first().boundingBox()
     const to = await target.locator('.react-flow__handle-left').first().boundingBox()
     assert.ok(from && to)
@@ -80,7 +83,7 @@ await verifyUi(async ({ origin }) => {
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
     await page.mouse.up()
     await page.getByText(/端口类型不兼容：File Read 输出 string，Map 需要 array/).waitFor()
-    assert.equal(await page.locator('.react-flow__edge').count(), 0)
+    assert.deepEqual(await edgeIds(), before, 'Incompatible port drag must preserve the existing edges')
 
     assert.deepEqual(errors, [])
     assert.deepEqual(failed, [])

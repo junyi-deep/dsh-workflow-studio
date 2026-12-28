@@ -1,252 +1,306 @@
-.recorder {
+.recorder.graph-workspace {
+  min-height: 530px;
+  background: var(--yi-panel);
+}
+.recorder .graph-document {
+  min-width: min(100%, 330px);
+}
+.recorder .rec-library {
+  width: clamp(112px, 17cqw, 210px);
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  background: var(--yi-rail);
+}
+.recorder .graph-name {
+  font-size: 14px;
+}
+.rec-controls,
+.rec-footer,
+.rec-body,
+.rec-inspector > header,
+.rec-step-tools,
+.rec-append,
+.rec-state {
   display: flex;
-  flex-direction: column;
-  gap: 20px;
+  align-items: center;
+}
+.rec-controls {
+  padding: 10px 16px;
+  gap: 8px;
+  border-bottom: var(--line);
+  flex-wrap: wrap;
+}
+.rec-controls :is(input, select) {
+  font-size: 13px;
+  height: 34px;
+}
+.rec-controls select {
+  padding: 0 8px;
+}
+.rec-controls .rec-cdp {
+  flex: 1 1 230px;
   min-width: 0;
 }
-.recorder .page-heading {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
+.rec-url {
+  position: relative;
+  flex: 2 1 260px;
+  min-width: 0;
 }
-.recorder .toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.recorder-status,
-.recorder-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
+.rec-url svg {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
   color: var(--yi-muted);
+  width: 16px;
+  height: 16px;
 }
-.recorder-status i {
-  width: 7px;
+.rec-url input {
+  padding-left: 34px;
+}
+.recorder .rec-dot {
+  fill: var(--yi-danger);
+  stroke: none;
+}
+.rec-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+  overflow: hidden;
+}
+.rec-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.rec-append {
+  gap: 12px;
+  color: var(--yi-muted);
+  font-size: 12px;
+}
+.rec-stage .rec-node {
+  width: 192px;
+  height: 72px;
+  padding: 12px 13px;
+  cursor: grab;
+}
+.rec-node .graph-card-title {
+  padding-right: 22px;
+}
+.rec-node .graph-card-caption {
+  max-width: 120px;
+}
+.rec-node[data-boundary='true'] {
+  cursor: default;
+  border-radius: 36px;
+  padding-left: 20px;
+}
+.rec-node[data-boundary='true'] .graph-icon {
+  border-radius: 50%;
+  color: var(--yi-ink);
+  background: var(--yi-rail);
+}
+.rec-node .graph-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.rec-index {
+  position: absolute;
+  right: 12px;
+  top: 14px;
+  font-size: 11px;
+  color: var(--yi-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rec-edge-menu {
+  position: absolute;
+  pointer-events: all;
+}
+.recorder [data-slot='button'].rec-insert {
+  border-radius: 50%;
+  padding: 0;
+}
+.rec-stage .rec-zoom {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  min-width: 44px;
+}
+.rec-add-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  width: min(270px, calc(100vw - 20px));
+}
+.rec-add-menu [data-slot='dropdown-menu-item'] {
+  font-size: 13px;
+  min-height: 36px;
+}
+.rec-footer {
+  border-top: var(--line);
+  font-size: 12px;
+  gap: 6px;
+  padding: 3px 14px;
+  color: var(--yi-muted);
+  white-space: nowrap;
+}
+.rec-state {
+  gap: 7px;
+  color: var(--yi-ink);
+}
+.rec-state::before {
+  content: '';
   height: 7px;
+  width: 7px;
   border-radius: 50%;
   background: var(--yi-muted);
 }
-.recorder-status i[data-ok='true'] {
-  background: var(--yi-success);
+.rec-state[data-ok='true']::before {
+  background: var(--graph-accent);
 }
-.recorder-control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 14px;
-  padding: 18px 20px;
+.rec-state[data-live='true']::before {
+  background: var(--yi-danger);
+  box-shadow: 0 0 0 4px var(--yi-danger-soft);
 }
-.recorder .field,
-.recorder-control .field {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
-}
-.recorder-control .field {
-  min-width: min(260px, 100%);
-}
-.recorder-meta {
-  flex-basis: 100%;
-  gap: 6px 18px;
-}
-.recorder-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 18px;
-  min-width: 0;
-}
-.recorder-column {
-  min-width: 0;
+.rec-hint {
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rec-inspector {
+  width: clamp(292px, 28cqw, 360px);
+  border-left: var(--line);
   display: flex;
   flex-direction: column;
-  min-height: 380px;
+  background: var(--yi-panel);
+  font-size: 13px;
 }
-.recorder-column > header,
-.recorder-column > footer {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
+.rec-inspector > header {
+  padding: 8px 12px 8px 16px;
   justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--yi-line);
-}
-.recorder-column > footer {
-  margin-top: 12px;
-  border: 0;
-  border-top: 1px solid var(--yi-line);
-  justify-content: flex-end;
-}
-.recorder-column h2 {
-  display: flex;
   gap: 8px;
-  align-items: center;
-  font-size: 15px;
+  border-bottom: var(--line);
+}
+.rec-inspector h2 {
+  font-size: 14px;
   font-weight: 600;
 }
-.recorder-count,
-.recorder-number {
-  display: inline-grid;
-  place-items: center;
-  min-width: 22px;
-  padding: 2px 5px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 550;
-  line-height: 18px;
-  color: var(--yi-muted);
-  background: var(--yi-rail);
-}
-.recorder-column h3 {
-  font-size: 15px;
-  font-weight: 550;
-}
-.recorder-blank {
-  flex: 1;
+.rec-inspector fieldset {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  text-align: center;
-  padding: 30px;
-}
-.recorder-blank > svg {
-  width: 44px;
-  height: 44px;
-  padding: 11px;
-  margin-bottom: 6px;
-  border-radius: 13px;
-  background: var(--yi-success-soft);
-  color: var(--yi-success);
-}
-.recorder-blank > p {
-  max-width: 280px;
-  color: var(--yi-muted);
-  font-size: 13px;
-  line-height: 1.7;
-}
-.recorder-step-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.recorder-step-title code {
-  color: var(--yi-muted);
-  font-size: 11px;
-}
-.recorder-steps {
-  max-height: clamp(380px, 55dvh, 820px);
-  overflow: auto;
-}
-.recorder-steps article {
-  padding: 14px 16px;
-  display: grid;
-  gap: 10px;
-  font-size: 13px;
+  padding: 12px 16px 20px;
+  gap: 16px;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  overflow-y: auto;
 }
-.recorder-steps article + article {
-  border-top: 1px solid var(--yi-line);
-}
-.recorder-steps article .field {
-  font-size: 12px;
-  color: var(--yi-muted);
-}
-.recorder-steps input,
-.recorder-steps textarea {
-  min-width: 0;
-  font-family: ui-monospace, monospace;
-  font-size: 12px;
-  color: var(--yi-ink);
-}
-.recorder-steps details,
-.recorder-steps article p {
-  color: var(--yi-muted);
-  font-size: 12px;
-}
-.recorder-steps summary {
-  cursor: pointer;
-}
-.recorder-tabs {
-  display: flex;
-  gap: 3px;
-}
-.recorder-source {
-  flex: 1;
-  resize: none;
-  min-height: 300px;
-  overflow: auto;
-  padding: 18px;
+.rec-inspector :is(select, input, textarea) {
+  font-size: 13px;
   width: 100%;
-  font:
-    12px/1.75 ui-monospace,
-    monospace;
-  background: var(--yi-rail);
+}
+.rec-inspector textarea {
+  min-height: 90px;
+  border: var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+.rec-inspector .field {
+  font-size: 12px;
+  color: var(--yi-muted);
+}
+.rec-inspector .field :is(select, input, textarea) {
   color: var(--yi-ink);
-  white-space: pre;
 }
-.recorder-source:focus-visible {
-  outline: 2px solid var(--yi-focus);
-  outline-offset: -2px;
+.rec-inspector input[type='checkbox'] {
+  width: 16px;
 }
-.recorder-select {
-  font-size: 13px;
+.rec-step-tools {
+  gap: 6px;
+}
+.rec-inspector details,
+.rec-hidden-field {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--yi-muted);
+}
+.rec-hidden-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.rec-hidden-field svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.rec-source {
+  height: min(53dvh, 500px);
   max-width: 100%;
   min-width: 0;
   width: 100%;
-  border: 1px solid var(--yi-line);
-  background: var(--yi-panel);
-  color: var(--yi-ink);
+  padding: 12px;
+  border: var(--line);
   border-radius: 8px;
-  padding: 7px 9px;
-  height: 36px;
-  text-overflow: ellipsis;
+  background: var(--yi-rail);
+  color: var(--yi-ink);
+  font:
+    12px/1.7 ui-monospace,
+    monospace;
+  white-space: pre;
+  resize: vertical;
 }
-.recorder-locator {
-  display: grid;
-  grid-template-columns: minmax(130px, 0.65fr) minmax(0, 1fr);
-  gap: 10px;
+.recorder-select {
+  width: 100%;
 }
-@media (max-width: 1100px) {
-  .recorder-layout {
-    grid-template-columns: minmax(0, 1fr);
+.recorder .graph-notice {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 740px) {
+  .rec-inspector {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(92%, 340px);
+    z-index: 8;
+    box-shadow: var(--graph-shadow);
   }
-  .recorder-column {
-    min-height: 280px;
+  .rec-controls {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .rec-footer {
+    padding-inline: 10px;
+  }
+  .rec-hint {
+    display: none;
   }
 }
-@media (max-width: 540px) {
-  .recorder-control,
-  .recorder-steps article {
-    padding: 13px;
+@container (max-width: 550px) {
+  .rec-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
-  .recorder-control .toolbar,
-  .recorder-control .toolbar > * {
-    width: 100%;
+  .rec-controls .rec-url,
+  .rec-controls .rec-cdp {
+    grid-column: 1/-1;
   }
-  .recorder-locator {
-    grid-template-columns: minmax(0, 1fr);
+  .rec-controls > :last-child {
+    grid-area: 1 / 2;
   }
-  .recorder-column > footer {
-    justify-content: stretch;
+  .recorder .graph-document {
+    min-width: 0;
   }
-  .recorder-column > footer > * {
-    width: 100%;
+  .recorder .rec-library {
+    width: 96px;
   }
-  .recorder .recorder-column > footer button {
-    width: 100%;
+  .recorder .graph-name {
+    font-size: 13px;
+  }
+  .recorder .graph-save-state {
+    font-size: 10px;
+  }
+  .recorder .graph-bar {
+    padding: 6px 9px;
+    gap: 4px;
   }
 }

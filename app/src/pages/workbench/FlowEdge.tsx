@@ -1,12 +1,16 @@
 import { memo } from 'react'
+import { Plus } from 'lucide-react'
 import {
   BaseEdge,
+  EdgeLabelRenderer,
   getBezierPath,
   getSmoothStepPath,
   Position,
   useStore,
   type ConnectionLineComponentProps,
+  type Edge,
   type EdgeProps,
+  type XYPosition,
 } from '@xyflow/react'
 import type { GraphNode } from './graph'
 
@@ -29,7 +33,36 @@ function route(sourceX: number, sourceY: number, targetX: number, targetY: numbe
   return [path, x, y] as const
 }
 
-export const FlowEdge = memo(function FlowEdge(props: EdgeProps) {
+type Insert = (screen: XYPosition) => void
+
+function EdgeInsert({ x, y, insert }: XYPosition & { insert: Insert }) {
+  const zoom = useStore((s) => s.transform[2])
+  return (
+    <EdgeLabelRenderer>
+      <button
+        type="button"
+        className="flow-insert nodrag nopan"
+        aria-label="在连线中插入节点"
+        aria-haspopup="dialog"
+        data-tip="选择节点插入连线，保留原有条件"
+        style={{
+          position: 'absolute',
+          transform: `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${1 / zoom})`,
+        }}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation()
+          const rect = event.currentTarget.getBoundingClientRect()
+          insert({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+        }}
+      >
+        <Plus size={16} strokeWidth={2.5} aria-hidden />
+      </button>
+    </EdgeLabelRenderer>
+  )
+}
+
+export const FlowEdge = memo(function FlowEdge(props: EdgeProps<Edge<{ insert?: Insert }>>) {
   const { id, source, target, sourceX, sourceY, targetX, targetY, label, animated, style, markerEnd } = props
   const related = useStore((s) => s.nodeLookup.get(source)?.selected || s.nodeLookup.get(target)?.selected)
   const bottom = useStore((s) => {
@@ -43,6 +76,7 @@ export const FlowEdge = memo(function FlowEdge(props: EdgeProps) {
     )
   })
   const [path, x, y] = route(sourceX, sourceY, targetX, targetY, bottom)
+  const insert = props.selected && props.data?.insert
   const limit = Math.min(24, Math.max(3, Math.floor(Math.abs(targetX - sourceX) / 11) - 2))
   const display = typeof label === 'string' && label.length > limit ? label.slice(0, limit - 1) + '…' : label
   return (
@@ -60,11 +94,12 @@ export const FlowEdge = memo(function FlowEdge(props: EdgeProps) {
         markerEnd={markerEnd}
         interactionWidth={22}
         labelX={x}
-        labelY={y}
+        labelY={insert ? y - 36 : y}
         label={display}
         labelBgPadding={[5, 3]}
         labelBgBorderRadius={5}
       />
+      {insert && <EdgeInsert x={x} y={y} insert={insert} />}
       {!style?.strokeDasharray && (!style?.stroke || animated) && (
         <>
           <path className="flow-pulse flow-trail" d={path} pathLength={100} />

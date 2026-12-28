@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { workflowDefinitionSchema, type WorkflowNode } from '@dsh-workflow/shared'
@@ -54,7 +54,9 @@ describe('real standalone triggers and continuation', () => {
         return run.state === 'SUCCESS' ? run : undefined
       })
       expect(completed.output).toMatchObject({ body: { order: 42 } })
-      expect((await services.triggers!.webhook(webhook.id, { body: { order: 42 } }, 'order-42')).id).toBe(started.id)
+      expect((await services.triggers!.webhook(webhook.id, { body: { order: 42 } }, 'order-42')).id).toBe(
+        started.id,
+      )
 
       const event = await services.workflows.create(
         definition(node('event', 'event-trigger', { event: 'orders/created' }), [node('end', 'end')]),
@@ -86,7 +88,10 @@ describe('real standalone triggers and continuation', () => {
       expect(approved.output).toMatchObject({ approval: { approved: true, comment: 'approved by test' } })
 
       const waiting = await services.workflows.create(
-        definition(node('start', 'manual-trigger'), [node('wait', 'wait', { key: 'release' }), node('end', 'end')]),
+        definition(node('start', 'manual-trigger'), [
+          node('wait', 'wait', { key: 'release' }),
+          node('end', 'end'),
+        ]),
       )
       const waitingStart = await services.workflows.run(waiting.id, { input: 'payload' })
       await until(async () =>
@@ -123,7 +128,8 @@ describe('real standalone triggers and continuation', () => {
       )
       await services.workflows.activate!(file.id, file.version, true)
       await triggerManager.refresh()
-      await writeFile(watched, 'changed')
+      // Change the size as well, even when both writes share a timestamp.
+      await writeFile(watched, 'updated orders')
       const fileRun = await until(async () =>
         (await services.runs.list({ workflowId: file.id, page: 1, pageSize: 10 })).items.find(
           (run) => run.state === 'SUCCESS',
@@ -136,6 +142,24 @@ describe('real standalone triggers and continuation', () => {
         ),
       )
       expect(intervalRun.input).toMatchObject({ intervalMs: 1000 })
+      // Editors often save by replacing the original file, invalidating its native watcher.
+      await writeFile(watched + '.new', 'replacement')
+      await rename(watched + '.new', watched)
+      const replaced = await until(async () =>
+        (await services.runs.list({ workflowId: file.id, page: 1, pageSize: 10 })).items.find(
+          (run) => run.state === 'SUCCESS' && run.id !== fileRun.id,
+        ),
+      )
+      expect(replaced.input).toMatchObject({ path: 'orders.txt', size: 11 })
+      await writeFile(watched, 'after atomic save')
+      const runs = await until(async () => {
+        const completed = (await services.runs.list({ workflowId: file.id, page: 1, pageSize: 10 })).items.filter(
+          (run) => run.state === 'SUCCESS',
+        )
+        return completed.length >= 3 ? completed : undefined
+      })
+      expect(runs).toHaveLength(3)
+      expect(runs.some((run) => (run.input as { size: number }).size === 17)).toBe(true)
     } finally {
       await services.close?.()
       await rm(directory, { recursive: true, force: true })
