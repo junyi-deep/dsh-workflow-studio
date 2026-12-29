@@ -1,3 +1,4 @@
+import { chooseOption } from './choose-option.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { chromium, expect } from '@playwright/test'
@@ -53,14 +54,14 @@ await verifyUi(
       await expect(buttons).toContainText('浏览器脚本')
       await buttons.click()
       await expect(page.locator('.react-flow__edge')).toHaveCount(2)
-      await library.selectOption(original.id)
+      await chooseOption(library, original.id)
       await expect(button('查看编辑脚本')).toBeEnabled()
       await button('查看编辑脚本').click()
       await expect(page.getByLabel('脚本名称')).toHaveValue('订单状态留档')
       await expect(steps).toHaveCount(2)
       await page.getByLabel('脚本名称').fill('核验订单截图')
       await button('保存并返回画布').click()
-      await expect(library).toHaveValue(original.id)
+      await expect(library).toHaveAttribute('data-value', original.id)
       await expect(page.locator('.script-summary')).toContainText('v2')
       await expect(page.getByLabel('工作流名称')).toHaveValue('订单核验与留档')
       await expect(page.locator('.graph-card').filter({ hasText: '核验订单截图' })).toHaveCount(1)
@@ -75,11 +76,11 @@ await verifyUi(
       await expect(steps).toHaveCount(2)
       await button('保存并返回画布').click()
       await expect(page.locator('.script-summary')).toContainText('v1')
-      const created = await library.inputValue()
+      const created = await library.getAttribute('data-value')
       assert.ok(created && created !== original.id)
       await expect(page.locator('.graph-card').filter({ hasText: '复核页面' })).toHaveCount(1)
       await button('撤销').click()
-      await expect(library).toHaveValue(original.id)
+      await expect(library).toHaveAttribute('data-value', original.id)
       await expect(page.locator('.script-summary')).toContainText('v2')
       await button('手动保存').click()
       await page.waitForURL(/\/designer\/[0-9a-f-]{36}/)
@@ -100,7 +101,7 @@ await verifyUi(
       // another editor saves a newer revision while the first editor is away.
       const sidebar = (name) => page.getByRole('link', { name, exact: true }).first()
       await sidebar('浏览器录制').click()
-      await page.getByLabel('脚本库').selectOption(original.id)
+      await chooseOption(page.getByLabel('脚本库'), original.id)
       const name = page.getByLabel('脚本名称')
       await expect(name).toHaveValue('核验订单截图')
       await name.fill('临时修订')

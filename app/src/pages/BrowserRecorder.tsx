@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -11,6 +12,7 @@ import {
   Globe2,
   Play,
   RefreshCw,
+  Sparkles,
   Save,
   Trash2,
 } from 'lucide-react'
@@ -49,6 +51,7 @@ import {
   type Recording,
   type StepList,
 } from '@/lib/recording'
+import { RecordingAssistant, type RecordingPlan } from './RecordingAssistant'
 import { RecordingCanvas } from './RecordingCanvas'
 import { RecordingInspector } from './RecordingInspector'
 import './recorder.css'
@@ -129,6 +132,31 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     refresh,
   } = useApiData<Status>(() => api('/dsh/browser/status'))
 
+  const [assistant, showAssistant] = useState(false)
+  const [plan, setPlan] = useState<RecordingPlan>()
+  const [undoPlan, setUndoPlan] = useState<{ before: Draft; after: Draft }>()
+  const [replayFailure, setReplayFailure] = useState<{ source: Recording; index: number }>()
+  function closeAssistant() {
+    setPlan(undefined)
+    showAssistant(false)
+    select('')
+  }
+  function applyPlan(proposed: Recording) {
+    const next = {
+      ...draft,
+      name: proposed.name,
+      url: proposed.initialUrl ?? '',
+      list: { ...emptyList(), steps: proposed.steps.map(protectStep) },
+      dirty: true,
+    }
+    setUndoPlan({ before: draft, after: next })
+    setDraft(next)
+    setPlan(undefined)
+    setError('')
+    setSecrets({})
+    select('')
+    toast.success('已应用到录制草稿，可先回放验证')
+  }
   const [capture, setCapture] = useState<Capture | null>(null)
   const [candidates, setCandidates] = useState<RecorderStep[]>([])
   const [candidateId, setCandidateId] = useState('')
@@ -165,7 +193,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     scripts.error?.message ||
     statusError?.message ||
     (status && !status.available ? status.reason : '')
-  const runnable = !!result && !!steps.length && !capture && !busy && status?.available
+  const runnable = !plan && !!result && !!steps.length && !capture && !busy && status?.available
 
   useEffect(() => {
     if (draft.dirty) drafts.set(key, { draft, baseVersion: script?.version })
@@ -336,6 +364,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     setBusy('replay')
     setError('')
     setReplayed(null)
+    setReplayFailure(undefined)
     setModal(null)
     try {
       const replay = await post<Replay>(endpoint + 'replay', {
@@ -346,6 +375,12 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       toast.success('已回放 ' + replay.stepsExecuted + ' 个步骤')
     } catch (cause) {
       setError(message(cause))
+      const match = message(cause).match(/回放在第 (\d+) 步/)
+      if (match) {
+        const index = Number(match[1])
+        setReplayFailure({ source: recording, index })
+        select(steps[index - 1]?.id ?? '')
+      }
     } finally {
       setSecrets({})
       await refresh(true)
@@ -367,7 +402,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   }
   const selectedIndex = steps.findIndex((s) => s.id === selected)
   const current = steps[selectedIndex]
-  const locked = !!capture || !!busy
+  const locked = !!capture || !!busy || !!plan
   const canRecord = !!status?.available || (cdp && !!status)
   const ready = !!result && !!draft.name.trim() && !!steps.length && !locked
   const saveLabel = fromDesigner ? '保存并返回画布' : '保存脚本'
@@ -469,7 +504,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
               <ArrowLeft aria-hidden />
             </ActionButton>
           )}
-          <select
+          <ChoiceSelect
             aria-label="脚本库"
             className="rec-library"
             data-tip={
@@ -477,8 +512,8 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             }
             disabled={locked}
             value={script?.id ?? ''}
-            onChange={(event) => {
-              const id = event.target.value
+            onValueChange={(nextValue) => {
+              const id = nextValue
               open(locationFor(id, scripts.data?.find((item) => item.id === id)?.version))
             }}
           >
@@ -494,7 +529,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
                 {item.id === script?.id ? script.version : item.version}
               </option>
             ))}
-          </select>
+          </ChoiceSelect>
           <ActionButton
             label="新建脚本"
             tooltip="开始编辑一份空白脚本"
@@ -510,7 +545,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             maxLength={160}
             className="graph-name"
             value={draft.name}
-            disabled={!!busy}
+            disabled={!!busy || !!plan}
             placeholder="输入脚本名称"
             onChange={(e) => {
               const name = e.target.value
@@ -523,11 +558,22 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
         </div>
         <div className="graph-actions">
           <ActionButton
+            size="sm"
+            variant={assistant ? 'secondary' : 'ghost'}
+            label="AI 录制助手"
+            aria-pressed={assistant}
+            tooltip="用自然语言生成操作，探索页面或修复回放步骤"
+            onClick={() => (assistant ? closeAssistant() : showAssistant(true))}
+          >
+            <Sparkles />
+            <span className="graph-word">AI 助手</span>
+          </ActionButton>
+          <ActionButton
             label="预览与下载"
             tooltip="查看并下载 Playwright 脚本或步骤 JSON"
             variant="ghost"
             size="sm"
-            disabled={!result || !!busy}
+            disabled={!result || !!busy || !!plan}
             onClick={() => setModal('source')}
           >
             <Code2 aria-hidden />
@@ -536,13 +582,15 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
           <SkillExportButton
             source={{ recording: result?.recording ?? recording }}
             blocked={
-              capture
-                ? '请先停止录制'
-                : !steps.length
-                  ? '请先录制或添加操作'
-                  : !ready
-                    ? generationError || '请填写脚本名称，等待脚本生成完成'
-                    : undefined
+              plan
+                ? '请先应用或放弃 AI 预览'
+                : capture
+                  ? '请先停止录制'
+                  : !steps.length
+                    ? '请先录制或添加操作'
+                    : !ready
+                      ? generationError || '请填写脚本名称，等待脚本生成完成'
+                      : undefined
             }
           />
           <ActionButton
@@ -604,16 +652,16 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
         </div>
       </header>
       <section className="rec-controls" aria-label="录制控制">
-        <select
+        <ChoiceSelect
           aria-label="录制方式"
           data-tip="选择独立浏览器或连接本地 Chromium 调试端口"
           value={cdp ? 'cdp' : 'local'}
           disabled={locked}
-          onChange={(e) => setCdp(e.target.value === 'cdp')}
+          onValueChange={(nextValue) => setCdp(nextValue === 'cdp')}
         >
           <option value="local">独立浏览器</option>
           <option value="cdp">连接 CDP</option>
-        </select>
+        </ChoiceSelect>
         {cdp && (
           <Input
             aria-label="CDP 地址"
@@ -634,7 +682,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             autoComplete="off"
             placeholder={cdp ? '起始 URL 可选，留空使用当前标签页' : '起始 URL 可选，留空打开空白页'}
             value={draft.url}
-            disabled={!!busy}
+            disabled={!!busy || !!plan}
             data-tip={
               capture ? '设置下次录制的起始网址，点击「打开网页」节点可修改当前步骤' : '设置录制起始网址，可以留空'
             }
@@ -674,6 +722,18 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       {warning && (
         <div role="alert" className="graph-notice">
           {warning}
+          {replayFailure?.source === recording && !assistant && (
+            <ActionButton
+              size="sm"
+              variant="outline"
+              label="分析回放失败"
+              tooltip="在助手中检查失败步骤，生成修复草稿"
+              onClick={() => showAssistant(true)}
+            >
+              <Sparkles />
+              分析回放失败
+            </ActionButton>
+          )}
         </div>
       )}
       {oldVersion && (
@@ -691,16 +751,41 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       )}
       <div className="rec-body">
         <RecordingCanvas
-          steps={steps}
-          selected={current?.id ?? ''}
-          recording={!!capture}
-          disabled={!!busy}
+          preview={!!plan}
+          steps={plan?.recording.steps ?? steps}
+          selected={selected}
+          recording={!!capture && !plan}
+          disabled={!!busy || !!plan}
           select={select}
-          add={add}
-          move={move}
-          remove={remove}
+          add={(i, o) => !plan && add(i, o)}
+          move={(id, o) => !plan && move(id, o)}
+          remove={(id) => !plan && remove(id)}
         />
-        {current && (
+        {assistant && (
+          <RecordingAssistant
+            recording={recording}
+            selected={selected}
+            address={draft.url.trim()}
+            sessionId={capture?.sessionId}
+            disabled={!!busy || !!replacing}
+            preview={plan}
+            change={setPlan}
+            close={closeAssistant}
+            apply={applyPlan}
+            failure={replayFailure?.source === recording ? replayFailure.index : undefined}
+            undo={
+              undoPlan?.after === draft && !capture
+                ? () => {
+                    setDraft(undoPlan.before)
+                    setUndoPlan(undefined)
+                    select('')
+                    toast.success('已恢复原录制')
+                  }
+                : undefined
+            }
+          />
+        )}
+        {!assistant && current && (
           <RecordingInspector
             key={current.id}
             step={current}

@@ -206,6 +206,7 @@ const nodeTypes = { recording: RecordingNode }
 const edgeTypes = { sequence: Sequence }
 
 type Props = {
+  preview?: boolean
   steps: RecorderStep[]
   selected: string
   recording: boolean
@@ -216,7 +217,7 @@ type Props = {
   move: (id: string, offset: number) => void
 }
 
-function Board({ steps, selected, recording, disabled, select, add, remove, move }: Props) {
+function Board({ preview, steps, selected, recording, disabled, select, add, remove, move }: Props) {
   const [link, setLink] = useState('')
   const [drag, setDrag] = useState<{ id: string; position: XYPosition }>()
   const [motion, setMotion] = useState(() => localStorage.getItem('studio:flow-motion') !== 'off')
@@ -403,7 +404,11 @@ function Board({ steps, selected, recording, disabled, select, add, remove, move
       >
         <Background gap={24} size={1.25} color="var(--graph-dots)" />
         <Panel position="top-left" className="rec-append">
-          <AddMenu index={steps.length} onAdd={add} disabled={disabled} />
+          {preview ? (
+            <span className="rec-preview">AI 预览 · 尚未应用</span>
+          ) : (
+            <AddMenu index={steps.length} onAdd={add} disabled={disabled} />
+          )}
           <span>{steps.length} 步</span>
         </Panel>
         <Panel position="bottom-left" className="graph-tools">

@@ -5,8 +5,8 @@ import { toast } from 'sonner'
 import { ActionButton } from '@/components/action-button'
 import { Textarea } from '@/components/ui/textarea'
 import { useApiData } from '@/hooks/use-api'
-import { api } from '@/lib/api'
-import type { NodeDefinition, WorkflowDefinition, WorkflowNode } from '@/lib/types'
+import { api, ApiError } from '@/lib/api'
+import type { WorkflowRecord, NodeDefinition, WorkflowDefinition, WorkflowNode } from '@/lib/types'
 import { categories, names } from './graph'
 import './copilot-mentions.css'
 
@@ -42,7 +42,6 @@ type Props = {
   items: Mention[]
   change: (items: Mention[]) => void
   submit: () => void
-  onChooseTarget?: (id: string) => void
   locked: boolean
 }
 function matches(text: string, query: string) {
@@ -93,6 +92,21 @@ function useMenuPosition(anchor: React.RefObject<HTMLDivElement | null>, open: b
   return position
 }
 
+// A hot-updated DSH client may still talk to the pre-0.1.8 runtime.
+async function outlines(): Promise<Outline[]> {
+  try {
+    return await api('/copilot/library')
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 404) throw error
+    const workflows = await api<WorkflowRecord[]>('/workflows')
+    return workflows.map((w) => ({
+      id: w.id,
+      version: w.version,
+      name: w.definition.name,
+      nodes: w.definition.nodes.map(({ id, type, name }) => ({ id, type, name })),
+    }))
+  }
+}
 export function CopilotMentions({
   graph,
   currentId,
@@ -102,7 +116,6 @@ export function CopilotMentions({
   items,
   change,
   submit,
-  onChooseTarget,
   locked,
 }: Props) {
   const field = useRef<HTMLTextAreaElement>(null)
@@ -124,7 +137,7 @@ export function CopilotMentions({
   const open = !!range && !locked
   const pos = useMenuPosition(host, open)
   const listId = useId()
-  const library = useApiData<Outline[]>(() => (open ? api('/copilot/library') : Promise.resolve([])), [open])
+  const library = useApiData<Outline[]>(() => (open ? outlines() : Promise.resolve([])), [open])
   const types = useApiData<NodeDefinition[]>(() => api('/nodes'))
   const choices = useMemo(() => {
     if (!range) return []
@@ -288,24 +301,13 @@ export function CopilotMentions({
         {items.length > 0 && (
           <div className="mention-pins pretty-scroll" aria-label="已引用的上下文">
             {items.map((item) => {
-              const id = item.ref.workflowId
               return (
                 <div key={keyOf(item)} className="mention-chip">
                   {item.ref.kind === 'workflow' ? <Workflow aria-hidden /> : <Box aria-hidden />}
                   <span data-tip={item.detail} tabIndex={0}>
                     {item.title}
                   </span>
-                  {onChooseTarget && id && id !== currentId && (
-                    <button
-                      type="button"
-                      disabled={locked}
-                      aria-label={'设为修改目标 ' + item.title}
-                      data-tip="将此工作流设为编辑目标，其他引用仅供参考"
-                      onClick={() => onChooseTarget(id)}
-                    >
-                      设为目标
-                    </button>
-                  )}
+
                   <button
                     type="button"
                     aria-label={'移除引用 ' + item.title}

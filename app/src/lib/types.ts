@@ -38,6 +38,8 @@ export interface WorkflowDefinition {
   nodes: WorkflowNode[]
   edges: WorkflowEdge[]
   settings: {
+    workspaceId?: string
+    sessionId?: string
     maxConcurrency: number
     maxExecutionMs: number
     maxLoopIterations: number

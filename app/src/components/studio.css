@@ -6,7 +6,6 @@ body {
 button:enabled,
 a[href],
 summary,
-select,
 [role='button']:not([aria-disabled='true']),
 input[type='checkbox'],
 [role='menuitem'],
@@ -48,20 +47,6 @@ input[type='checkbox'] {
 input::placeholder,
 textarea::placeholder {
   color: color-mix(in srgb, var(--yi-muted) 85%, transparent);
-}
-select {
-  background-color: var(--yi-panel);
-  border: 1px solid var(--yi-control-border);
-  border-radius: var(--yi-radius-control);
-  height: 36px;
-  max-width: 100%;
-  font-size: 14px;
-  min-width: 0;
-  padding: 0 30px 0 10px;
-  text-overflow: ellipsis;
-}
-select:disabled {
-  opacity: 0.6;
 }
 #studio-tip {
   position: fixed;
@@ -377,7 +362,7 @@ select:disabled {
   font-size: 14px;
   font-weight: 400;
 }
-.field select {
+.field .choice-trigger {
   width: 100%;
 }
 .form-grid {
@@ -418,7 +403,7 @@ select:disabled {
   flex: 1 1 190px;
   min-width: 0;
 }
-.filters select {
+.filters .choice-trigger {
   max-width: 220px;
 }
 .control-icon {
@@ -621,7 +606,7 @@ button.studio-name:hover strong {
   .filters > * {
     flex: 1 1 120px;
   }
-  .filters select {
+  .filters .choice-trigger {
     max-width: 100%;
   }
   .hide-small,
@@ -663,7 +648,7 @@ button.studio-name:hover strong {
     height: 44px;
   }
   .row-actions button,
-  select {
+  .choice-trigger {
     min-height: 42px;
   }
 }
@@ -971,3 +956,5 @@ button.studio-name:hover strong {
 .overflow-guard {
   overflow-wrap: anywhere;
 }
+.ai-option{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--yi-muted);padding:3px 4px 7px;cursor:pointer}
+.ai-option input[type=checkbox]{width:14px;height:14px;accent-color:var(--yi-accent);margin:0}

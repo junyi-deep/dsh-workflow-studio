@@ -84,6 +84,8 @@ function sanitize<T>(value: T): T {
 
 export function cleanWorkflow(definition: WorkflowDefinition, aliases: Map<string, string>) {
   const safe = sanitize(definition)
+  delete safe.settings.workspaceId
+  delete safe.settings.sessionId
   function bind(config: unknown) {
     if (!config || typeof config !== 'object' || !('credentialId' in config)) return
     const id = config.credentialId

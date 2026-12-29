@@ -329,3 +329,21 @@ export function preferRecord(records: NodeRun[]) {
     records.at(-1)
   )
 }
+
+export function overlaps(nodes: GraphNode[]) {
+  const boxes = nodes
+    .map(({ position, data }) => ({ ...position, ...cardSize(data.node) }))
+    .sort((a, b) => a.x - b.x)
+  return boxes.some((a, i) => {
+    for (let j = i + 1; j < boxes.length && boxes[j].x < a.x + a.width; j++) {
+      const b = boxes[j]
+      if (a.y < b.y + b.height && b.y < a.y + a.height) return true
+    }
+    return false
+  })
+}
+
+export function arrangeProposal(definition: WorkflowDefinition) {
+  const graph = drawing(definition)
+  return overlaps(graph.nodes) ? asDefinition(autoArrange(graph)) : definition
+}

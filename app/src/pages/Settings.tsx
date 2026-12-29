@@ -1,3 +1,5 @@
+import { DefaultWorkspace } from '@/components/workflow-workspace'
+import { ChoiceSelect } from '@/components/choice-select'
 import { useState } from 'react'
 import { useOutletContext } from 'react-router'
 import { CheckCircle2, CircleMinus, RefreshCw } from 'lucide-react'
@@ -96,35 +98,36 @@ export default function Settings() {
                 跟随 DSH（{resolvedTheme === 'dark' ? '深色' : '浅色'}），可在 DSH 设置中调整
               </output>
             ) : (
-              <select
+              <ChoiceSelect
                 aria-label="界面主题"
                 value={theme}
-                onChange={(e) => setTheme(e.target.value as typeof theme)}
+                onValueChange={(nextValue) => setTheme(nextValue as typeof theme)}
               >
                 <option value="system">跟随系统</option>
                 <option value="light">浅色</option>
                 <option value="dark">深色</option>
-              </select>
+              </ChoiceSelect>
             )}
           </label>
           <label className="field">
             工作区时区
-            <select
+            <ChoiceSelect
               aria-label="工作区时区"
               value={zone}
-              onChange={(e) => {
-                localStorage.setItem('studio:timezone', e.target.value)
-                setZone(e.target.value)
+              onValueChange={(nextValue) => {
+                localStorage.setItem('studio:timezone', nextValue)
+                setZone(nextValue)
               }}
             >
               {zones.map((t) => (
                 <option key={t}>{t}</option>
               ))}
-            </select>
+            </ChoiceSelect>
           </label>
         </div>
         <p className="muted px-5 pb-5">时区用于概览统计与执行时间显示。计划按各自配置的时区触发。</p>
       </section>
+      <DefaultWorkspace />
       {error && <ErrorState message={error.message} retry={() => void refresh()} />}
       {!data && loading ? (
         <PageLoading />

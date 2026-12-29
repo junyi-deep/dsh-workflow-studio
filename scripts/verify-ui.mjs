@@ -1,3 +1,4 @@
+import { chooseOption } from './choose-option.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { chromium } from '@playwright/test'
@@ -74,7 +75,8 @@ await verifyUi(
 
       await page.goto(`${origin}/schedules`)
       await page.getByRole('button', { name: '新建计划', exact: true }).click()
-      await page.getByRole('combobox', { name: '计划工作流' }).selectOption(workflowId)
+      await chooseOption(page.getByRole('combobox', { name: '计划工作流' }), workflowId)
+      await page.getByRole('button',{name:'Cron 表达式',exact:true}).click()
       await page.getByLabel('Cron（分 时 日 月 周）').fill('0 9 * * 1-5')
       await page.getByRole('button', { name: '保存计划' }).click()
       await page.getByText('0 9 * * 1-5', { exact: true }).last().waitFor()
@@ -90,7 +92,7 @@ await verifyUi(
       await shot('06-credentials')
 
       await page.goto(`${origin}/settings`)
-      await page.getByRole('combobox', { name: '界面主题' }).selectOption('dark')
+      await chooseOption(page.getByRole('combobox', { name: '界面主题' }), 'dark')
       await page.locator('html[data-theme=dark]').waitFor()
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
       await shot('07-settings-dark')

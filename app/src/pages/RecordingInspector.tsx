@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { ArrowDown, ArrowUp, Copy, LockKeyhole, RotateCcw, Trash2, X } from 'lucide-react'
 import { ActionButton } from '@/components/action-button'
 import { Button } from '@/components/ui/button'
@@ -125,10 +126,11 @@ export function RecordingInspector({
         </div>
         <label className="field">
           操作类型
-          <select
+          <ChoiceSelect
+            aria-label="操作类型"
             data-tip="切换网页操作，保留可复用的定位方式"
             value={step.operation}
-            onChange={(e) => update(makeStep(e.target.value as Operation, step))}
+            onValueChange={(nextValue) => update(makeStep(nextValue as Operation, step))}
           >
             {!(step.operation in actions) && <option value={step.operation}>{step.operation}</option>}
             {Object.entries(actions).map(([key, title]) => (
@@ -136,7 +138,7 @@ export function RecordingInspector({
                 {title}
               </option>
             ))}
-          </select>
+          </ChoiceSelect>
         </label>
         {step.operation === 'navigate' && (
           <label className="field">
@@ -161,18 +163,18 @@ export function RecordingInspector({
           <>
             <label className="field">
               定位方式
-              <select
+              <ChoiceSelect
                 aria-label={'步骤 ' + number + ' 定位方式'}
                 data-tip="选择 Playwright 定位方法"
                 value={locator.kind}
-                onChange={(e) =>
-                  patch({ locator: { kind: e.target.value as Locator['kind'], value: locator.value } })
+                onValueChange={(nextValue) =>
+                  patch({ locator: { kind: nextValue as Locator['kind'], value: locator.value } })
                 }
               >
                 {locatorKinds.map((kind) => (
                   <option key={kind}>{kind}</option>
                 ))}
-              </select>
+              </ChoiceSelect>
             </label>
             <label className="field">
               定位值

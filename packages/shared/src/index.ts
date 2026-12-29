@@ -45,6 +45,8 @@ export const workflowDefinitionSchema = z.object({
   nodes: z.array(workflowNodeSchema).max(1000),
   edges: z.array(workflowEdgeSchema).max(3000),
   settings: z.object({
+    workspaceId: z.string().trim().min(1).max(256).optional(),
+    sessionId: z.string().trim().min(1).max(256).optional(),
     maxConcurrency: z.number().int().min(1).max(100).default(4),
     maxExecutionMs: z.number().int().min(1000).max(86_400_000).default(3_600_000),
     maxLoopIterations: z.number().int().min(1).max(100_000).default(1000),

@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
 import { Copy, KeyRound, Link2, Plus, ShieldCheck, Trash2 } from 'lucide-react'
@@ -111,10 +112,10 @@ export default function Credentials() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <select aria-label="筛选凭据类型" value={filter} onChange={(event) => setFilter(event.target.value)}>
+          <ChoiceSelect aria-label="筛选凭据类型" value={filter} onValueChange={setFilter}>
             <option value="">全部类型</option>
             {options}
-          </select>
+          </ChoiceSelect>
           <span className="muted">共 {rows.length} 项</span>
         </div>
         {credentials.loading ? (
@@ -289,17 +290,17 @@ function CredentialForm({ onClose, onSaved }: { onClose: () => void; onSaved: ()
           </label>
           <label className="field">
             <span>凭据类型</span>
-            <select
+            <ChoiceSelect
               aria-label="凭据类型"
               value={type}
               disabled={busy}
-              onChange={(event) => {
-                setType(event.target.value as CredentialType)
+              onValueChange={(nextValue) => {
+                setType(nextValue as CredentialType)
                 setValues({})
               }}
             >
               {options}
-            </select>
+            </ChoiceSelect>
           </label>
           <p className="muted">{kind.hint}</p>
           {kind.fields.map((field) => (

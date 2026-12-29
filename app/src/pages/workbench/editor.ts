@@ -65,6 +65,9 @@ function readDraft(key: string): Draft | undefined {
 
 export function putDraft(key: string, definition: Definition, version: number, incomplete = false) {
   const safe = redactDefinition(definition)
+  // This is a DSH registry reference, not a browser session token. Keep the
+  // binding when restoring a local draft without weakening other field masks.
+  if (definition.settings.sessionId) safe.settings.sessionId = definition.settings.sessionId
   const redacted = JSON.stringify(safe) !== JSON.stringify(definition)
   localStorage.setItem(key, JSON.stringify({ definition: safe, version, incomplete: incomplete || redacted }))
 }

@@ -91,7 +91,7 @@ export default function Dashboard() {
   ]
   const shortcuts = [
     { to: '/designer/new', icon: GitBranch, title: '画布设计', info: '从空白画布编排节点' },
-    { to: '/copilot', icon: Sparkles, title: 'AI Copilot', info: '用自然语言生成工作流' },
+    { to: '/designer/new?assistant=1', icon: Sparkles, title: 'AI 编排', info: '在画布里描述要完成的任务' },
     { to: '/recorder', icon: SquareMousePointer, title: '浏览器录制', info: '将网页操作转为流程' },
   ]
   return (

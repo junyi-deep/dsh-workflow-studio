@@ -1,3 +1,4 @@
+import { dispatchable, routeLabel } from './bridge.js'
 /**
  * Real Agent and Agent-mediated Skill adapters for DeepSeek Harness 0.3.x.
  *
@@ -169,7 +170,9 @@ export function createDshAgentAdapters(ctx, options = {}) {
 
   async function parentFor(request, signal, kind) {
     const parent = await abortable(
-      Promise.resolve().then(() => (typeof options.parent === 'function' ? options.parent(request) : options.parent)),
+      Promise.resolve().then(() =>
+        typeof options.parent === 'function' ? options.parent(request) : options.parent,
+      ),
       signal,
       kind,
     )
@@ -408,6 +411,16 @@ export function createDshAgentDirectory(ctx, options = {}) {
         .some((item) => item.id === selection.provider),
     )
   }
+  const bridged = (agent) => agent?.model?.current?.()?.provider?.startsWith('acp-')
+  async function hasBridgeParent() {
+    const parents = options.parent ? [options.parent] : candidates()
+    for (const agent of parents) if (bridged(agent) && (await dispatchable(ctx, agent))) return true
+    return false
+  }
+  async function checkBridge(agent) {
+    if (bridged(agent) && !(await dispatchable(ctx, agent)))
+      throw unavailable('agent', '此会话的外部内核不可用，请先在 DSH 中检查 Agent Bridge 与会话连接。')
+  }
   function available() {
     const subagents = service(ctx, 'subagents')
     const skills = service(ctx, 'skills')
@@ -416,7 +429,9 @@ export function createDshAgentDirectory(ctx, options = {}) {
       typeof subagents?.startActivation === 'function' &&
       (typeof subagents.getProvider !== 'function' || !!subagents.getProvider(provider))
     const parents = candidates()
-    const agents = canStart && (options.parent ? runnable(options.parent) : parents.some(runnable))
+    const agents =
+      canStart &&
+      (options.parent ? runnable(options.parent) : parents.some(runnable) || !!options.workspaces?.available())
     return {
       agents,
       skills: agents && typeof skills?.list === 'function' && typeof skills?.get === 'function',
@@ -434,6 +449,7 @@ export function createDshAgentDirectory(ctx, options = {}) {
     if (options.parent) {
       const fixed = typeof options.parent === 'function' ? await options.parent(request) : options.parent
       if (!fixed || (id && id !== fixed.id)) throw unavailable('agent', '父会话不可用，请重新选择。')
+      if (request.runId) await checkBridge(fixed)
       return fixed
     }
     const parents = candidates()
@@ -441,6 +457,7 @@ export function createDshAgentDirectory(ctx, options = {}) {
     const selected = id ? parents.find((a) => a.id === id) : parents[0]
     if (!selected) throw unavailable('agent', '父会话已关闭，请在 DSH 中打开并重新选择主会话。')
     if (request.runId && !runnable(selected)) throw unavailable('agent', '请在主会话中选择可用模型。')
+    if (request.runId) await checkBridge(selected)
     return selected
   }
   async function listAgents() {
@@ -451,12 +468,21 @@ export function createDshAgentDirectory(ctx, options = {}) {
     return {
       available: state.agents,
       reason: state.reason,
-      parents: parents.map((a) => ({
-        id: a.id,
-        name: [a.session?.header?.agentPreset, a.id].filter(Boolean).join(' · '),
-        status: a.status,
-        available: runnable(a),
-      })),
+      parents: await Promise.all(
+        parents.map(async (a) => {
+          const provider = a.model?.current?.()?.provider
+          const external = !!provider?.startsWith('acp-')
+          const available = runnable(a) && (!external || (await dispatchable(ctx, a)))
+          return {
+            id: a.id,
+            name: [routeLabel(ctx, provider), a.session?.header?.agentPreset, a.id].filter(Boolean).join(' · '),
+            status: a.status,
+            available,
+            unavailable: !available,
+            external,
+          }
+        }),
+      ),
       presets: presets.filter((p) => !p.broken).map((p) => ({ id: p.id, name: p.name || p.id })),
     }
   }
@@ -474,5 +500,5 @@ export function createDshAgentDirectory(ctx, options = {}) {
       .filter((item) => item.invocation?.modelInvocable !== false)
       .map(({ name, description, provider }) => ({ name, description, provider }))
   }
-  return { parent, listAgents, listSkills, available }
+  return { parent, listAgents, listSkills, available, hasBridgeParent }
 }

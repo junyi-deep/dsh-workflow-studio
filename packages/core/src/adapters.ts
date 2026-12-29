@@ -95,6 +95,11 @@ export interface CodeExecutionAdapter {
 }
 
 export interface AdapterPorts {
+  workspaceParent?(
+    workflowId: string,
+    workflow: WorkflowDefinition,
+    signal: AbortSignal,
+  ): Promise<string | undefined>
   model?: ModelAdapter
   agent?: AgentAdapter
   skill?: SkillAdapter

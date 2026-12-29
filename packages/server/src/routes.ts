@@ -1,6 +1,8 @@
+import { registerWorkspaceRoutes } from './workspaces.js'
 import { WorkflowError, type BrowserCommand, type BrowserRecording } from '@dsh-workflow/core'
 import { z } from 'zod'
 import { registerSkillRoutes } from './skill-export.js'
+import { nextCronDate } from './schedules.js'
 import { responseSignal } from './cancellation.js'
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
@@ -47,6 +49,7 @@ function credentialMetadata(input: Credential): Credential {
 }
 
 export function registerRestRoutes(app: FastifyInstance, services: StudioServices): void {
+  registerWorkspaceRoutes(app, services)
   registerSkillRoutes(app, services)
   app.get('/api/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }))
   app.get('/api/capabilities', async () => services.capabilities())
@@ -275,6 +278,19 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
       return await operation()
     } catch (error) {
       if (error instanceof StudioError) throw error
+      if (
+        error instanceof Error &&
+        'results' in error &&
+        Array.isArray(error.results) &&
+        'replayId' in error &&
+        (!('code' in error) || error.code !== 'REPLAY_SECRET_REQUIRED')
+      ) {
+        throw new StudioError(
+          400,
+          'REPLAY_STEP_FAILED',
+          '回放在第 ' + (error.results.length + 1) + ' 步停止，请检查定位器和页面状态。',
+        )
+      }
       if (error instanceof Error && error.name === 'BrowserSidecarError') {
         const code = String((error as Error & { code?: string }).code ?? 'BROWSER_ERROR')
         if (code === 'REPLAY_SECRET_REQUIRED') throw new StudioError(400, code, '请补全敏感输入值后回放。')
@@ -470,6 +486,17 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
   }
 
   app.get('/api/schedules', async () => services.schedules.list())
+
+  const previewSchedule = scheduleCreateInputSchema.pick({ cron: true, timezone: true }).strict()
+  app.post('/api/schedules/preview', async (request) => {
+    const { cron, timezone } = parseInput(previewSchedule, request.body)
+    let after = new Date()
+    const dates = Array.from({ length: 3 }, () => {
+      after = nextCronDate(cron, after, timezone)
+      return after.toISOString()
+    })
+    return { dates }
+  })
 
   app.post('/api/schedules', async (request, reply) => {
     const input = parseInput(scheduleCreateInputSchema, request.body)

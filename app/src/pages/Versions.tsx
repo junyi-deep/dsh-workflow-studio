@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ArrowLeftRight, Download, GitCompare, History, PencilRuler, RotateCcw } from 'lucide-react'
@@ -59,10 +60,10 @@ export default function Versions() {
         <>
           <label className="field max-w-lg">
             <span>工作流</span>
-            <select
+            <ChoiceSelect
               aria-label="工作流"
               value={exists ? selected : ''}
-              onChange={(event) => setParams({ workflowId: event.target.value })}
+              onValueChange={(nextValue) => setParams({ workflowId: nextValue })}
             >
               {!exists && (
                 <option value="" disabled>
@@ -74,7 +75,7 @@ export default function Versions() {
                   {row.definition.name} · {row.id.slice(0, 8)}
                 </option>
               ))}
-            </select>
+            </ChoiceSelect>
           </label>
           {exists && selected && (
             <VersionsFor key={selected} id={selected} onRestore={() => void workflows.refresh(true)} />
@@ -109,10 +110,10 @@ function VersionsFor({ id, onRestore }: { id: string; onRestore: () => void }) {
     return (
       <label className="field flex-1 basis-48">
         <span>{label}</span>
-        <select
+        <ChoiceSelect
           aria-label={label}
           value={selected.version}
-          onChange={(event) => change(Number(event.target.value))}
+          onValueChange={(nextValue) => change(Number(nextValue))}
         >
           {versions.map((item) => (
             <option key={item.version} value={item.version}>
@@ -120,7 +121,7 @@ function VersionsFor({ id, onRestore }: { id: string; onRestore: () => void }) {
               {item === current ? '（当前）' : ''} · {formatFullDate(item.createdAt)}
             </option>
           ))}
-        </select>
+        </ChoiceSelect>
       </label>
     )
   }

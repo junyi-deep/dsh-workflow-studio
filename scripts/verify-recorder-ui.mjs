@@ -1,3 +1,4 @@
+import { chooseOption } from './choose-option.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -176,15 +177,15 @@ await verifyUi(
       assert.ok(scriptId)
       await button('新建脚本').click()
       await expect(steps).toHaveCount(0)
-      await page.getByLabel('脚本库').selectOption(scriptId)
+      await chooseOption(page.getByLabel('脚本库'), scriptId)
       await expect(steps).toHaveCount(2)
       await steps.nth(1).click()
       await page.getByLabel('等待时间（毫秒）').fill('75')
       await button('保存脚本').click()
       await expect(page.getByText('v2 已保存')).toBeVisible()
       await button('插入现有工作流').click()
-      await page.getByRole('combobox', { name: '录制目标工作流' }).selectOption(workflow.id)
-      await page.getByRole('combobox', { name: '插入位置' }).selectOption('edge:true')
+      await chooseOption(page.getByRole('combobox', { name: '录制目标工作流' }), workflow.id)
+      await chooseOption(page.getByRole('combobox', { name: '插入位置' }), 'edge:true')
       await expect(page.getByLabel('版本变更预览')).toContainText('保留条件 input != null')
       await button('确认保存新版本').click()
       await page.waitForURL('**/designer/' + workflow.id, { timeout: 10000 })
@@ -221,7 +222,7 @@ await verifyUi(
         const { port } = fixture
         const tab = external.pages()[0]
         await tab.goto(initial + 'capture')
-        await page.getByLabel('录制方式').selectOption('cdp')
+        await chooseOption(page.getByLabel('录制方式'), 'cdp')
         await page.getByLabel('CDP 地址').fill('http://127.0.0.1:' + port)
         await expect(page.getByLabel('起始 URL')).toHaveValue('')
         await button('开始录制').click()
@@ -240,7 +241,7 @@ await verifyUi(
         await button('关闭步骤编辑').click()
         await button('新建脚本').click()
         await button('放弃修改').click()
-        await page.getByLabel('录制方式').selectOption('local')
+        await chooseOption(page.getByLabel('录制方式'), 'local')
       } finally {
         await external?.close()
         await rm(profile, { recursive: true, force: true })

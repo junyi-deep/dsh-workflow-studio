@@ -34,6 +34,26 @@ describe('standalone durability and authorization', () => {
     expect(() => nextCronDate('* * * * *', friday, 'Not/AZone')).toThrow()
   })
 
+  it('previews three scheduler slots in the requested timezone without writing a schedule', async () => {
+    const { services } = createStandaloneServices({ recover: false })
+    await withApp(services, async (app) => {
+      const preview = (cron: string, timezone = 'Asia/Shanghai') =>
+        app.inject({ method: 'POST', url: '/api/schedules/preview', headers: csrf, payload: { cron, timezone } })
+      const result = await preview('12 9 * * 1,3,5')
+      expect(result.statusCode).toBe(200)
+      const { dates } = result.json<{ dates: string[] }>()
+      expect(dates).toHaveLength(3)
+      for (const [i, date] of dates.entries()) {
+        expect(date).toMatch(/T01:12:00.000Z$/)
+        expect([1, 3, 5]).toContain(new Date(date).getUTCDay())
+        if (i > 0) expect(date > dates[i - 1]!).toBe(true)
+      }
+      expect((await preview('0 9 31 2 *')).statusCode).toBe(400)
+      expect((await preview('* * * * *', 'Not/AZone')).statusCode).toBe(400)
+      expect(await services.schedules.list()).toEqual([])
+    })
+  })
+
   it('edits, disables, resumes and deduplicates schedules, reporting missed runs and stale versions', async () => {
     const { services, schedules, engine } = createStandaloneServices({ recover: false })
     await withApp(services, async (app) => {

@@ -1,0 +1,158 @@
+.library-layout {
+  display: grid;
+  grid-template-columns: clamp(208px, 19cqi, 255px) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.folder-panel {
+  position: sticky;
+  top: 14px;
+  padding: 9px;
+  min-width: 0;
+}
+.folder-heading,
+.folder-heading > button:first-child,
+.folder-line,
+.folder-line button {
+  display: flex;
+  align-items: center;
+}
+.folder-heading {
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 1px 2px 2px;
+}
+.folder-heading > button:first-child {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 7px;
+  padding: 6px;
+}
+.folder-panel svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.folder-heading svg,
+.folder-toggle svg {
+  color: var(--yi-muted);
+}
+.folder-list {
+  max-height: calc(100dvh - 196px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.folder-line {
+  min-width: 0;
+  gap: 1px;
+  border-radius: var(--yi-radius-control);
+  padding-right: 3px;
+  margin: 1px 0;
+  color: var(--yi-ink);
+  font-size: 13px;
+}
+.folder-line:hover,
+.folder-heading > button:hover,
+.folder-options:hover,
+.folder-toggle:hover {
+  background: var(--yi-hover);
+  border-radius: var(--yi-radius-control);
+}
+.folder-line[data-selected='true'] {
+  color: var(--yi-accent);
+  background: var(--yi-accent-soft);
+  font-weight: 550;
+}
+.folder-line button {
+  min-height: 35px;
+  gap: 7px;
+}
+.folder-toggle,
+.folder-spacer {
+  width: 18px;
+  justify-content: center;
+  flex: none;
+}
+.folder-toggle svg {
+  width: 14px;
+}
+.folder-options {
+  width: 25px;
+  flex: none;
+  justify-content: center;
+  color: var(--yi-muted);
+}
+.folder-choose {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.folder-choose span,
+.folder-heading span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-choose small {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--yi-muted);
+  font-variant-numeric: tabular-nums;
+}
+.folder-line button:focus-visible,
+.folder-heading > button:focus-visible {
+  outline: 2px solid var(--yi-accent);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.import-files {
+  max-height: 25vh;
+  overflow-y: auto;
+  border: var(--line);
+  border-radius: var(--yi-radius-control);
+  font-size: 13px;
+}
+.import-files div {
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.import-files div + div {
+  border-top: var(--line);
+}
+.import-files p {
+  font-size: 12px;
+  color: var(--yi-muted);
+  margin-top: 4px;
+}
+@container studio (max-width:1030px) {
+  .library-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .folder-panel {
+    position: static;
+  }
+  .folder-list {
+    max-height: 200px;
+  }
+  .folder-toggle,
+  .folder-spacer,
+  .folder-options {
+    width: 28px;
+  }
+}
+@container studio (max-width:650px) {
+  .folder-line button {
+    min-height: 38px;
+  }
+  .folder-list {
+    max-height: 170px;
+  }
+  .folder-choose,
+  .folder-heading > button:first-child {
+    font-size: 13px;
+  }
+}

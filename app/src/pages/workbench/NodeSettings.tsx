@@ -1,3 +1,6 @@
+import { WorkflowFolder } from '../library/Folders'
+import { ScheduleEditor, TimezonePicker } from '@/components/schedule-editor'
+import { WorkflowWorkspace } from '@/components/workflow-workspace'
 import { useId, useState, type ReactNode } from 'react'
 import { ChevronDown, CirclePlay, ExternalLink, FlaskConical, Search, X } from 'lucide-react'
 import { Link } from 'react-router'
@@ -5,7 +8,7 @@ import { ActionButton } from '@/components/action-button'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ChoiceSelect } from '@/components/choice-select'
 import { Switch } from '@/components/ui/switch'
 import { useApiData } from '@/hooks/use-api'
 import { api, apiAll, jsonBody } from '@/lib/api'
@@ -130,29 +133,22 @@ export function Choice({
   value,
   options,
   set,
+  searchable,
 }: {
+  searchable?: boolean
   title: string
   value: string
   options: [string, string][]
   set: (value: string) => void
 }) {
   return (
-    <Select value={value} onValueChange={set}>
-      <SelectTrigger
-        className="w-full"
-        aria-label={title}
-        data-tip={title.startsWith('选择') ? title : '选择' + title}
-      >
-        <SelectValue placeholder="请选择" />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map(([key, name]) => (
-          <SelectItem key={key} value={key}>
-            {name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <ChoiceSelect searchable={searchable} className="w-full" value={value} onValueChange={set} aria-label={title}>
+      {options.map(([key, name]) => (
+        <option key={key} value={key}>
+          {name}
+        </option>
+      ))}
+    </ChoiceSelect>
   )
 }
 
@@ -265,9 +261,10 @@ function ResourceField({
       <div id={id}>
         <Choice
           title={title}
+          searchable={false}
           value={selected ? key(selected) : value || '__none'}
           options={[
-            ['__none', resource === 'parents' && options.length === 1 ? '自动 · ' + options[0].label : '未选择'],
+            ['__none', resource === 'parents' ? '自动 · 跟随工作流设置' : '未选择'],
             ...(value && !selected ? [[value, value] as [string, string]] : []),
             ...matches.map((item) => [key(item), item.label] as [string, string]),
           ]}
@@ -278,7 +275,7 @@ function ResourceField({
         />
       </div>
       {resource === 'parents' && !value && options.length > 1 && (
-        <p className="graph-error">存在多个活动会话，请选择父会话。</p>
+        <p className="muted">指定父会话可覆盖工作流绑定。未设置工作区时，多个活动会话需要明确选择。</p>
       )}
       {selected?.detail && <p className="text-xs leading-5 text-muted-foreground">{selected.detail}</p>}
       {result.error && <p className="graph-error">{result.error.message}</p>}
@@ -438,6 +435,22 @@ function ConfigFields({ node, definition, doc, update, workflowId }: SettingsPro
             Array.isArray(type) ||
             (value !== null && typeof value === 'object')
           const current = String(value ?? '')
+          if (key === 'cron' && node.type === 'schedule-trigger') {
+            const zone = String(node.config.timezone || doc.meta.settings.timezone || 'Asia/Shanghai')
+            return <ScheduleEditor key={key} cron={current} timezone={zone} change={change} />
+          }
+          if (key === 'timezone' && node.type === 'schedule-trigger') {
+            return (
+              <FieldRow key={key} title={title}>
+                <TimezonePicker
+                  value={current}
+                  inherit
+                  label={title}
+                  change={(zone) => change(zone || undefined)}
+                />
+              </FieldRow>
+            )
+          }
           return (
             <FieldRow key={key} title={title} description={field.description} required={required}>
               {resource ? (
@@ -527,6 +540,7 @@ export function WorkflowSettings({ doc, update, id }: { doc: Drawing; update: Up
   const [tags, setTags] = useState<string>()
   return (
     <div className="graph-fields">
+      <WorkflowWorkspace id={id} settings={meta.settings} onChange={(settings) => change({ settings })} />
       <FieldRow title="工作流说明">
         <Textarea
           aria-label="工作流说明"
@@ -535,12 +549,8 @@ export function WorkflowSettings({ doc, update, id }: { doc: Drawing; update: Up
           placeholder="描述目标、输入和结果"
         />
       </FieldRow>
-      <FieldRow title="分类">
-        <Input
-          aria-label="工作流分类"
-          value={meta.category}
-          onChange={(e) => change({ category: e.target.value })}
-        />
+      <FieldRow title="分类目录">
+        <WorkflowFolder path={meta.category} change={(category) => change({ category })} />
       </FieldRow>
       <FieldRow title="标签">
         <Input
@@ -580,10 +590,10 @@ export function WorkflowSettings({ doc, update, id }: { doc: Drawing; update: Up
         </FieldRow>
       ))}
       <FieldRow title="时区">
-        <Input
-          aria-label="时区"
+        <TimezonePicker
+          label="时区"
           value={meta.settings.timezone}
-          onChange={(e) => change({ settings: { ...meta.settings, timezone: e.target.value } })}
+          change={(timezone) => change({ settings: { ...meta.settings, timezone } })}
         />
       </FieldRow>
       {id && (

@@ -7,7 +7,7 @@
 > 文档性质：基于官方标签源码与 npm 发布包的静态技术调研；**不是实机集成验收报告**。本文主体保留 Phase 0 当时结论，当前实现与验证状态以 `DEVELOPMENT_PROGRESS.md` 为准。
 > 结论：**Conditional-Go（有条件继续）**。DSH 能承载插件界面、模型、工具、Agent 与部分浏览器自动化，但 Workflow Studio 的确定性执行内核、运行持久化、审批恢复、加密凭据中心、任意代码隔离和录制器仍需项目自行实现或引入明确的适配组件。
 >
-> 0.1.8 实现说明见[架构](ARCHITECTURE.md)和 [Copilot 引用与预览](COPILOT.md)。工作台从 DSH 侧栏打开，Copilot 通过 `ctx.llm.stream` 调用模型。用户可用 `@` 引用当前草稿中的节点、工作流库中的工作流及其节点、可用的节点类型。Agent 和 Skill 节点仍使用父会话解析资源。下文对 Session 持久化的调研仅描述宿主能力，Copilot 无需订阅会话事件。
+> 0.1.9 实现说明见[架构](ARCHITECTURE.md)和 [Copilot 引用与预览](COPILOT.md)。工作台从 DSH 侧栏打开，Copilot 通过 `ctx.llm.stream` 调用模型。用户可用 `@` 引用当前草稿中的节点、工作流库中的工作流及其节点、可用的节点类型。Agent 和 Skill 节点仍使用父会话解析资源。下文对 Session 持久化的调研仅描述宿主能力，Copilot 无需订阅会话事件。
 
 ## 1. 执行摘要
 

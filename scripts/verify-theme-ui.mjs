@@ -1,3 +1,4 @@
+import { chooseOption } from './choose-option.mjs'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
@@ -28,11 +29,11 @@ await verifyUi(async ({ origin }) => {
     await page.locator('html[data-theme=dark][data-theme-source=dark]').waitFor()
     assert.equal(await page.evaluate(() => localStorage.getItem('dsh-theme')), null)
     const preference = page.getByRole('combobox', { name: '界面主题' })
-    await preference.selectOption('system')
+    await chooseOption(preference, 'system')
     await page.locator('html[data-theme=light]').waitFor()
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.locator('html[data-theme=dark]').waitFor()
-    await preference.selectOption('dark')
+    await chooseOption(preference, 'dark')
 
     // The light host must take priority over both the saved dark preference and system mode.
     await page.addInitScript(() => {

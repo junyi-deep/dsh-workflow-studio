@@ -1,3 +1,6 @@
+import { ScheduleEditor } from '@/components/schedule-editor'
+import { describeRule, encodeRule, parseRule, standard } from '@/lib/schedule-rule'
+import { ChoiceSelect } from '@/components/choice-select'
 import { useEffect, useState } from 'react'
 import { CalendarClock, Download, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Link } from 'react-router'
@@ -42,20 +45,6 @@ type Schedule = {
 
 type Operation = { kind: 'create' } | { kind: 'edit' | 'enable' | 'disable' | 'delete'; schedule: Schedule }
 const pageSize = 12
-const presets = [
-  ['工作日 09:00', '0 9 * * 1-5'],
-  ['每天 09:00', '0 9 * * *'],
-  ['每小时', '0 * * * *'],
-  ['每 15 分钟', '*/15 * * * *'],
-]
-const zones = [
-  ...new Set([
-    'Asia/Shanghai',
-    'UTC',
-    Intl.DateTimeFormat().resolvedOptions().timeZone,
-    ...(Intl.supportedValuesOf?.('timeZone') ?? []),
-  ]),
-]
 const time = (date: string | null | undefined, timezone: string) => {
   if (!date) return '—'
   try {
@@ -99,8 +88,10 @@ function Editor({
   const initial = records.find((item) => item.id === current?.workflowId)
   const [workflowId, setWorkflowId] = useState(current?.workflowId ?? '')
   const [triggerId, setTriggerId] = useState(defaultEntry(initial, current?.triggerNodeId))
-  const [cron, setCron] = useState(current?.cron ?? presets[0][1])
-  const [timezone, setTimezone] = useState(current?.timezone ?? 'Asia/Shanghai')
+  const [cron, setCron] = useState(current?.cron ?? encodeRule(standard))
+  const [timezone, setTimezone] = useState(
+    current?.timezone ?? localStorage.getItem('studio:timezone') ?? 'Asia/Shanghai',
+  )
   const [input, setInput] = useState(JSON.stringify(current?.input === undefined ? {} : current.input, null, 2))
   const [enabled, setEnabled] = useState(enable || !current || current.enabled)
   const [confirmed, setConfirmed] = useState(false)
@@ -191,13 +182,13 @@ function Editor({
           </label>
           <label className="field">
             触发入口
-            <select
+            <ChoiceSelect
               aria-label="触发入口"
               data-tip="只执行所选入口的分支"
               disabled={!entries.length}
               value={triggerId}
-              onChange={(e) => {
-                setTriggerId(e.target.value)
+              onValueChange={(nextValue) => {
+                setTriggerId(nextValue)
                 setConfirmed(false)
               }}
             >
@@ -211,7 +202,7 @@ function Editor({
                   {node.name} · {node.id}
                 </option>
               ))}
-            </select>
+            </ChoiceSelect>
           </label>
         </div>
         {changed && (
@@ -220,45 +211,7 @@ function Editor({
             {workflow.version}，请核对触发入口和输入。
           </p>
         )}
-        <div className="form-grid">
-          <label className="field">
-            Cron（分 时 日 月 周）
-            <Input
-              className="font-mono"
-              aria-label="Cron（分 时 日 月 周）"
-              value={cron}
-              onChange={(e) => setCron(e.target.value)}
-              spellCheck={false}
-            />
-          </label>
-          <label className="field">
-            IANA 时区
-            <Input
-              aria-label="IANA 时区"
-              data-tip="选择时区，或输入完整的 IANA 时区名称"
-              list="schedule-zones"
-              value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-            />
-            <datalist id="schedule-zones">
-              {zones.map((zone) => (
-                <option key={zone} value={zone} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-        <div className="toolbar" aria-label="常用时间">
-          {presets.map(([label, value]) => (
-            <Button
-              key={value}
-              size="sm"
-              variant={cron === value ? 'secondary' : 'outline'}
-              onClick={() => setCron(value)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
+        <ScheduleEditor cron={cron} change={setCron} timezone={timezone} setTimezone={setTimezone} />
         <label className="field">
           运行输入 JSON
           <Textarea
@@ -376,7 +329,7 @@ export default function Schedules() {
       <div className="page-heading">
         <div>
           <h1>计划</h1>
-          <p>按 Cron 和时区自动运行工作流。下次和上次触发时间均按计划时区显示。</p>
+          <p>选择重复时间或填写 Cron 表达式。下次和上次触发时间均按计划时区显示。</p>
         </div>
         <div className="toolbar">
           <ActionButton
@@ -399,7 +352,7 @@ export default function Schedules() {
             <Download aria-hidden />
             导出
           </ActionButton>
-          <Button data-tip="为工作流创建 Cron 计划" onClick={() => void edit({ kind: 'create' })}>
+          <Button data-tip="为工作流设置循环执行时间" onClick={() => void edit({ kind: 'create' })}>
             <Plus aria-hidden />
             新建计划
           </Button>
@@ -420,12 +373,12 @@ export default function Schedules() {
               setPage(1)
             }}
           />
-          <select
+          <ChoiceSelect
             data-tip="按启用状态或异常筛选"
             aria-label="计划状态"
             value={scope}
-            onChange={(e) => {
-              setScope(e.target.value)
+            onValueChange={(nextValue) => {
+              setScope(nextValue)
               setPage(1)
             }}
           >
@@ -433,7 +386,7 @@ export default function Schedules() {
             <option value="enabled">已启用</option>
             <option value="disabled">已停用</option>
             <option value="issues">异常或漏跑</option>
-          </select>
+          </ChoiceSelect>
         </div>
         {schedules.loading ? (
           <PageLoading />
@@ -456,6 +409,7 @@ export default function Schedules() {
               const trigger = workflow?.definition.nodes.find((n) => n.id === item.triggerNodeId)
               const stale = workflow && workflow.version !== item.workflowVersion
               const workflowName = name(item)
+              const rule = parseRule(item.cron)
               return (
                 <article key={item.id} className="studio-table">
                   <Link to={'/designer/' + item.workflowId} className="studio-name">
@@ -471,6 +425,7 @@ export default function Schedules() {
                     </span>
                   </Link>
                   <div className="schedule-cron">
+                    {rule && <div>{describeRule(rule)}</div>}
                     <code>{item.cron}</code>
                     <small>{item.timezone}</small>
                   </div>
@@ -490,7 +445,7 @@ export default function Schedules() {
                   <div className="row-actions">
                     <ActionButton
                       label={'编辑 ' + workflowName + ' 的计划'}
-                      tooltip="修改入口、Cron、时区与运行输入"
+                      tooltip="修改入口、时间、时区与运行输入"
                       variant="ghost"
                       size="icon-sm"
                       onClick={() => void edit({ kind: 'edit', schedule: item })}

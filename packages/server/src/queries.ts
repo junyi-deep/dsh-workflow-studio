@@ -42,8 +42,10 @@ export function listWorkflows(storage: Storage, query: WorkflowListQuery, read: 
     values.push(Number(query.favorite))
   }
   if (query.category) {
-    where.push("json_extract(definition_json,'$.category')=?")
+    const path = "coalesce(nullif(json_extract(definition_json,'$.category'),''),'general')"
+    where.push(query.recursive ? `(${path}=? OR instr(${path},?)=1)` : path + '=?')
     values.push(query.category)
+    if (query.recursive) values.push(query.category + '/')
   }
   for (const tag of query.tags ?? []) {
     where.push("EXISTS (SELECT 1 FROM json_each(definition_json,'$.tags') WHERE value=?)")

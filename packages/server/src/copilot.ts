@@ -1,3 +1,4 @@
+import { testProposal } from './proposal-test.js'
 import { modelContext, forModel } from './copilot-context.js'
 import { compileActions } from './copilot-actions.js'
 import { responseSignal } from './cancellation.js'
@@ -141,6 +142,12 @@ export function registerCopilotRoutes(
     target?: ProposalTarget,
     structured?: ReturnType<typeof compileActions>,
   ) {
+    // Host bindings belong to the user. Generated definitions and patches cannot redirect them.
+    for (const key of ['workspaceId', 'sessionId'] as const) {
+      const id = before?.settings[key]
+      if (id) definition.settings[key] = id
+      else delete definition.settings[key]
+    }
     if (!before && !structured?.readOnly && services.preflight) definition = completeNewWorkflow(definition)
     const checked = await services.preflight?.(definition)
     if (checked) {
@@ -311,6 +318,14 @@ export function registerCopilotRoutes(
     if (proposals.get(confirmToken)?.applying) throw new StudioError(409, 'ALREADY_APPLYING', '提案正在应用。')
     proposals.delete(confirmToken)
     return reply.code(204).send()
+  })
+
+  app.post('/api/copilot/test', async (request) => {
+    const { confirmToken } = parseInput(copilotApplySchema, request.body)
+    const pending = proposals.get(confirmToken)
+    if (!pending || pending.expiresAt <= Date.now() || pending.applying)
+      throw new StudioError(409, 'CONFIRMATION_EXPIRED', '请重新生成提案。')
+    return testProposal(pending.definition)
   })
 
   app.post('/api/copilot/apply', async (request) => {

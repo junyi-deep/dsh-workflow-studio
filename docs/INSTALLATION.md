@@ -36,10 +36,10 @@ dsh --profile web
 
 ## 安装指定版本
 
-从 [v0.1.8 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.1.8) 下载 `dsh-workflow-studio-0.1.8.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
+从 [v0.1.9 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.1.9) 下载 `dsh-workflow-studio-0.1.9.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
 
 ```bash
-shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.1.8.tgz"
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.1.9.tgz"
 ```
 
 独立的 DSH Web 实例将 `tauri` 换成 `web`。在插件列表中确认版本和启用状态。
@@ -53,7 +53,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.8.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.9.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。
@@ -76,7 +76,7 @@ dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.1.8.tgz"
 
 在 DSH 中配置可直接调用的模型，然后打开工作台「设置」检查 AI Copilot 是否可用。需要固定提供方和模型时，在启动 DSH 前设置 `DSH_WORKFLOW_PROVIDER` 和 `DSH_WORKFLOW_MODEL`。仅支持会话的 `acp-*` 提供方无法用于 Copilot。配置好模型后，可在设计器的「AI 助手」输入 `@` 选择节点并请求解释。详见 [Copilot 引用与预览](COPILOT.md)。
 
-运行 Agent 或 Skill 节点还需要支持子代理的 DSH 主会话。请先在主会话选择可用的模型，再在节点配置中选择父会话并检查可用资源。
+运行 Agent 或 Skill 节点需要宿主支持子代理。可在「设置」指定默认工作区，或在工作流设置绑定现有会话。参见[工作区与会话](USER_GUIDE.md#选择工作区和绑定会话)。
 
 ## 浏览器和代码执行
 

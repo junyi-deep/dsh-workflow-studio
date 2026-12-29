@@ -5,7 +5,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.script-settings select {
+.script-settings .choice-trigger {
   width: 100%;
   min-width: 0;
   height: 34px;

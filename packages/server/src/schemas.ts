@@ -32,6 +32,7 @@ export const workflowQuerySchema = z.object({
         .slice(0, 20)
     }),
   category: z.string().max(60).optional(),
+  recursive: booleanQuery.optional(),
   favorite: booleanQuery.optional(),
   sort: z.enum(['name', 'createdAt', 'updatedAt', 'lastRunAt', 'runCount']).default('updatedAt'),
   order: z.enum(['asc', 'desc']).default('desc'),

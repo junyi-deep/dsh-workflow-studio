@@ -209,6 +209,16 @@
       },
       "type": "object",
       "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
         "maxConcurrency": {
           "default": 4,
           "type": "integer",

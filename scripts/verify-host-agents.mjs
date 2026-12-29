@@ -1,3 +1,4 @@
+import { verifyHostWorkspaces } from './verify-host-workspaces.mjs'
 // Run after packaging. DSH_TEST_CLI names the rc.5 executable and
 // DSH_TEST_LLM_MODULE its @deepseek-ai/dsh-llm/lib/index.js module.
 // Both profiles are isolated from the caller's account and database.
@@ -70,7 +71,8 @@ async function verifyDirectCopilot(page) {
   await page.getByRole('button', { name: 'Workflow Studio', exact: true }).click()
   const frame = page.locator('iframe[title="DSH Workflow Studio"]')
   const studio = frame.contentFrame()
-  await studio.getByRole('link', { name: 'AI Copilot', exact: true }).click()
+  await studio.getByRole('link', { name: '设计器', exact: true }).click()
+  await studio.getByRole('button', { name: 'AI 助手', exact: true }).click()
   const input = studio.getByLabel('描述工作流需求')
   await expect(input).toBeVisible()
   await expect(studio.getByRole('group', { name: '选择助手来源' })).toHaveCount(0)
@@ -99,19 +101,16 @@ async function verifyDirectCopilot(page) {
   await studio.getByRole('button', { name: '展开提案预览' }).click()
   await expect(studio.getByRole('dialog')).toBeVisible()
   await studio.getByRole('button', { name: '关闭提案预览' }).click()
-  assert.deepEqual(calls, ['generate'])
+  assert.deepEqual(calls, ['generate', 'test'])
   await studio.getByRole('button', { name: '取消提案' }).click()
   await expect(preview).toHaveCount(0)
   await submit('重新生成每日汇总。')
   await expect(preview).toBeVisible()
-  assert.deepEqual(calls, ['generate', 'cancel', 'generate'])
-  await studio.getByRole('button', { name: '确认应用' }).click()
-  await expect(studio.getByRole('link', { name: '在画布打开' })).toBeVisible()
-  assert.deepEqual(calls, ['generate', 'cancel', 'generate', 'apply'])
-  await studio.getByRole('link', { name: '在画布打开' }).click()
+  assert.deepEqual(calls, ['generate', 'test', 'cancel', 'generate', 'test'])
+  await studio.getByRole('button', { name: '应用到画布' }).click()
   const nodes = studio.locator('.graph-stage:not(.proposal-stage) .react-flow__node')
   await expect(nodes).toHaveCount(3)
-  await studio.getByRole('button', { name: 'AI 助手', exact: true }).click()
+  assert.deepEqual(calls, ['generate', 'test', 'cancel', 'generate', 'test', 'apply'])
   await input.fill('在 @等待一秒')
   const waitNode = studio.getByRole('option').filter({ hasText: /当前画布.*delay/ })
   await expect(waitNode).toBeVisible()
@@ -135,7 +134,7 @@ async function verifyDirectCopilot(page) {
   await expect(nodes).toHaveCount(4)
   await studio.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(nodes).toHaveCount(3)
-  assert.deepEqual(calls, ['generate', 'cancel', 'generate', 'apply', 'modify', 'apply'])
+  assert.deepEqual(calls, ['generate', 'test', 'cancel', 'generate', 'test', 'apply', 'modify', 'test', 'apply'])
   console.log('Direct sidebar Copilot preview, cancellation, confirmation, draft-only update and undo passed.')
 }
 
@@ -217,6 +216,7 @@ async function verify(browser, offlineModel) {
       assert.equal(text, type === 'skill' ? 'SKILL_CONFIRMED_BY_TOOL' : 'OFFLINE_MODEL_OK')
       console.log(type, result.state, text)
     }
+    await verifyHostWorkspaces({ page, base, get, post, parentId })
     const proposal = await post('copilot/generate', { prompt: 'Create a manual workflow' })
     const applied = await post('copilot/apply', { confirmToken: proposal.confirmToken })
     assert.equal(applied.workflow.definition.name, 'Local proposal')

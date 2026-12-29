@@ -7,6 +7,7 @@ import { startStandalone } from '@dsh-workflow/server'
 import { createDshCatalogServices, createDshCopilotServices, createDshModelAdapter } from './adapters.js'
 import { createPlaywrightBrowserServices } from './browser.js'
 import { createDshAgentAdapters, createDshAgentDirectory } from './agents.js'
+import { createDshWorkspaces } from './workspaces.js'
 import { workflowDatabase } from './paths.js'
 
 export const name = 'dsh-workflow-studio'
@@ -149,7 +150,8 @@ export function apply(ctx, config = {}) {
     // Optional services can appear after webServer. Resolve them when a
     // request arrives, keeping parent identity bound to the live registry.
     const agentOptions = { ...config.agentOptions, parent: config.parent }
-    const directory = createDshAgentDirectory(ctx, agentOptions)
+    const workspaces = config.parent ? undefined : createDshWorkspaces(ctx)
+    const directory = createDshAgentDirectory(ctx, { ...agentOptions, workspaces })
     const model = createDshModelAdapter(ctx, { dynamic: true })
     const catalog = createDshCatalogServices(ctx, { directory })
     const copilot = createDshCopilotServices(ctx, model)
@@ -178,7 +180,7 @@ export function apply(ctx, config = {}) {
       adapters: { model, ...agents, browser: browser.adapter },
       browser: browser.services,
       browserDataDirectory,
-      dsh: { ...catalog, copilot, available: true, version: null, reason: null },
+      dsh: { ...catalog, workspaces, copilot, available: true, version: null, reason: null },
     })
     const address = app.server.address()
     if (!address || typeof address === 'string') throw new Error('Workflow service did not bind a TCP port')

@@ -51,7 +51,8 @@ await verifyUi(
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('websocket', (socket) => {
       if (!socket.url().includes('/api/events')) return
-      if (socket.url().includes('?') || socket.url().includes(authToken)) errors.push('Token appeared in websocket URL')
+      if (socket.url().includes('?') || socket.url().includes(authToken))
+        errors.push('Token appeared in websocket URL')
       socket.on('framereceived', ({ payload }) => events.push(JSON.parse(String(payload))))
     })
     page.on('response', (response) => {
@@ -96,7 +97,11 @@ await verifyUi(
       const { id } = await launch.json()
       const run = await service.engine.waitForRun(id)
       assert.equal(run.state, 'SUCCESS', run.error)
-      for (let i = 0; i < 100 && !events.some((event) => event.runId === id && event.payload?.state === 'SUCCESS'); i++)
+      for (
+        let i = 0;
+        i < 100 && !events.some((event) => event.runId === id && event.payload?.state === 'SUCCESS');
+        i++
+      )
         await page.waitForTimeout(20)
       assert.ok(events.some((event) => event.runId === id && event.payload?.state === 'SUCCESS'))
       const node = run.nodes.find((n) => n.nodeId === 'shot')
@@ -118,7 +123,7 @@ await verifyUi(
       const submit = async (text) => {
         await input.fill(text)
         await button('发送').click()
-        await button('确认应用').waitFor()
+        await button('应用到画布').waitFor()
       }
       await submit('生成订单摘要')
       await page.getByText('生成了订单摘要提案。', { exact: true }).waitFor()
@@ -129,8 +134,14 @@ await verifyUi(
       await page.getByText('名称已修改。', { exact: true }).waitFor()
       assert.equal((await service.services.stats()).workflows, 1)
       await page.screenshot({ path: resolve(out, 'copilot-proposal.png') })
-      await button('确认应用').click()
-      await page.getByRole('link', { name: '在画布打开' }).waitFor()
+      await button('应用到画布').click()
+      await button('解释流程').click()
+      await page.getByText('工作流从输入中整理订单摘要。', { exact: true }).waitFor()
+      assert.equal((await service.services.stats()).workflows, 1)
+      await button('撤销').click()
+      await button('重做').click()
+      await button('手动保存').click()
+      await page.waitForURL(/designer\/[0-9a-f-]{36}/)
       assert.equal((await service.services.stats()).workflows, 2)
       const record = (
         await service.services.workflows.list({
@@ -143,12 +154,6 @@ await verifyUi(
       ).items[0]
       assert.equal(record.version, 1)
       assert.equal(record.enabled, false)
-      await button('解释流程').click()
-      await page.getByText('工作流从输入中整理订单摘要。', { exact: true }).waitFor()
-      await button('撤销应用').click()
-      await button('确认删除未使用的新工作流').click()
-      await page.waitForFunction(() => location.search === '')
-      assert.equal((await service.services.stats()).workflows, 1)
       assert.deepEqual(errors, [])
       console.log(
         'Local Copilot UI cancellation, iterative revision, preview, one confirmed creation, explanation and safe undo passed.',

@@ -1,3 +1,4 @@
+import { chooseOption } from './choose-option.mjs'
 // Browser regression checks use a fresh in-memory Runtime and an isolated Vite cache.
 import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir } from 'node:fs/promises'
@@ -167,13 +168,13 @@ await verifyUi(async ({ service, origin, target }) => {
 
     await open('/versions?workflowId=' + loop.id)
     const pick = label => page.getByRole('combobox', { name: label, exact: true })
-    await pick('基准版本').selectOption('1')
-    await pick('对比版本').selectOption('3')
+    await chooseOption(pick('基准版本'), '1')
+    await chooseOption(pick('对比版本'), '3')
     const diff = page.locator('.studio-diff')
     assert.ok((await diff.textContent()).includes(loop.definition.name))
     assert.ok((await diff.textContent()).includes('更新后的名称'))
     await button('交换版本').click()
-    assert.equal(await pick('对比版本').inputValue(), '1')
+    assert.equal(await pick('对比版本').getAttribute('data-value'), '1')
     await shot('versions')
     await button('恢复 v1').click()
     await request('/workflows/' + loop.id, 'PATCH', { expectedVersion: 4, definition: { ...snapshot.definition, name: '远端第五版' } })
@@ -230,15 +231,15 @@ await verifyUi(async ({ service, origin, target }) => {
     await button('添加凭据').hover()
     await page.locator('#studio-tip').filter({ hasText: '加密凭据' }).waitFor()
     await button('添加凭据').click()
-    await pick('凭据类型').selectOption('oauth2')
+    await chooseOption(pick('凭据类型'), 'oauth2')
     const secret = page.getByLabel('clientSecret', { exact: true })
     assert.equal(await secret.getAttribute('type'), 'password')
     await secret.fill('discard-me')
     await button('取消').click()
     await button('添加凭据').click()
-    await pick('凭据类型').selectOption('oauth2')
+    await chooseOption(pick('凭据类型'), 'oauth2')
     assert.equal(await secret.inputValue(), '')
-    await pick('凭据类型').selectOption('api-key')
+    await chooseOption(pick('凭据类型'), 'api-key')
     await page.getByLabel('名称', { exact: true }).fill('回归凭据')
     await page.getByLabel('apiKey').fill('test-key-only')
     await button('安全保存').click()

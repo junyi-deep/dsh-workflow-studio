@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { useMemo, useState } from 'react'
 import { GitBranch, Save } from 'lucide-react'
 import { useApiData } from '@/hooks/use-api'
@@ -76,14 +77,14 @@ export function RecordingInsert({
         </DialogHeader>
         <label className="field">
           目标工作流
-          <select
+          <ChoiceSelect
             className="recorder-select"
             aria-label="录制目标工作流"
             data-tip="选择已有工作流"
             disabled={busy}
             value={id}
-            onChange={(e) => {
-              setId(e.target.value)
+            onValueChange={(nextValue) => {
+              setId(nextValue)
               setEdge('')
               setError('')
             }}
@@ -96,19 +97,19 @@ export function RecordingInsert({
                 {w.definition.name} · v{w.version}
               </option>
             ))}
-          </select>
+          </ChoiceSelect>
         </label>
         {workflow && (
           <label className="field">
             插入位置
-            <select
+            <ChoiceSelect
               className="recorder-select"
               aria-label="插入位置"
               data-tip="只拆分所选连线，保留端口和条件"
               disabled={busy}
               value={location?.key ?? ''}
-              onChange={(e) => {
-                setEdge(e.target.value)
+              onValueChange={(nextValue) => {
+                setEdge(nextValue)
                 setError('')
               }}
             >
@@ -118,7 +119,7 @@ export function RecordingInsert({
                   {item.title}
                 </option>
               ))}
-            </select>
+            </ChoiceSelect>
           </label>
         )}
         {sensitive.map((command) => {
@@ -126,12 +127,13 @@ export function RecordingInsert({
           return (
             <label className="field" key={key}>
               步骤 {data.commands.indexOf(command) + 1} · {command.locator?.value} 的凭据
-              <select
+              <ChoiceSelect
                 className="recorder-select"
                 required
+                aria-label={'第 ' + (data.commands.indexOf(command) + 1) + ' 步凭据'}
                 data-tip="引用凭据中的字段，工作流不会保存密码"
                 value={bindings[key] ?? ''}
-                onChange={(e) => setBindings({ ...bindings, [key]: e.target.value })}
+                onValueChange={(nextValue) => setBindings({ ...bindings, [key]: nextValue })}
               >
                 <option value="">{credentials.data?.length ? '选择凭据字段' : '请先在凭据中心创建凭据'}</option>
                 {credentials.data?.flatMap((item) =>
@@ -141,7 +143,7 @@ export function RecordingInsert({
                     </option>
                   )),
                 )}
-              </select>
+              </ChoiceSelect>
             </label>
           )
         })}

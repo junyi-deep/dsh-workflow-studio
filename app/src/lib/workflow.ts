@@ -27,11 +27,17 @@ export function redactDefinition<T>(definition: T): T {
   return mask(definition) as T
 }
 
+// Only use this on parsed imports or export copies, never the editor's live document.
+export function clearWorkspaceBinding<T extends WorkflowDefinition>(definition: T): T {
+  delete definition.settings.workspaceId
+  delete definition.settings.sessionId
+  for (const node of definition.nodes) if (/^(?:agent|skill)$/i.test(node.type.trim())) delete node.config.parentId
+  return definition
+}
+
 export function exportDefinition(definition: WorkflowDefinition, version?: number) {
-  downloadText(
-    definition.name + (version ? '-v' + version : '') + '.json',
-    JSON.stringify(redactDefinition(definition), null, 2),
-  )
+  const portable = clearWorkspaceBinding(redactDefinition(definition))
+  downloadText(definition.name + (version ? '-v' + version : '') + '.json', JSON.stringify(portable, null, 2))
 }
 export function inputText(definition?: WorkflowDefinition) {
   return JSON.stringify(definition?.exampleInput === undefined ? {} : definition.exampleInput, null, 2)

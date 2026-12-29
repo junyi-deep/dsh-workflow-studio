@@ -17,7 +17,7 @@ export function forModel<T>(input: T): T {
     return Object.fromEntries(
       Object.entries(entry).map(([key, item]) => [
         key,
-        /^(?:credentialId|cdpEndpoint|cdpUrl|密码|密钥|令牌|验证码|口令)$/i.test(key) ||
+        /^(?:workspaceId|parentId|credentialId|cdpEndpoint|cdpUrl|密码|密钥|令牌|验证码|口令)$/i.test(key) ||
         (field === 'query' && isSensitiveQueryKey(key)) ||
         (hide && /^(value|input|text)$/i.test(key))
           ? '[REDACTED]'

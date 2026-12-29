@@ -1416,8 +1416,112 @@ export function createPlaywrightBrowserServices(options = {}) {
     }
   }
 
+  // Only inspect an explicitly selected recording page or a URL supplied by
+  // the user. No model-produced navigation, typing or clicking occurs here.
+  async function observe({ sessionId, url, signal }, consume) {
+    const runId = randomUUID()
+    try {
+      let entry
+      if (sessionId) {
+        const session = existingSession(checkedId(sessionId, undefined, 'sessionId'))
+        if (!session.recorder) throw new BrowserSidecarError('Recording required', 'BROWSER_NOT_RECORDING')
+        entry = currentPage(session)
+      } else {
+        const result = await execute({
+          runId,
+          nodeId: 'observe',
+          input: { operation: 'navigate', url: httpUrl(url), timeoutMs: 12000 },
+          signal,
+        })
+        const session = existingSession(resolveRunSession(runId, 'default'))
+        entry = currentPage(session, result.pageId)
+      }
+      const { page } = entry
+      const address = httpUrl(page.url())
+      const controls = await controlled(
+        () =>
+          page.evaluate(() => {
+            const trim = (s) => s?.trim().replace(/\s+/g, ' ').slice(0, 72)
+            const tags =
+              'a[href],button,input,select,textarea,[role=button],[role=link],[role=tab],h1,h2,h3,table,[data-testid]'
+            const found = []
+            for (const el of document.querySelectorAll(tags)) {
+              if (found.length >= 60) break
+              if (
+                !el.getClientRects().length ||
+                el.closest('[hidden],[aria-hidden=true],[contenteditable]') ||
+                getComputedStyle(el).visibility === 'hidden'
+              )
+                continue
+              const tag = el.localName
+              const type = el.getAttribute('type')
+              const privateField =
+                type === 'password' ||
+                /secret|token|password|one-time-code|cc-number|密码|验证码/i.test(
+                  [el.id, el.getAttribute('name'), el.getAttribute('autocomplete')].join(' '),
+                )
+              const label = trim(
+                el.getAttribute('aria-label') ||
+                  el.labels?.[0]?.textContent ||
+                  el.getAttribute('placeholder') ||
+                  (['button', 'a', 'h1', 'h2', 'h3'].includes(tag) ? el.textContent : ''),
+              )
+              const testId = el.getAttribute('data-testid')
+              const locator =
+                el.id && el.id.length < 80
+                  ? { kind: 'locator', value: '#' + CSS.escape(el.id) }
+                  : testId && testId.length < 80
+                    ? { kind: 'locator', value: '[data-testid="' + CSS.escape(testId) + '"]' }
+                    : el.getAttribute('name')
+                      ? { kind: 'locator', value: tag + '[name="' + CSS.escape(el.getAttribute('name')) + '"]' }
+                      : !label
+                        ? null
+                        : el.getAttribute('placeholder') === label
+                          ? { kind: 'getByPlaceholder', value: label }
+                          : el.labels?.length
+                            ? { kind: 'getByLabel', value: label }
+                            : { kind: 'getByText', value: label, options: { exact: true } }
+              if (locator) found.push({ tag, type, label, locator, privateField })
+            }
+            return found
+          }),
+        signal,
+        3000,
+      )
+      const outline = { url: visibleUrl(address), controls }
+      async function check(steps) {
+        const missing = []
+        let checked = 0,
+          deferred = 0,
+          afterAction = false
+        for (const [i, step] of steps.entries()) {
+          throwIfAborted(signal)
+          if (step.operation === 'navigate') afterAction = visibleUrl(step.url) !== outline.url
+          if (step.locator) {
+            if (afterAction || checked >= 30) {
+              deferred++
+              continue
+            }
+            checked++
+            if (page.url() !== address) throw new BrowserSidecarError('Page changed', 'PAGE_CHANGED')
+            const count = await controlled(() => makeLocator(page, step.locator).count(), signal, 1200).catch(
+              () => 0,
+            )
+            if (count !== 1 && !(step.operation === 'extract-elements' && count > 0)) missing.push(i + 1)
+          }
+          if (['click', 'double-click', 'select', 'check', 'fill', 'type'].includes(step.operation))
+            afterAction = true
+        }
+        return { checked, missing, deferred }
+      }
+      return await consume({ outline, check })
+    } finally {
+      if (!sessionId) await closeRun(runId)
+    }
+  }
+
   const adapter = { execute, closeRun, allowEvaluate: options.allowEvaluate === true }
-  const services = { status, start, stop, steps, generate, replay }
+  const services = { status, start, stop, steps, generate, replay, observe }
   return {
     adapter,
     services,

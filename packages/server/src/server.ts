@@ -1,3 +1,4 @@
+import { registerRecordingAssistant } from './recording-assistant.js'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import Fastify, { LogController, type FastifyInstance } from 'fastify'
@@ -6,6 +7,7 @@ import websocket from '@fastify/websocket'
 import type { WebSocket } from 'ws'
 import { registerCopilotRoutes } from './copilot.js'
 import { errorBody, StudioError } from './errors.js'
+import { registerLibraryRoutes } from './library.js'
 import { registerRestRoutes } from './routes.js'
 import { configureSecurity, isAllowedOrigin } from './security.js'
 import type { StudioServerOptions, StudioServices } from './types.js'
@@ -49,14 +51,21 @@ export function createStudioServer(services: StudioServices, options: StudioServ
       maxAge: 600,
     })
     await api.register(websocket, {
-      options: { maxPayload: 64 * 1024, handleProtocols: (protocols) => (protocols.has('studio') ? 'studio' : false) },
+      options: {
+        maxPayload: 64 * 1024,
+        handleProtocols: (protocols) => (protocols.has('studio') ? 'studio' : false),
+      },
     })
 
     registerRestRoutes(api, services)
+    registerLibraryRoutes(api, services, options.bodyLimit)
+    registerRecordingAssistant(api, services)
     registerCopilotRoutes(api, services, options)
 
     api.get('/api/events', { websocket: true }, (socket, request) => {
-      socket.send(JSON.stringify({ type: 'ready', requestId: String(request.id), timestamp: new Date().toISOString() }))
+      socket.send(
+        JSON.stringify({ type: 'ready', requestId: String(request.id), timestamp: new Date().toISOString() }),
+      )
 
       let closed = false
       let unsubscribe: (() => void) | undefined

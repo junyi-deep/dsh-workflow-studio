@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { useState, useRef, useLayoutEffect } from 'react'
 import { Link, useLocation, useSearchParams, useNavigate } from 'react-router'
 import { ChevronRight, Copy, Layers, Pause, Play, Plus, RefreshCw, RotateCcw, Square, Trash2 } from 'lucide-react'
@@ -216,17 +217,17 @@ function BatchDialog({
                       {triggers.length > 1 && (
                         <label className="field">
                           触发入口
-                          <select
+                          <ChoiceSelect
                             value={r.triggerNodeId}
                             aria-label="触发入口"
-                            onChange={(e) => patch(i, { triggerNodeId: e.target.value })}
+                            onValueChange={(nextValue) => patch(i, { triggerNodeId: nextValue })}
                           >
                             {triggers.map((t) => (
                               <option key={t.id} value={t.id}>
                                 {t.name}
                               </option>
                             ))}
-                          </select>
+                          </ChoiceSelect>
                         </label>
                       )}
                       <label className="field">
@@ -411,16 +412,16 @@ export default function Executions() {
             value={params.get('workflowId') ?? ''}
             change={(id) => patch('workflowId', id)}
           />
-          <select
+          <ChoiceSelect
             aria-label="执行状态"
             value={params.has('active') ? 'active' : (params.get('state') ?? '')}
-            onChange={(e) => {
-              if (e.target.value === 'active') {
+            onValueChange={(nextValue) => {
+              if (nextValue === 'active') {
                 const next = new URLSearchParams(queryRef.current)
                 next.delete('state')
                 next.set('active', 'true')
                 filter(next)
-              } else patch('state', e.target.value)
+              } else patch('state', nextValue)
             }}
           >
             <option value="">全部状态</option>
@@ -430,7 +431,7 @@ export default function Executions() {
                 {stateLabels[s]}
               </option>
             ))}
-          </select>
+          </ChoiceSelect>
           {query && (
             <Button
               variant="ghost"

@@ -11,7 +11,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import type { WorkflowDefinition } from '@/lib/types'
-import { autoArrange, cardSize, drawing, type GraphNode } from './graph'
+import { overlaps, autoArrange, drawing, type GraphNode } from './graph'
 import { graphEdgeTypes, graphNodeTypes } from './nodeTypes'
 import './proposal-canvas.css'
 
@@ -47,19 +47,6 @@ function changes<T extends { id: string }>(before: T[] = [], after: T[]) {
     className: (id: string) =>
       added.has(id) ? 'proposal-added' : modified.has(id) ? 'proposal-modified' : undefined,
   }
-}
-
-function overlaps(nodes: GraphNode[]) {
-  const boxes = nodes
-    .map(({ position, data }) => ({ ...position, ...cardSize(data.node) }))
-    .sort((a, b) => a.x - b.x)
-  return boxes.some((a, i) => {
-    for (let j = i + 1; j < boxes.length && boxes[j].x < a.x + a.width; j++) {
-      const b = boxes[j]
-      if (a.y < b.y + b.height && b.y < a.y + a.height) return true
-    }
-    return false
-  })
 }
 
 function preview({ before, after }: Props) {
@@ -199,7 +186,7 @@ function Preview({ graph, expanded = false }: { graph: ReturnType<typeof preview
         )}
       </div>
       <div className="proposal-legend">
-        {graph.rearranged && <span className="proposal-layout-hint">节点重叠，仅预览自动排版</span>}
+        {graph.rearranged && <span className="proposal-layout-hint">已自动排版重叠节点</span>}
         {graph.counts.map(({ name, added, modified, removed }) => (
           <div key={name}>
             <span>{name}</span>

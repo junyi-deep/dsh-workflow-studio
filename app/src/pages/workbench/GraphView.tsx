@@ -308,7 +308,9 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
         Math.abs(auto.zoom - current.zoom) < 0.001
       const arrange = !last || last.fitToken !== fitToken || following
       const available = Math.min((width - 56) / bounds.width, (height - 100) / bounds.height)
-      const scale = arrange ? Math.min(1.12, Math.max(count <= 3 ? 0.32 : 0.8, available)) : current.zoom
+      const scale = arrange
+        ? Math.min(1.12, Math.max(count <= 3 ? 0.32 : count <= 6 ? 0.56 : 0.8, available))
+        : current.zoom
       let x = arrange
         ? (width - bounds.width * scale) / 2 - bounds.x * scale
         : current.x + (width - last.width) / 2

@@ -40,8 +40,8 @@ import { ErrorState, PageLoading } from '@/components/page-state'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useApiData } from '@/hooks/use-api'
-import { api, downloadText, jsonBody, readTextFile } from '@/lib/api'
-import { redactDefinition } from '@/lib/workflow'
+import { api, jsonBody, readTextFile } from '@/lib/api'
+import { clearWorkspaceBinding, exportDefinition } from '@/lib/workflow'
 import type { NodeDefinition, WorkflowNode, WorkflowRecord, WorkflowRun } from '@/lib/types'
 import { graphNodeTypes, graphEdgeTypes } from './workbench/nodeTypes'
 import { CanvasTools, ConnectionPreview, PropertiesToggle } from './workbench/GraphView'
@@ -104,8 +104,12 @@ function Editor({
   const { present: doc, revision } = state
   const { nodes, edges, meta } = doc
   const [compact, setCompact] = useState(window.innerWidth < 1060)
-  const [palette, showPalette] = useState(window.innerWidth >= 1060)
-  const [panel, showPanel] = useState<'settings' | 'copilot' | null>(null)
+  const [palette, showPalette] = useState(
+    window.innerWidth >= 1060 && !(window.innerWidth < 1280 && new URLSearchParams(route.search).has('assistant')),
+  )
+  const [panel, showPanel] = useState<'settings' | 'copilot' | null>(() =>
+    new URLSearchParams(route.search).has('assistant') ? 'copilot' : null,
+  )
   const [fit, refit] = useState(0)
   const [locked, lock] = useState(false)
   const [preview, setPreview] = useState<Definition | null>(null)
@@ -399,7 +403,7 @@ function Editor({
   async function importFile(source?: File) {
     if (!source) return
     try {
-      const data = parseDefinition(JSON.parse(await readTextFile(source)))
+      const data = clearWorkspaceBinding(parseDefinition(JSON.parse(await readTextFile(source))))
       const draft = crypto.randomUUID()
       putDraft(draftKey('new:' + draft), data, 0)
       navigate('/designer/new?draft=' + draft)
@@ -618,12 +622,7 @@ function Editor({
             size="icon-sm"
             label="导出工作流"
             tooltip="下载脱敏的工作流 JSON"
-            onClick={() =>
-              downloadText(
-                (meta.name || 'workflow') + '.json',
-                JSON.stringify(redactDefinition(definition), null, 2),
-              )
-            }
+            onClick={() => exportDefinition(definition)}
           >
             <Download aria-hidden />
           </ActionButton>
@@ -1010,7 +1009,7 @@ function Editor({
             aria-label={panel === 'copilot' ? 'AI 助手' : '配置面板'}
           >
             <div className="panel-title">
-              <h2>{panel === 'copilot' ? 'Copilot' : selected ? '节点配置' : edge ? '连线配置' : '工作流设置'}</h2>
+              <h2>{panel === 'copilot' ? 'AI 编排' : selected ? '节点配置' : edge ? '连线配置' : '工作流设置'}</h2>
               {panel !== 'copilot' && (selected || edge) && (
                 <ActionButton
                   label="工作流设置"

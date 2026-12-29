@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { ArrowUpCircle, ExternalLink, Video, RefreshCw } from 'lucide-react'
 import { useApiData } from '@/hooks/use-api'
@@ -34,14 +35,14 @@ function SensitiveInputs({
         return (
           <label className="grid gap-1.5" key={step}>
             第 {i + 1} 步 · {command.locator?.value || '输入'}
-            <select
+            <ChoiceSelect
               data-tip="从凭据中心选择字段，脚本内不存储明文"
               aria-label={'第 ' + (i + 1) + ' 步凭据'}
               value={current ? JSON.stringify([current.credentialId, current.credentialField]) : ''}
-              onChange={(event) => {
+              onValueChange={(nextValue) => {
                 const next = { ...bindings }
-                if (event.target.value) {
-                  const [credentialId, credentialField] = JSON.parse(event.target.value)
+                if (nextValue) {
+                  const [credentialId, credentialField] = JSON.parse(nextValue)
                   next[step] = { credentialId, credentialField }
                 } else delete next[step]
                 change(next)
@@ -55,7 +56,7 @@ function SensitiveInputs({
                   </option>
                 )),
               )}
-            </select>
+            </ChoiceSelect>
           </label>
         )
       })}
@@ -117,13 +118,14 @@ export function BrowserScriptSettings({ node, patch, canLeave }: Props) {
           <RefreshCw aria-hidden />
         </ActionButton>
       </div>
-      <select
+      <ChoiceSelect
         id="script-library"
+        aria-label="浏览器脚本"
         data-tip="选择脚本，工作流将固定使用所选版本"
         value={id}
         disabled={list.loading}
-        onChange={(e) => {
-          const selected = list.data?.find((s) => s.id === e.target.value)
+        onValueChange={(nextValue) => {
+          const selected = list.data?.find((s) => s.id === nextValue)
           if (selected) select(selected)
         }}
       >
@@ -136,7 +138,7 @@ export function BrowserScriptSettings({ node, patch, canLeave }: Props) {
             {s.id === id && current ? current.name : s.name} · v{s.id === id ? version : s.version}
           </option>
         ))}
-      </select>
+      </ChoiceSelect>
       {revision.loading && id && <p role="status">正在读取脚本…</p>}
       {(list.error || revision.error) && (
         <p role="alert" className="graph-error">

@@ -16,6 +16,19 @@ const ctx = {
       const request = JSON.parse(messages[0].content[0].text)
       calls.push(request)
       assert.match(system, /Library references are read-only/)
+      if (request.request.includes('校准订单示例')) {
+        const fixed = request.request.includes('隔离测试诊断')
+        const definition = {
+          ...request.workflow,
+          exampleInput: fixed ? [{ title: '出库', priority: 6 }] : { title: '出库' },
+        }
+        yield {
+          type: 'text-delta',
+          text: JSON.stringify({ definition, summary: fixed ? '已改为数组输入' : '准备测试示例' }),
+        }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+        return
+      }
       const answer = system.includes('No actions')
         ? '只保留优先级大于 3 的订单，下一步提取标题。'
         : system.startsWith('Explain')
@@ -71,7 +84,15 @@ await verifyUi(
       await page.keyboard.insertText(text)
     }
     try {
+      await page.route(
+        '**/api/copilot/library',
+        (route) =>
+          route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Route not found' } } }),
+        { times: 1 },
+      )
       await page.goto(origin + '/copilot')
+      await expect(page).toHaveURL(/designer\/new\?assistant=1/)
+      await expect(page.getByRole('link', { name: 'AI Copilot' })).toHaveCount(0)
       await input.fill('abc@example.org')
       await expect(menu).toHaveCount(0)
       await button('引用工作流或节点').focus()
@@ -83,8 +104,8 @@ await verifyUi(
       await expect(menu.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true')
       await input.press('ArrowUp')
       await input.press('Enter')
-      await button('设为修改目标 订单优先级筛选').waitFor()
-      await expect(page.getByRole('combobox', { name: '工作流', exact: true })).toHaveValue('')
+      await button('移除引用 订单优先级筛选').waitFor()
+      await expect(page.getByText('Route not found')).toHaveCount(0)
       await append('和 @筛选高')
       await button('已保存节点').click()
       await option(/订单优先级筛选/).click()
@@ -108,15 +129,15 @@ await verifyUi(
       assert.ok(!JSON.stringify(first).includes('TEST_PRIVATE_MARKER'))
       await button('移除引用 筛选高优先级订单').click()
       await button('仅分析').click()
+      await page.goto(origin + '/copilot?workflowId=' + saved.id)
       await input.fill('将目标改名为每日订单复核')
-      await button('设为修改目标 订单优先级筛选').click()
-      await expect(page.getByRole('combobox', { name: '工作流', exact: true })).toHaveValue(saved.id)
       await expect(input).toHaveValue('将目标改名为每日订单复核')
       await button('解释流程').click()
       await page.getByText('工作流先筛选再映射。').waitFor()
       await expect(input).toHaveValue('将目标改名为每日订单复核')
       await button('发送').click()
-      await button('确认应用').waitFor()
+      await button('应用到画布').waitFor()
+      await page.getByText(/隔离试跑通过/).waitFor()
       assert.equal(calls.at(-1).workflow.name, definition.name)
       assert.equal((await service.services.workflows.get(saved.id)).version, 1)
       await button('取消提案').click()
@@ -162,6 +183,17 @@ await verifyUi(
       await expect(original).toHaveValue('每日订单复核')
       await button('撤销').click()
       await expect(original).toHaveValue('原始草稿')
+      assert.equal((await service.services.workflows.get(saved.id)).version, 1)
+      const previous = calls.length
+      await input.fill('校准订单示例')
+      await button('发送').click()
+      await page.getByText(/已自动修复一次.*隔离试跑通过/).waitFor()
+      assert.equal(calls.length, previous + 2)
+      assert.match(calls.at(-1).request, /试跑失败/)
+      await page.getByText('试跑输出').click()
+      await page.getByText(/出库/).first().waitFor()
+      await shoot('repair')
+      await button('取消提案').click()
       assert.equal((await service.services.workflows.get(saved.id)).version, 1)
       assert.deepEqual(errors, [])
       console.log('Copilot @ search, DSH model payloads, analysis, targeting, draft preview and undo passed.')

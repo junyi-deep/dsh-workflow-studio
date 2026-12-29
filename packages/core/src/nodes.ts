@@ -715,12 +715,15 @@ function integrationExecutors(options: RegistryOptions): NodeExecutor[] {
       async (context) => {
         if (!adapters.agent) throw new NodeUnavailableError('agent', 'AgentAdapter is required')
         const config = asRecord(context.render(context.config))
+        const parentId = config.parentId
+          ? String(config.parentId)
+          : await adapters.workspaceParent?.(context.workflowId, context.workflow, context.signal)
         const response = await adapters.agent.run({
           runId: context.runId,
           nodeId: context.node.id,
           signal: context.signal,
           input: {
-            ...(config.parentId ? { parentId: String(config.parentId) } : {}),
+            ...(parentId ? { parentId } : {}),
             agent: String(config.agent ?? ''),
             model: config.model as string | undefined,
             prompt: String(config.prompt ?? context.input ?? ''),
@@ -741,13 +744,16 @@ function integrationExecutors(options: RegistryOptions): NodeExecutor[] {
       async (context) => {
         if (!adapters.skill) throw new NodeUnavailableError('skill', 'SkillAdapter is required')
         const config = asRecord(context.render(context.config))
+        const parentId = config.parentId
+          ? String(config.parentId)
+          : await adapters.workspaceParent?.(context.workflowId, context.workflow, context.signal)
         return {
           output: await adapters.skill.execute({
             runId: context.runId,
             nodeId: context.node.id,
             signal: context.signal,
             input: {
-              ...(config.parentId ? { parentId: String(config.parentId) } : {}),
+              ...(parentId ? { parentId } : {}),
               skill: String(config.skill ?? ''),
               parameters: asRecord(config.parameters),
             },

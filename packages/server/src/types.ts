@@ -32,6 +32,7 @@ export interface WorkflowListQuery {
   search?: string
   tags?: string[]
   category?: string
+  recursive?: boolean
   favorite?: boolean
   sort: 'name' | 'createdAt' | 'updatedAt' | 'lastRunAt' | 'runCount'
   order: 'asc' | 'desc'
@@ -139,6 +140,7 @@ export interface CopilotDebugInput extends CopilotExplainInput {
 }
 
 export interface DshServices {
+  workspaces?: import('./workspaces.js').WorkspaceProvider
   listModels(): MaybePromise<unknown>
   availability?(): MaybePromise<{ models: boolean; agents: boolean; skills: boolean; copilot: boolean }>
   listSkills(parentId?: string, signal?: AbortSignal): MaybePromise<unknown>
@@ -147,6 +149,7 @@ export interface DshServices {
     generate(input: CopilotGenerateInput): MaybePromise<unknown>
     modify(input: CopilotModifyInput): MaybePromise<unknown>
     explain?(input: CopilotExplainInput): MaybePromise<unknown>
+    record?(input: { context: unknown; signal: AbortSignal }): MaybePromise<unknown>
     debug?(input: CopilotDebugInput): MaybePromise<unknown>
   }
 }
@@ -172,7 +175,17 @@ export interface BrowserReplayInput {
   input?: unknown
 }
 
+export type ObservedPage = {
+  outline: unknown
+  check: (
+    steps: import('@dsh-workflow/core').BrowserRecording['steps'],
+  ) => Promise<{ checked: number; missing: number[]; deferred: number }>
+}
 export interface BrowserServices {
+  observe?<T>(
+    input: { sessionId?: string; url?: string; signal: AbortSignal },
+    consume: (page: ObservedPage) => Promise<T>,
+  ): Promise<T>
   status(): MaybePromise<unknown>
   start?(input: BrowserStartInput): MaybePromise<unknown>
   stop?(input: BrowserSessionInput): MaybePromise<unknown>
@@ -200,6 +213,8 @@ export interface LaunchInput {
 }
 
 export interface StudioServices {
+  workspaces?: import('./workspaces.js').WorkspaceBindings
+  library?: import('./library.js').Library
   browserScripts?: Pick<
     import('@dsh-workflow/core').Storage,
     'listBrowserScripts' | 'getBrowserScript' | 'saveBrowserScript'

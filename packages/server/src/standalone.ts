@@ -1,3 +1,4 @@
+import { WorkspaceBindings } from './workspaces.js'
 import { mkdirSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, resolve, sep } from 'node:path'
@@ -21,6 +22,7 @@ import { StudioError, notFound } from './errors.js'
 import type { BrowserServices, DshServices, StudioServerOptions, StudioServices } from './types.js'
 import { ScheduleManager, checkVersion, selectEntry } from './schedules.js'
 import { impact, listLogs, listRuns, listWorkflows, references, stats } from './queries.js'
+import { createLibrary } from './library.js'
 import { assertRunnable, checkForSave, preflight, risks, testNode } from './preflight.js'
 import { TriggerManager, defaultTriggerDataDirectory } from './triggers.js'
 
@@ -147,6 +149,8 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
   const storage = new Storage(database, { masterKey: options.masterKey })
   const dataDirectory = defaultTriggerDataDirectory(database)
   const adapters = { ...options.adapters }
+  const workspaces = new WorkspaceBindings(storage, options.dsh?.workspaces)
+  adapters.workspaceParent ??= (id, workflow, signal) => workspaces.parent(id, workflow, signal)
   if (!adapters.code && process.env.DSH_WORKFLOW_SANDBOX === 'docker') adapters.code = createDockerSandbox()
   const registry = createDefaultRegistry({ adapters, dataDirectory })
   const engine = new WorkflowEngine(storage, registry, { adapters })
@@ -429,9 +433,11 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       update: (id, patch) => schedules.update(id, patch),
       delete: (id) => schedules.delete(id),
     },
+    workspaces,
     dsh: options.dsh,
     browser: options.browser,
     browserScripts: storage,
+    library: createLibrary(storage, registry),
     triggers: {
       webhook: (workflowId, payload, key, nodeId) => triggerManager.webhook(workflowId, payload, key, nodeId),
       emitEvent: (name, payload) => triggerManager.emitEvent(name, payload),

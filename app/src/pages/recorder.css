@@ -31,11 +31,11 @@
   border-bottom: var(--line);
   flex-wrap: wrap;
 }
-.rec-controls :is(input, select) {
+.rec-controls :is(input, .choice-trigger) {
   font-size: 13px;
   height: 34px;
 }
-.rec-controls select {
+.rec-controls .choice-trigger {
   padding: 0 8px;
 }
 .rec-controls .rec-cdp {
@@ -194,7 +194,7 @@
   min-height: 0;
   overflow-y: auto;
 }
-.rec-inspector :is(select, input, textarea) {
+.rec-inspector :is(.choice-trigger, input, textarea) {
   font-size: 13px;
   width: 100%;
 }
@@ -208,7 +208,7 @@
   font-size: 12px;
   color: var(--yi-muted);
 }
-.rec-inspector .field :is(select, input, textarea) {
+.rec-inspector .field :is(.choice-trigger, input, textarea) {
   color: var(--yi-ink);
 }
 .rec-inspector input[type='checkbox'] {
@@ -302,5 +302,82 @@
   .recorder .graph-bar {
     padding: 6px 9px;
     gap: 4px;
+  }
+}
+.rec-ai {
+  display: flex;
+  flex-direction: column;
+  width: clamp(325px, 30cqw, 394px);
+  flex: none;
+  background: var(--yi-panel);
+  border-left: var(--line);
+  font-size: 13px;
+  padding: 0 12px 12px;
+  overflow: auto;
+}
+.rec-ai > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  border-bottom: var(--line);
+  font-weight: 600;
+}
+.rec-ai > header > svg {
+  color: var(--yi-accent);
+}
+.rec-ai .assistant-thread {
+  min-height: 115px;
+  padding: 12px 5px;
+}
+.rec-ai .assistant-start h2 {
+  font-size: 16px;
+}
+.rec-ai .composer textarea {
+  font-size: 14px;
+  padding: 6px;
+  min-height: 65px;
+}
+.rec-ai .composer .toolbar {
+  gap: 4px;
+}
+.rec-ai .composer .toolbar button {
+  font-size: 12px;
+  padding-inline: 9px;
+}
+.rec-ai-note,
+.rec-ai-plan p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--yi-muted);
+  padding: 8px 3px 0;
+}
+.rec-ai-plan h3 {
+  font-weight: 600;
+}
+.rec-ai-plan details {
+  margin-block: 12px;
+}
+.rec-ai-plan ol {
+  font-size: 12px;
+  line-height: 1.8;
+  padding-block: 6px;
+}
+.rec-preview {
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 5px 9px;
+  background: var(--yi-panel);
+  border: var(--line);
+  color: var(--yi-accent);
+  pointer-events: none;
+}
+@container (max-width:800px) {
+  .rec-ai {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 8;
+    box-shadow: var(--graph-shadow);
+    width: min(94%, 360px);
   }
 }

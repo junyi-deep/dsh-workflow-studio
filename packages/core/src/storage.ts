@@ -142,6 +142,23 @@ const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
       PRIMARY KEY(id, version)
     )`,
   },
+  {
+    version: 5,
+    name: 'workflow-workspace-sessions',
+    sql: `CREATE TABLE workflow_workspace_defaults (
+      singleton INTEGER PRIMARY KEY CHECK(singleton = 1), workspace_id TEXT NOT NULL
+    );
+    CREATE TABLE workflow_workspace_sessions (
+      workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL, session_id TEXT NOT NULL, applied_title TEXT,
+      PRIMARY KEY(workflow_id, workspace_id)
+    );`,
+  },
+  {
+    version: 6,
+    name: 'workflow-folders',
+    sql: 'CREATE TABLE workflow_folders (path TEXT PRIMARY KEY)',
+  },
 ]
 
 export class Storage {
@@ -258,15 +275,23 @@ export class Storage {
     this.db.close()
   }
 
-  private transaction<T>(callback: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE')
+  // Keep depth locally for Node 22 releases predating DatabaseSync.isTransaction.
+  private writing = false
+
+  /** Synchronous writes can be grouped, including calls to createWorkflow and saveBrowserScript. */
+  transaction<T>(callback: () => T): T {
+    const nested = this.writing
+    this.db.exec(nested ? 'SAVEPOINT studio_write' : 'BEGIN IMMEDIATE')
+    this.writing = true
     try {
       const result = callback()
-      this.db.exec('COMMIT')
+      this.db.exec(nested ? 'RELEASE studio_write' : 'COMMIT')
       return result
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      this.db.exec(nested ? 'ROLLBACK TO studio_write; RELEASE studio_write' : 'ROLLBACK')
       throw error
+    } finally {
+      this.writing = nested
     }
   }
 

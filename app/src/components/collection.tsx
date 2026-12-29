@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/choice-select'
 import { useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from './ui/button'
@@ -124,13 +125,13 @@ export function WorkflowSelect({
   label?: string
 }) {
   return (
-    <select value={value} onChange={(e) => change(e.target.value)} aria-label={label} data-tip={label}>
+    <ChoiceSelect value={value} onValueChange={change} aria-label={label} data-tip={label}>
       <option value="">{placeholder}</option>
       {records.map((w) => (
         <option key={w.id} value={w.id}>
           {w.definition.name} · v{w.version}
         </option>
       ))}
-    </select>
+    </ChoiceSelect>
   )
 }

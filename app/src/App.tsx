@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes } from 'react-router'
+import { Navigate, Route, Routes, useSearchParams } from 'react-router'
 import { Toaster } from 'sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Tips } from '@/components/tips'
@@ -10,7 +10,12 @@ import { useStudioStore } from '@/lib/studio-store'
 const Dashboard = lazy(() => import('@/pages/Dashboard'))
 const WorkflowLibrary = lazy(() => import('@/pages/WorkflowLibrary'))
 const Designer = lazy(() => import('@/pages/Designer'))
-const Copilot = lazy(() => import('@/pages/Copilot'))
+function LegacyAssistantLink() {
+  const [query] = useSearchParams()
+  const id = query.get('workflowId')
+  const target = id && /^[a-z0-9_-]+$/i.test(id) ? id : 'new'
+  return <Navigate replace to={'/designer/' + target + '?assistant=1'} />
+}
 const BrowserRecorder = lazy(() => import('@/pages/BrowserRecorder'))
 const Executions = lazy(() => import('@/pages/Executions'))
 const ExecutionInspector = lazy(() => import('@/pages/ExecutionInspector'))
@@ -36,7 +41,7 @@ export default function App() {
             <Route index element={<Dashboard />} />
             <Route path="workflows" element={<WorkflowLibrary />} />
             <Route path="designer/:id" element={<Designer />} />
-            <Route path="copilot" element={<Copilot />} />
+            <Route path="copilot" element={<LegacyAssistantLink />} />
             <Route path="recorder" element={<BrowserRecorder />} />
             <Route path="executions" element={<Executions />} />
             <Route path="executions/:id" element={<ExecutionInspector />} />
