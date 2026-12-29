@@ -24,7 +24,14 @@ function server() {
     for await (const chunk of req) chunks.push(chunk)
     const url = new URL(req.url!, 'http://' + req.headers.host)
     received.push({ method: req.method!, url, headers: req.headers, body: Buffer.concat(chunks) })
-    if (url.pathname === '/redirect') {
+    if (url.pathname === '/shipping') {
+      const parcel = JSON.parse(Buffer.concat(chunks).toString())
+      const kilograms = Math.ceil(parcel.grams / 1000)
+      const fee = 8 + Math.max(0, kilograms - 1) * (url.searchParams.get('speed') === 'express' ? 4 : 2)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ order: parcel.order, kilograms, fee }))
+      return
+    } else if (url.pathname === '/redirect') {
       res.writeHead(Number(url.searchParams.get('status')), { location: '/ok' })
     } else if (url.pathname === '/other') {
       res.writeHead(307, { location: otherOrigin + '/ok' })
@@ -99,6 +106,44 @@ async function request(path: string, config: Record<string, unknown> = {}, input
 }
 
 describe('HTTP node with real HTTP servers', () => {
+  it('calculates shipping fees from workflow inputs over real HTTP', async () => {
+    const saved = engine.saveWorkflow(
+      workflow(
+        [
+          node('start', 'manual-trigger'),
+          node('weights', 'map', { expression: 'item.units * item.grams' }),
+          node('quote', 'http', {
+            method: 'POST',
+            url: origin + '/shipping',
+            query: { speed: '{{input.length > 1 ? "express" : "standard"}}' },
+            body: { order: '{{start[0].order}}', grams: '{{SUM(input)}}' },
+          }),
+          node('receipt', 'template', { template: '{{input.body.order}} · 运费 {{input.body.fee}} 元' }),
+          node('end', 'end'),
+        ],
+        [
+          edge('a', 'start', 'weights'),
+          edge('b', 'weights', 'quote'),
+          edge('c', 'quote', 'receipt'),
+          edge('d', 'receipt', 'end'),
+        ],
+      ),
+    )
+    const run = await engine.runWorkflow(saved.id, [
+      { order: 'SH-407', units: 3, grams: 800 },
+      { order: 'SH-407', units: 2, grams: 360 },
+    ])
+    expect(run.state, run.error ?? undefined).toBe('SUCCESS')
+    expect(received).toHaveLength(1)
+    expect(received[0]?.method).toBe('POST')
+    expect(JSON.parse(received[0]!.body.toString())).toEqual({ order: 'SH-407', grams: 3120 })
+    expect(run.nodes.find((n) => n.nodeId === 'quote')).toMatchObject({
+      state: 'SUCCESS',
+      output: { status: 200, body: { order: 'SH-407', kilograms: 4, fee: 20 } },
+    })
+    expect(run.output).toBe('SH-407 · 运费 20 元')
+  })
+
   it.each([
     [
       'basic',

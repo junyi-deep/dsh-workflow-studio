@@ -1,3 +1,4 @@
+import { HelpTip } from '@/components/context-help'
 import { ChoiceSelect } from '@/components/choice-select'
 import { useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
@@ -80,9 +81,9 @@ export default function Credentials() {
   return (
     <div className="studio-page">
       <header className="page-heading">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h1>凭据</h1>
-          <p>在节点中按名称选择凭据。列表只显示字段名称，保存后无法查看原值。</p>
+          <HelpTip label="凭据说明" text="在节点中按名称选择凭据。列表只显示字段名称，保存后无法查看原值。" />
         </div>
         <Button
           disabled={unavailable}
@@ -288,9 +289,13 @@ function CredentialForm({ onClose, onSaved }: { onClose: () => void; onSaved: ()
               autoComplete="off"
             />
           </label>
-          <label className="field">
-            <span>凭据类型</span>
+          <div className="field">
+            <div className="flex items-center gap-1">
+              <label htmlFor="credential-kind">凭据类型</label>
+              <HelpTip text={kind.hint} label="凭据类型说明" />
+            </div>
             <ChoiceSelect
+              id="credential-kind"
               aria-label="凭据类型"
               value={type}
               disabled={busy}
@@ -301,8 +306,7 @@ function CredentialForm({ onClose, onSaved }: { onClose: () => void; onSaved: ()
             >
               {options}
             </ChoiceSelect>
-          </label>
-          <p className="muted">{kind.hint}</p>
+          </div>
           {kind.fields.map((field) => (
             <label key={field} className="field">
               <span>

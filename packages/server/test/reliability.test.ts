@@ -20,6 +20,39 @@ function workflow(...nodes: ReturnType<typeof node>[]) {
 }
 
 describe('standalone durability and authorization', () => {
+  it('blocks ambiguous fan-out at preflight, save and run without rewriting historical workflows', async () => {
+    const { services, storage } = createStandaloneServices({ recover: false })
+    const valid = workflow(node('step', 'delay', { ms: 1 }), node('end', 'end'))
+    const definition = structuredClone(valid)
+    definition.nodes.push({ ...definition.nodes[2]!, id: 'other', name: 'other' })
+    definition.edges.push({ id: 'extra', source: 'step', target: 'other', condition: 'input.ok' })
+    const issue = { code: 'MULTIPLE_DOWNSTREAM', nodeId: 'step', edgeId: 'extra' }
+    const current = await services.workflows.create(valid)
+    // Loading an old version should leave its edges intact even when running it would be ambiguous.
+    const historical = storage.createWorkflow(definition)
+    await withApp(services, async (app) => {
+      const check = await app.inject({
+        method: 'POST',
+        url: '/api/workflows/validate',
+        headers: csrf,
+        payload: { definition },
+      })
+      expect(check.json()).toMatchObject({ valid: false, errors: [issue] })
+      for (const request of [
+        { method: 'POST', url: '/api/workflows', payload: { definition } },
+        { method: 'PATCH', url: '/api/workflows/' + current.id, payload: { definition, expectedVersion: 1 } },
+        { method: 'POST', url: '/api/workflows/' + historical.id + '/run', payload: {} },
+      ] as const) {
+        const response = await app.inject({ ...request, headers: csrf })
+        expect(response.statusCode, response.body).toBe(400)
+        expect(response.json()).toMatchObject({ error: { code: 'INVALID_WORKFLOW', details: [issue] } })
+      }
+      expect(await services.workflows.get(current.id)).toMatchObject({ version: 1, definition: valid })
+      expect(await services.workflows.get(historical.id)).toMatchObject({ version: 1, definition, runCount: 0 })
+      expect((await services.stats()).workflows).toBe(2)
+    })
+  })
+
   it('calculates local schedule slots across weekends, DST changes and invalid dates', () => {
     const friday = new Date('2026-12-25T01:00:00Z')
     expect(nextCronDate('* * * * *', friday, 'UTC').toISOString()).toBe('2026-12-25T01:01:00.000Z')
@@ -237,7 +270,9 @@ describe('standalone durability and authorization', () => {
       const child = await services.workflows.create(
         workflow(node('api', 'http', { url: 'https://example.test', credentialId: credential.id })),
       )
-      const parent = await services.workflows.create(workflow(node('child', 'subworkflow', { workflowId: child.id })))
+      const parent = await services.workflows.create(
+        workflow(node('child', 'subworkflow', { workflowId: child.id })),
+      )
       expect((await services.workflows.impact!(child.id)).references.map((r) => r.id)).toEqual([parent.id])
       expect((await services.credentials.references!(credential.id)).map((r) => r.id)).toEqual([child.id])
       for (const path of ['credentials/' + credential.id, 'workflows/' + child.id]) {

@@ -1,3 +1,4 @@
+import { HelpTip } from '@/components/context-help'
 import { ScheduleEditor } from '@/components/schedule-editor'
 import { describeRule, encodeRule, parseRule, standard } from '@/lib/schedule-rule'
 import { ChoiceSelect } from '@/components/choice-select'
@@ -327,9 +328,12 @@ export default function Schedules() {
   return (
     <div className="studio-page schedules-page">
       <div className="page-heading">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h1>计划</h1>
-          <p>选择重复时间或填写 Cron 表达式。下次和上次触发时间均按计划时区显示。</p>
+          <HelpTip
+            label="计划说明"
+            text="选择重复时间或填写 Cron 表达式。下次和上次触发时间均按计划时区显示。上次运行未结束，或服务恢复时已错过触发时间一分钟以上，会记录为漏跑。"
+          />
         </div>
         <div className="toolbar">
           <ActionButton
@@ -476,9 +480,6 @@ export default function Schedules() {
           </>
         )}
       </section>
-      <p className="muted">
-        若上次运行尚未结束，或服务恢复时已错过触发时间一分钟以上，系统会记录漏跑并跳过该次执行。
-      </p>
       {operation && (operation.kind === 'create' || operation.kind === 'edit' || operation.kind === 'enable') && (
         <Editor
           records={editing}

@@ -47,8 +47,9 @@ class FixtureModel extends LlmAdapter {
       ],
     }
     if (messages.includes('增加一次延时')) {
-      proposal.summary = '增加一个等待两秒的并行分支。'
+      proposal.summary = '在等待一秒之后再等待两秒。'
       proposal.actions = [
+        { tool: 'disconnect_nodes', edgeId: 'exit_link' },
         {
           tool: 'add_node',
           node: {
@@ -59,7 +60,7 @@ class FixtureModel extends LlmAdapter {
             config: { ms: 2000 },
           },
         },
-        { tool: 'connect_nodes', edge: { id: 'e2', source: 'entry', target: 'delay2', sourceHandle: 'default' } },
+        { tool: 'connect_nodes', edge: { id: 'e2', source: 'delay', target: 'delay2', sourceHandle: 'default' } },
         { tool: 'connect_nodes', edge: { id: 'e3', source: 'delay2', target: 'end', sourceHandle: 'default' } },
         { tool: 'validate_workflow' },
       ]

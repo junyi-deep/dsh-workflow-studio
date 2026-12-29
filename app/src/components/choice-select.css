@@ -45,8 +45,12 @@
   outline-offset: 1px;
   border-color: var(--yi-accent);
 }
-.choice-trigger[data-state='open'] svg {
+.choice-trigger[data-state='open'] > svg {
   transform: rotate(180deg);
+}
+.choice-trigger .studio-agent-icon,
+.choice-list .studio-agent-icon {
+  margin-inline-end: 6px;
 }
 .choice-popover {
   z-index: 120;

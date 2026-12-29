@@ -1,5 +1,13 @@
-import { workflowDefinitionSchema, type WorkflowDefinition, type WorkflowEdge } from '@dsh-workflow/shared'
+import {
+  downstreamConflict,
+  switchPorts,
+  workflowDefinitionSchema,
+  type WorkflowDefinition,
+  type WorkflowEdge,
+} from '@dsh-workflow/shared'
 import type { Registry } from './registry.js'
+import { validateBindings } from './bindings.js'
+import { requiresBrowserLocator } from './catalog.js'
 import { normalizeNodeType, type PortType, type ValidationIssue, type ValidationResult } from './types.js'
 
 export function portsCompatible(source: string, target: string): boolean {
@@ -63,6 +71,7 @@ export function validateWorkflow(input: unknown, registry?: Registry): Validatio
   const workflow = parsed.data
   const errors: ValidationIssue[] = []
   const warnings: ValidationIssue[] = []
+  validateBindings(workflow, errors)
   if (!workflow.name.trim()) errors.push({ code: 'EMPTY_NAME', message: '工作流名称不能为空' })
   if (!workflow.nodes.length) errors.push({ code: 'EMPTY_WORKFLOW', message: '请添加至少一个节点' })
   try {
@@ -70,6 +79,7 @@ export function validateWorkflow(input: unknown, registry?: Registry): Validatio
   } catch {
     errors.push({ code: 'INVALID_TIMEZONE', message: '请输入有效时区' })
   }
+  const branchPorts = new Map<string, Set<string>>()
   const ids = new Set<string>()
   const edgeIds = new Set<string>()
   for (const node of workflow.nodes) {
@@ -81,6 +91,19 @@ export function validateWorkflow(input: unknown, registry?: Registry): Validatio
       errors.push({ nodeId: node.id, code, message: node.name + ' · ' + message })
     if (!node.name.trim()) issue('节点名称不能为空')
     const outgoing = workflow.edges.filter((edge) => edge.source === node.id)
+    const conflict = downstreamConflict(node, outgoing)
+    if (conflict)
+      errors.push({
+        code: 'MULTIPLE_DOWNSTREAM',
+        nodeId: node.id,
+        edgeId: conflict.edgeId,
+        message: '「' + node.name + '」' + conflict.message,
+      })
+    if (kind === 'switch') {
+      const branches = switchPorts(node.config.cases)
+      branchPorts.set(node.id, new Set(['default', ...branches.names]))
+      for (const message of branches.errors) issue(message)
+    }
     if (node.onError === 'error-branch' && !outgoing.some((edge) => edge.sourceHandle === 'error'))
       issue('请连接错误处理分支', 'MISSING_ERROR_BRANCH')
     if (isLoop(kind)) {
@@ -167,22 +190,23 @@ export function validateWorkflow(input: unknown, registry?: Registry): Validatio
           issue('无效的 URL')
         }
       }
-      if (kind === 'switch' && Array.isArray(config.cases)) {
-        if (!config.cases.length || config.cases.length > 20) issue('请设置 1 至 20 个分支')
-        for (const item of config.cases)
-          if (
-            !item ||
-            typeof item !== 'object' ||
-            (!('value' in item) && !item.when) ||
-            (item.branch && !definition.outputs.some((port) => port.name === item.branch))
-          )
-            issue('分支条件或出口无效')
-      }
       if (kind === 'csv' && typeof config.delimiter === 'string' && config.delimiter.length !== 1)
         issue('分隔符必须为一个字符')
       if (kind === 'knowledge-search' && !config.path && !Array.isArray(config.documents))
         issue('请提供文档或文件路径')
       if (kind === 'browser' && config.operation === 'navigate' && !config.url) issue('请填写目标 URL')
+      if (kind === 'browser' && requiresBrowserLocator(config.operation) && !config.locator)
+        issue('请填写元素定位器')
+      if (kind === 'browser-upload-file' || (kind === 'browser' && config.operation === 'upload-file')) {
+        // Match the adapter's precedence. A templated options object is resolved only at run time.
+        if (!(typeof config.options === 'string' && config.options.includes('{{'))) {
+          const options = config.options as Record<string, unknown> | undefined
+          const paths = options?.files ?? options?.path ?? config.value
+          const files = Array.isArray(paths) ? paths : [paths]
+          if (!files.length || files.length > 20 || files.some((p) => typeof p !== 'string' || !p.trim()))
+            issue('请提供 1 到 20 个非空文件路径')
+        }
+      }
       if (!definition.available)
         warnings.push({
           code: 'NODE_UNAVAILABLE',
@@ -219,13 +243,24 @@ export function validateWorkflow(input: unknown, registry?: Registry): Validatio
       })
     if (isBackEdge(edge, workflow) && source.id === target.id)
       errors.push({ code: 'EMPTY_LOOP_BODY', message: 'A loop requires at least one body node', edgeId: edge.id })
+    const outputName = edge.sourceHandle ?? 'default'
+    const errorPort = outputName === 'error' && source.onError === 'error-branch'
+    const cases = branchPorts.get(source.id)
+    if (cases && !cases.has(outputName) && !errorPort) {
+      errors.push({
+        code: 'UNKNOWN_SOURCE_PORT',
+        nodeId: source.id,
+        edgeId: edge.id,
+        message: '「' + source.name + '」没有配置分支出口「' + outputName + '」',
+      })
+      continue
+    }
     if (registry && registry.has(source.type) && registry.has(target.type)) {
       const sourceDefinition = registry.get(source.type).definition
       const targetDefinition = registry.get(target.type).definition
-      const errorPort = edge.sourceHandle === 'error' && source.onError === 'error-branch'
       const sourcePort =
         sourceDefinition.outputs.find((port) => port.name === (edge.sourceHandle ?? 'default')) ??
-        (errorPort ? { name: 'error', type: 'any' } : undefined)
+        (errorPort || cases ? { name: outputName, type: 'any' } : undefined)
       const targetPort = targetDefinition.inputs.find((port) => port.name === (edge.targetHandle ?? 'default'))
       if (!sourcePort)
         errors.push({
@@ -246,6 +281,8 @@ export function validateWorkflow(input: unknown, registry?: Registry): Validatio
       if (
         sourcePort &&
         targetPort &&
+        !target.bindings?.inputs?.length &&
+        !source.bindings?.outputs?.length &&
         !loopMap &&
         !portsCompatible(sourcePort.type as PortType, targetPort.type as PortType)
       ) {
@@ -260,7 +297,11 @@ export function validateWorkflow(input: unknown, registry?: Registry): Validatio
   if (workflow.nodes.length > 1) {
     for (const node of workflow.nodes) {
       if (!workflow.edges.some((edge) => edge.source === node.id || edge.target === node.id)) {
-        errors.push({ code: 'ORPHAN_NODE', message: `Node "${node.id}" is isolated`, nodeId: node.id })
+        errors.push({
+          code: 'ORPHAN_NODE',
+          message: `「${node.name || node.id}」未连接，请连接前后节点或删除它`,
+          nodeId: node.id,
+        })
       }
     }
   }

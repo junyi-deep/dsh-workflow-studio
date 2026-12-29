@@ -1,0 +1,257 @@
+{
+  "name": "出库复核 · 订单与运费",
+  "description": "在环境变量中修改仓库、免邮门槛。查看核对订单的嵌套输入、汇总货款时写入的变量，以及回执里的跨节点引用。",
+  "tags": [
+    "输入输出",
+    "环境变量"
+  ],
+  "category": "示例/仓库",
+  "exampleInput": {
+    "orderId": "SO-2048",
+    "customer": {
+      "name": "小林"
+    },
+    "lines": [
+      {
+        "sku": "A13",
+        "quantity": 3,
+        "price": 28
+      },
+      {
+        "sku": "B52",
+        "quantity": 2,
+        "price": 16
+      }
+    ]
+  },
+  "settings": {
+    "variables": [
+      {
+        "name": "仓库",
+        "type": "string",
+        "required": true,
+        "value": "上海"
+      },
+      {
+        "name": "免邮门槛",
+        "type": "number",
+        "required": true,
+        "value": "100"
+      },
+      {
+        "name": "运费",
+        "type": "number",
+        "value": "8"
+      },
+      {
+        "name": "货款",
+        "type": "number",
+        "value": "0"
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "manual-trigger",
+      "name": "开始",
+      "position": {
+        "x": 0,
+        "y": 60
+      }
+    },
+    {
+      "id": "order",
+      "type": "template",
+      "name": "核对订单",
+      "position": {
+        "x": 270,
+        "y": 60
+      },
+      "config": {
+        "template": "{{input}}"
+      },
+      "bindings": {
+        "inputs": [
+          {
+            "name": "id",
+            "type": "string",
+            "required": true,
+            "value": "{{input.orderId}}"
+          },
+          {
+            "name": "customer",
+            "type": "object",
+            "fields": [
+              {
+                "name": "name",
+                "type": "string",
+                "required": true
+              }
+            ]
+          },
+          {
+            "name": "lines",
+            "type": "array",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "customer",
+            "type": "record"
+          },
+          {
+            "name": "items",
+            "type": "array",
+            "value": "{{output.lines}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "totals",
+      "name": "汇总每项货款",
+      "type": "map",
+      "config": {
+        "expression": "item.quantity * item.price"
+      },
+      "bindings": {
+        "inputs": [
+          {
+            "name": "$",
+            "type": "array",
+            "value": "{{input.items}}"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "subtotal",
+            "type": "number",
+            "value": "{{SUM(output)}}",
+            "assign": "货款",
+            "required": true
+          }
+        ]
+      },
+      "position": {
+        "x": 540,
+        "y": 60
+      }
+    },
+    {
+      "id": "eligible",
+      "type": "if",
+      "name": "满足免邮门槛",
+      "position": {
+        "x": 810,
+        "y": 60
+      },
+      "config": {
+        "condition": "input.subtotal >= env.免邮门槛"
+      }
+    },
+    {
+      "id": "free",
+      "type": "template",
+      "name": "免运费",
+      "position": {
+        "x": 0,
+        "y": 300
+      },
+      "config": {
+        "template": "{{0}}"
+      },
+      "bindings": {
+        "outputs": [
+          {
+            "name": "$",
+            "type": "number",
+            "assign": "运费"
+          }
+        ]
+      }
+    },
+    {
+      "id": "fee",
+      "type": "template",
+      "name": "收取标准运费",
+      "position": {
+        "x": 0,
+        "y": 460
+      },
+      "config": {
+        "template": "{{env.运费}}"
+      }
+    },
+    {
+      "id": "receipt",
+      "type": "template",
+      "name": "生成出库回执",
+      "position": {
+        "x": 270,
+        "y": 380
+      },
+      "config": {
+        "template": "{{env.仓库}}仓 · {{order.id}} · {{order.customer.name}}，货款 {{env.货款}} 元，运费 {{input}} 元，合计 {{env.货款 + input}} 元。"
+      }
+    },
+    {
+      "id": "finish",
+      "type": "end",
+      "name": "结束",
+      "position": {
+        "x": 540,
+        "y": 380
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "a",
+      "source": "start",
+      "target": "order"
+    },
+    {
+      "id": "b",
+      "source": "order",
+      "target": "totals"
+    },
+    {
+      "id": "sum",
+      "source": "totals",
+      "target": "eligible"
+    },
+    {
+      "id": "c",
+      "source": "eligible",
+      "target": "free",
+      "sourceHandle": "true"
+    },
+    {
+      "id": "d",
+      "source": "eligible",
+      "target": "fee",
+      "sourceHandle": "false"
+    },
+    {
+      "id": "e",
+      "source": "free",
+      "target": "receipt"
+    },
+    {
+      "id": "f",
+      "source": "fee",
+      "target": "receipt"
+    },
+    {
+      "id": "g",
+      "source": "receipt",
+      "target": "finish"
+    }
+  ]
+}

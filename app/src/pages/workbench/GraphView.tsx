@@ -6,6 +6,7 @@ import {
   MiniMap,
   Panel,
   Position,
+  useNodeConnections,
   useNodesInitialized,
   useReactFlow,
   useStore,
@@ -14,7 +15,6 @@ import {
   type Viewport,
 } from '@xyflow/react'
 import {
-  AlignHorizontalDistributeCenter,
   ArrowRightLeft,
   Bot,
   Braces,
@@ -58,8 +58,10 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { ActionButton } from '@/components/action-button'
+import { AgentIcon } from '@/components/context-help'
+import { CanvasActions, type Arrange } from './CanvasActions'
 import { formatDuration, stateLabels } from '@/lib/format'
-import { cardSize, categories, names, ports, portTitles, type GraphNode } from './graph'
+import { cardSize, categories, names, occupiedOutput, ports, portTitles, type GraphNode } from './graph'
 import './workbench.css'
 import './canvas.css'
 export { ConnectionPreview } from './FlowEdge'
@@ -107,17 +109,30 @@ const icons: Record<string, LucideIcon> = {
   'browser-type': TextCursorInput,
 }
 
-export function NodeIcon({ type, category }: { type: string; category?: string }) {
+export function NodeIcon({
+  type,
+  category,
+  config,
+}: {
+  type: string
+  category?: string
+  config?: Record<string, unknown>
+}) {
   const Icon = icons[type] ?? icons[category ?? ''] ?? CircleDot
+  const agent =
+    config && ['agent', 'model', 'ai-decision'].includes(type)
+      ? [config.agent, config.provider, config.model].filter((value) => typeof value === 'string').join(' ')
+      : ''
   return (
     <span className="graph-icon" data-kind={category}>
-      <Icon aria-hidden />
+      {agent ? <AgentIcon agent={agent} /> : <Icon aria-hidden />}
     </span>
   )
 }
 
 export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectable }: NodeProps<GraphNode>) {
   const { node, category, record, inspect, invalid } = data
+  const outgoing = useNodeConnections({ id, handleType: 'source' })
   const outputs = node.type === 'end' && !data.legacyEndOutput ? [] : ports(node)
   const hasReturn = ['loop', 'while', 'for'].includes(node.type)
   const signature = outputs.join(',')
@@ -169,13 +184,13 @@ export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectab
           <span className="port-title port-left">回边</span>
         </Handle>
       )}
-      <NodeIcon category={category} type={node.type} />
+      <NodeIcon category={category} type={node.type} config={node.config} />
       <div className={'min-w-0 flex-1 ' + (multiPort ? 'pr-7' : '')}>
         <div className="graph-card-title truncate" data-tip={title + ' · ' + node.type}>
           {title}
         </div>
         <div className="graph-card-caption truncate">
-          {inspect ? (
+          {inspect || record ? (
             <>
               <span className="graph-state">{stateLabels[state ?? 'PENDING']}</span>
               {record?.durationMs != null && ' · ' + formatDuration(record.durationMs)}
@@ -187,7 +202,7 @@ export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectab
         </div>
       </div>
       {invalid && <CircleAlert className="graph-done" aria-label="配置异常" />}
-      {inspect && state === 'SUCCESS' && <CircleCheck className="graph-done" aria-hidden />}
+      {state === 'SUCCESS' && <CircleCheck className="graph-done" aria-hidden />}
       {outputs.map((output, index) => (
         <Handle
           key={output}
@@ -197,7 +212,13 @@ export const FlowCard = memo(function FlowCard({ data, selected, id, isConnectab
           position={Position.Right}
           isConnectable={connectable && node.type !== 'end'}
           data-output={output}
-          data-tip={connectable ? (portTitles[output] || output) + '输出 · 拖动连线' : undefined}
+          data-tip={
+            connectable
+              ? (portTitles[output] || output) +
+                '输出 · ' +
+                (occupiedOutput(node, output, outgoing) ? '已连接，选中连线可插入节点或断开' : '拖动连线')
+              : undefined
+          }
           style={{ top: ((index + 0.5) / outputs.length) * 100 + '%' }}
         >
           {multiPort && <span className="port-title">{portTitles[output] || output}</span>}
@@ -217,7 +238,10 @@ function miniMapColor(node: GraphNode) {
 
 type ToolsProps = {
   count: number
-  onArrange?: () => void
+  onArrange?: Arrange
+  selectMode?: boolean
+  toggleMode?: () => void
+  selectedCount?: number
   locked?: boolean
   toggleLock?: () => void
   fitToken?: number
@@ -225,7 +249,18 @@ type ToolsProps = {
   children?: ReactNode
 }
 
-export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, compact, children }: ToolsProps) {
+export function CanvasTools({
+  count,
+  onArrange,
+  selectMode,
+  toggleMode,
+  selectedCount,
+  locked,
+  toggleLock,
+  fitToken,
+  compact,
+  children,
+}: ToolsProps) {
   const { fitView, zoomIn, zoomOut, zoomTo, getNodes, getNodesBounds, getViewport, setViewport } =
     useReactFlow<GraphNode>()
   const initialized = useNodesInitialized()
@@ -307,9 +342,15 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
         Math.abs(auto.y - current.y) < 1 &&
         Math.abs(auto.zoom - current.zoom) < 0.001
       const arrange = !last || last.fitToken !== fitToken || following
-      const available = Math.min((width - 56) / bounds.width, (height - 100) / bounds.height)
+      const available = Math.min((width - 96) / bounds.width, (height - 138) / bounds.height)
       const scale = arrange
-        ? Math.min(1.12, Math.max(count <= 3 ? 0.32 : count <= 6 ? 0.56 : 0.8, available))
+        ? Math.min(
+            1.12,
+            Math.max(
+              last && last.fitToken !== fitToken ? 0.1 : count <= 3 ? 0.32 : count <= 6 ? 0.56 : 0.8,
+              available,
+            ),
+          )
         : current.zoom
       let x = arrange
         ? (width - bounds.width * scale) / 2 - bounds.x * scale
@@ -323,7 +364,7 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
         const size = cardSize(focus.data.node)
         const left = focus.position.x * scale
         const top = focus.position.y * scale
-        x = Math.max(26 - left, Math.min(x, width - 26 - left - size.width * scale))
+        x = Math.max(42 - left, Math.min(x, width - 42 - left - size.width * scale))
         y = Math.max(34 - top, Math.min(y, height - 76 - top - size.height * scale))
       }
       const viewport = { x, y, zoom: scale }
@@ -388,17 +429,14 @@ export function CanvasTools({ count, onArrange, locked, toggleLock, fitToken, co
         >
           <Maximize aria-hidden />
         </ActionButton>
-        {onArrange && (
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            label="自动布局"
-            tooltip="按执行顺序排列节点"
+        {onArrange && toggleMode && (
+          <CanvasActions
+            selected={selectedCount ?? 0}
+            selectMode={!!selectMode}
+            toggleMode={toggleMode}
             disabled={locked || !count}
-            onClick={onArrange}
-          >
-            <AlignHorizontalDistributeCenter aria-hidden />
-          </ActionButton>
+            onArrange={onArrange}
+          />
         )}
         {!reduced && (
           <ActionButton

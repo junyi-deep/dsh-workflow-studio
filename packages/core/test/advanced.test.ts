@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { tmpdir } from 'node:os'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import {
   WorkflowEngine,
@@ -238,6 +238,46 @@ describe('data and schema persistence', () => {
     )
     expect((await engine.runWorkflow(traversal.id)).state).toBe('FAILED')
     storage.close()
+  })
+
+  it('renders SQLite parameters on writes and reads without interpolating SQL text', async () => {
+    const dataDirectory = await mkdtemp(path.join(tmpdir(), 'dsh-sqlite-'))
+    const storage = new Storage(':memory:')
+    const engine = new WorkflowEngine(storage, undefined, { dataDirectory })
+    try {
+      const saved = engine.saveWorkflow(
+        workflow(
+          [
+            node('start', 'manual-trigger'),
+            node('create', 'sqlite', {
+              path: 'orders.db',
+              query: 'CREATE TABLE orders (sku TEXT, units INTEGER, note TEXT)',
+              write: true,
+            }),
+            node('insert', 'sqlite', {
+              path: 'orders.db',
+              query: 'INSERT INTO orders VALUES (?, ?, ?)',
+              parameters: ['{{start.sku}}', '{{start.units}}', null],
+              write: true,
+            }),
+            node('select', 'sqlite', {
+              path: 'orders.db',
+              query: "SELECT *, '{{input.changes}}' AS literal FROM orders WHERE sku = ? AND units = ?",
+              parameters: ['{{run.sku}}', '{{input.changes * 3}}'],
+            }),
+          ],
+          [edge('a', 'start', 'create'), edge('b', 'create', 'insert'), edge('c', 'insert', 'select')],
+        ),
+      )
+      const sku = "O'Neil-上海"
+      const run = await engine.runWorkflow(saved.id, { sku, units: 3 })
+      expect(run.state).toBe('SUCCESS')
+      expect(run.output).toEqual([{ sku, units: 3, note: null, literal: '{{input.changes}}' }])
+    } finally {
+      engine.dispose()
+      storage.close()
+      await rm(dataDirectory, { recursive: true, force: true })
+    }
   })
 
   it('validates port types and unknown nodes as structured issues', () => {

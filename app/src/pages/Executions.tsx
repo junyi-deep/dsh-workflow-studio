@@ -1,3 +1,4 @@
+import { HelpTip } from '@/components/context-help'
 import { ChoiceSelect } from '@/components/choice-select'
 import { useState, useRef, useLayoutEffect } from 'react'
 import { Link, useLocation, useSearchParams, useNavigate } from 'react-router'
@@ -371,9 +372,9 @@ export default function Executions() {
   return (
     <div className="studio-page">
       <div className="page-heading">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h1>执行中心</h1>
-          <p>跟踪任务进度，处理审批和异常中断。</p>
+          <HelpTip label="执行中心说明" text="跟踪任务进度，处理审批和异常中断。" />
         </div>
         <div className="toolbar">
           <Button variant="outline" size="icon" aria-label="刷新执行记录" onClick={refresh}>

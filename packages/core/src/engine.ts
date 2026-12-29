@@ -10,6 +10,7 @@ import type {
 } from '@dsh-workflow/shared'
 import type { AdapterPorts } from './adapters.js'
 import { evaluateExpression, renderTemplate } from './expression.js'
+import { initialValues, mappedValue, updatedEnvironment } from './bindings.js'
 import { CancellationError, NodeWaitError, TimeoutError, WorkflowError } from './errors.js'
 import { createDefaultRegistry } from './nodes.js'
 import type { Registry } from './registry.js'
@@ -24,6 +25,8 @@ import {
 import { assertValidWorkflow, matchesPortType } from './validation.js'
 
 interface Token {
+  from: string
+  sourceOutput: unknown
   edgeId: string
   sourceId: string
   activationKey: string
@@ -38,6 +41,8 @@ interface Task {
   sequence: number
 }
 interface ActiveRun {
+  environment: Record<string, unknown>
+  originalInput?: unknown
   id: string
   workflowId: string
   definition: WorkflowDefinition
@@ -454,6 +459,7 @@ export class WorkflowEngine {
     })
     const depth = Number(this.storage.db.prepare('SELECT depth FROM workflow_runs WHERE id = ?').get(runId)!.depth)
     const active: ActiveRun = {
+      environment: {},
       id: runId,
       workflowId: run.workflowId,
       definition: version.definition,
@@ -497,7 +503,25 @@ export class WorkflowEngine {
   }
 
   private restore(active: ActiveRun, input: unknown): void {
+    const initial = initialValues(active.definition, input)
+    active.environment = initial.env
+    active.originalInput = initial.input
+    input = initial.input
     const existing = this.storage.listNodeRuns(active.id)
+    if (active.definition.settings.variables?.length) {
+      for (const previous of existing
+        .filter((n) => n.state === 'SUCCESS')
+        .sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''))) {
+        const node = this.definitionNode(active, previous.nodeId)
+        if (node.bindings?.outputs?.length)
+          active.environment = updatedEnvironment(
+            active.definition,
+            active.environment,
+            node,
+            this.storage.getExecutionValue('node_runs', previous.id, 'output'),
+          )
+      }
+    }
     for (const node of existing) {
       if (node.state === 'FAILED' && !node.branches.length) throw new Error(node.error ?? 'Node failed')
       if (['RUNNING', 'READY', 'RETRYING'].includes(node.state))
@@ -587,8 +611,33 @@ export class WorkflowEngine {
       active.controller.signal.addEventListener('abort', abort, { once: true })
       try {
         const inputData = asInputEnvelope(this.storage.getExecutionValue('node_runs', nodeRun.id, 'input'))
+        const sources = this.sources(active, task)
+        const vars = {
+          ...sources,
+          nodes: sources,
+          env: active.environment,
+          run: active.originalInput,
+          iteration: task.iteration,
+        }
+        const raw = inputData.value
+        // A loop return carries the body result, not a fresh entry through the default input port.
+        if (node.bindings?.inputs?.length && !(isLoop(node) && task.iteration > 0)) {
+          inputData.value = mappedValue(
+            node.bindings.inputs,
+            raw,
+            { ...vars, input: raw, $json: raw, $input: raw },
+            '输入',
+          )
+          const port = this.registry.get(node.type).definition.inputs.find((p) => p.name === 'default')
+          if (port && !matchesPortType(inputData.value, port.type))
+            throw new WorkflowError(
+              '映射后的输入应为 ' + port.type + '，可用 $ 直接传递整个值',
+              'PORT_VALUE_MISMATCH',
+            )
+          this.storage.updateNodeRun(nodeRun.id, { input: { ...inputData, raw } })
+        }
         this.childKeys.set(attemptController.signal, `child:${active.id}:${nodeRun.id}:${attempt}`)
-        const context = this.createContext(active, node, task, inputData, attemptController.signal)
+        const context = this.createContext(active, node, task, inputData, attemptController.signal, vars)
         if (normalizeNodeType(node.type) === 'delay' && nodeRun.startedAt && nodeRun.state === 'PENDING') {
           const elapsed = Math.max(0, Date.now() - Date.parse(nodeRun.startedAt))
           context.sleep = (ms) => sleepSyncCheck(Math.max(0, ms - elapsed), attemptController.signal)
@@ -600,23 +649,40 @@ export class WorkflowEngine {
         )
         if (isStopped(active)) return
         const branches = result.branches ?? ['default']
-        this.assertRuntimePortTypes(active, node.id, branches, result.output)
+        const output = mappedValue(
+          node.bindings?.outputs,
+          result.output,
+          {
+            ...vars,
+            input: inputData.value,
+            $input: inputData.value,
+            $json: inputData.value,
+            output: result.output,
+          },
+          '输出',
+        )
+        const environment = updatedEnvironment(active.definition, active.environment, node, output)
+        const conditions = this.edgeConditions(active, task, branches, output, environment)
+        this.assertRuntimePortTypes(active, node.id, branches, output, conditions)
+        const loopState =
+          normalizeNodeType(node.type) === 'loop' && node.bindings?.outputs?.length && branches.includes('loop')
+            ? result.output
+            : undefined
         this.storage.updateNodeRun(nodeRun.id, {
           state: 'SUCCESS',
-          output: result.output,
+          // Journal control decisions with the activation. Later variable changes must not reroute a replay.
+          ...(loopState !== undefined || conditions
+            ? { input: { ...inputData, raw, loopState, conditions } }
+            : {}),
+          output,
           branches,
           finishedAt: new Date().toISOString(),
           durationMs: Date.now() - started,
           tokens: result.tokens ?? null,
           error: null,
         })
-        this.log(
-          active.id,
-          'info',
-          `Node ${node.id} succeeded`,
-          { input: inputData.value, output: result.output },
-          nodeRun.id,
-        )
+        active.environment = environment
+        this.log(active.id, 'info', `Node ${node.id} succeeded`, { input: inputData.value, output }, nodeRun.id)
         const saved = this.storage.getNodeRun(nodeRun.id)
         this.emit('node.updated', active.id, saved)
         this.propagate(active, saved, false)
@@ -691,24 +757,56 @@ export class WorkflowEngine {
     }
   }
 
-  private assertRuntimePortTypes(active: ActiveRun, nodeId: string, branches: string[], output: unknown): void {
+  private edgeConditions(
+    active: ActiveRun,
+    task: Task,
+    branches: string[],
+    output: unknown,
+    env: Record<string, unknown>,
+  ) {
+    const edges = active.definition.edges.filter(
+      (e) => e.source === task.nodeId && e.condition && branches.includes(e.sourceHandle ?? 'default'),
+    )
+    if (!edges.length) return
+    const nodes = { ...this.sources(active, task), [task.nodeId]: output }
+    const scope = {
+      ...nodes,
+      nodes,
+      input: output,
+      output,
+      source: output,
+      run: active.originalInput,
+      env,
+      iteration: task.iteration,
+    }
+    return Object.fromEntries(edges.map((e) => [e.id, Boolean(evaluateExpression(e.condition!, scope))]))
+  }
+
+  private assertRuntimePortTypes(
+    active: ActiveRun,
+    nodeId: string,
+    branches: string[],
+    output: unknown,
+    conditions?: Record<string, boolean>,
+  ): void {
     const source = this.definitionNode(active, nodeId)
     const sourceDefinition = this.registry.get(source.type).definition
     for (const edge of active.definition.edges.filter(
       (item) => item.source === nodeId && branches.includes(item.sourceHandle ?? 'default'),
     )) {
+      if (conditions?.[edge.id] === false) continue
       const target = this.definitionNode(active, edge.target)
       const targetDefinition = this.registry.get(target.type).definition
       const sourcePort = sourceDefinition.outputs.find((port) => port.name === (edge.sourceHandle ?? 'default'))
       const targetPort = targetDefinition.inputs.find((port) => port.name === (edge.targetHandle ?? 'default'))
-      if (sourcePort && !matchesPortType(output, sourcePort.type)) {
+      if (sourcePort && !source.bindings?.outputs?.length && !matchesPortType(output, sourcePort.type)) {
         throw new WorkflowError(
           `Node ${source.id} output ${sourcePort.name} expected ${sourcePort.type}, received ${describeValue(output)}`,
           'PORT_VALUE_MISMATCH',
         )
       }
       const value = this.edgeValue(source, target, edge, output)
-      if (targetPort && !matchesPortType(value, targetPort.type)) {
+      if (targetPort && !target.bindings?.inputs?.length && !matchesPortType(value, targetPort.type)) {
         throw new WorkflowError(
           `Edge ${edge.id} delivers ${describeValue(output)} to ${target.id}.${targetPort.name}, which requires ${targetPort.type}`,
           'PORT_VALUE_MISMATCH',
@@ -738,19 +836,38 @@ export class WorkflowEngine {
     }
   }
 
+  // Follow the receipts that actually activated this node. This keeps values
+  // from skipped branches, other entry points and earlier iterations out.
+  private sources(active: ActiveRun, task: Task) {
+    const result: Record<string, unknown> = Object.create(null)
+    const pending = new Set([taskKey(task.nodeId, task.activationKey)])
+    for (const key of pending) {
+      const [id, activation] = key.split('\u0000')
+      const original = activation.endsWith('/' + id + ':' + iterationOf(activation))
+        ? taskKey(id, parentScope(activation))
+        : key
+      for (const receipt of active.receipts.get(original)?.values() ?? []) {
+        if (!receipt.active || receipt.sourceId === task.nodeId) continue
+        if (!Object.hasOwn(result, receipt.sourceId)) result[receipt.sourceId] = receipt.sourceOutput
+        pending.add(receipt.from)
+      }
+    }
+    return result
+  }
+
   private createContext(
     active: ActiveRun,
     node: WorkflowNode,
     task: Task,
     inputData: { value: unknown; inputs: Record<string, unknown> },
     signal: AbortSignal,
+    variables: Record<string, unknown>,
   ): NodeContext {
     const scope = () => ({
+      ...variables,
       input: inputData.value,
       $json: inputData.value,
       $input: inputData.value,
-      ...inputData.inputs,
-      nodes: inputData.inputs,
       iteration: task.iteration,
     })
     const evaluate = (expression: string, additional: Record<string, unknown> = {}) =>
@@ -839,7 +956,12 @@ export class WorkflowEngine {
       const parent = parentScope(activationKey)
       const priorKey = iteration === 1 ? parent : `${parent}/${nodeId}:${iteration - 1}`
       const prior = this.storage.getNodeRunByActivation(active.id, nodeId, priorKey)
-      if (prior) inputs.__loop = this.storage.getExecutionValue('node_runs', prior.id, 'output')
+      if (prior) {
+        const envelope = this.storage.getExecutionValue('node_runs', prior.id, 'input') as {
+          loopState?: unknown
+        } | null
+        inputs.__loop = envelope?.loopState ?? this.storage.getExecutionValue('node_runs', prior.id, 'output')
+      }
     }
     this.storage.createNodeRun(
       active.id,
@@ -854,7 +976,7 @@ export class WorkflowEngine {
   }
 
   private collectInputs(active: ActiveRun, nodeId: string, activationKey: string): Record<string, unknown> {
-    const result: Record<string, unknown> = {}
+    const result: Record<string, unknown> = Object.create(null)
     for (const token of active.receipts.get(taskKey(nodeId, activationKey))?.values() ?? [])
       if (token.active) result[token.sourceId] = token.value
     return result
@@ -867,6 +989,7 @@ export class WorkflowEngine {
 
   private edgeValue(source: WorkflowNode, target: WorkflowNode, edge: WorkflowEdge, output: unknown) {
     if (
+      !source.bindings?.outputs?.length &&
       normalizeNodeType(source.type) === 'loop' &&
       edge.sourceHandle === 'loop' &&
       normalizeNodeType(target.type) === 'map'
@@ -899,9 +1022,16 @@ export class WorkflowEngine {
         }
       }
       if (activeEdge && edge.condition) {
-        activeEdge = Boolean(evaluateExpression(edge.condition, { input: output, output, source: output }))
+        const envelope = this.storage.getExecutionValue('node_runs', nodeRun.id, 'input') as {
+          conditions?: Record<string, boolean>
+        } | null
+        activeEdge =
+          envelope?.conditions?.[edge.id] ??
+          Boolean(evaluateExpression(edge.condition, { input: output, output, source: output }))
       }
       const token: Token = {
+        from: taskKey(source.id, nodeRun.activationKey),
+        sourceOutput: activeEdge ? output : null,
         edgeId: edge.id,
         sourceId: source.id,
         activationKey: scope,
@@ -934,15 +1064,23 @@ export class WorkflowEngine {
     const key = taskKey(targetId, token.activationKey)
     const receipts = active.receipts.get(key) ?? new Map<string, Token>()
     if (receipts.has(token.edgeId)) return
+    const target = this.definitionNode(active, targetId)
+    const first = normalizeNodeType(target.type) === 'join' && target.config.mode === 'first'
+    if (first) {
+      if ([...receipts.values()].some((t) => t.active)) return
+      if (token.active) {
+        const saved = this.storage.getNodeRunByActivation(active.id, targetId, token.activationKey)
+        if (saved) {
+          const winner = asInputEnvelope(this.storage.getExecutionValue('node_runs', saved.id, 'input')).inputs
+          if (!Object.hasOwn(winner, token.sourceId)) return
+        }
+      }
+    }
     receipts.set(token.edgeId, token)
     active.receipts.set(key, receipts)
-    const target = this.definitionNode(active, targetId)
-    if (normalizeNodeType(target.type) === 'join' && target.config.mode === 'first') {
-      const selected = [...receipts.values()].find((item) => item.active)
-      if (selected) {
-        if (selected === token) this.enqueue(active, targetId, token.activationKey, token.iteration)
-        return
-      }
+    if (first && token.active) {
+      this.enqueue(active, targetId, token.activationKey, token.iteration)
+      return
     }
     const incoming = active.definition.edges.filter((edge) => edge.target === targetId && !isBackEdge(edge))
     if (!incoming.every((edge) => receipts.has(edge.id))) return
@@ -1058,7 +1196,7 @@ function asInputEnvelope(input: unknown): { value: unknown; inputs: Record<strin
       ? (input as { value: unknown; inputs: unknown })
       : { value: input, inputs: {} }
   return {
-    value: envelope.value,
+    value: 'raw' in envelope ? envelope.raw : envelope.value,
     inputs:
       envelope.inputs && typeof envelope.inputs === 'object' ? (envelope.inputs as Record<string, unknown>) : {},
   }

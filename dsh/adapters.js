@@ -14,12 +14,30 @@ function needsSession(provider) {
   return typeof provider === 'string' && provider.startsWith('acp-')
 }
 
-export function createDshModelAdapter(ctx, { dynamic = false } = {}) {
-  if (!dynamic && typeof service(ctx, 'llm')?.stream !== 'function') return undefined
+const claudeModel = { provider: 'dsh-agent-bridge', id: 'claude-code', name: 'Claude Code · 本机' }
+
+async function completeClaude(bridge, system, prompt, outputFormat, signal) {
+  const content = await bridge.complete({ system, prompt, signal })
+  if (outputFormat !== 'json') return { output: content }
+  try {
+    return {
+      output: JSON.parse(
+        content
+          .trim()
+          .replace(/^`{3}(?:json)?\s*/i, '')
+          .replace(/\s*`{3}$/, ''),
+      ),
+    }
+  } catch {
+    throw new Error('Claude Code 未返回有效的 JSON，请重试。')
+  }
+}
+
+export function createDshModelAdapter(ctx, { dynamic = false, bridge } = {}) {
+  if (!dynamic && !bridge && typeof service(ctx, 'llm')?.stream !== 'function') return undefined
   return {
     async generate(request) {
       const llm = service(ctx, 'llm')
-      if (typeof llm?.stream !== 'function') throw new Error('DSH model service is unavailable')
       const {
         provider = 'deepseek-official',
         model,
@@ -47,6 +65,12 @@ export function createDshModelAdapter(ctx, { dynamic = false } = {}) {
         options.system = `${options.system ? `${options.system}\n\n` : ''}Return one valid JSON value without Markdown fences.`
       }
 
+      // Only an explicit selection may route a workflow node through local Claude Code.
+      if (provider === claudeModel.provider) {
+        if (model !== claudeModel.id || !bridge) throw new Error('请先连接 dsh-agent-bridge 并选择 Claude Code。')
+        return completeClaude(bridge, options.system ?? '', userPrompt, outputFormat, signal)
+      }
+      if (typeof llm?.stream !== 'function') throw new Error('DSH model service is unavailable')
       let text = ''
       let tokens
       let finished = false
@@ -115,12 +139,15 @@ async function selectModel(ctx, signal) {
   return undefined
 }
 
-export function createDshCopilotServices(ctx, modelAdapter) {
+export function createDshCopilotServices(ctx, modelAdapter, { bridge, forceClaude = false } = {}) {
   if (!modelAdapter) return undefined
   async function complete(systemPrompt, userPrompt, outputFormat = 'text', signal = new AbortController().signal) {
     signal.throwIfAborted()
-    const selected = await selectModel(ctx, signal)
+    const selected = !forceClaude && (await selectModel(ctx, signal))
     signal.throwIfAborted()
+    if (!selected && bridge && (forceClaude || (await bridge.status()).available)) {
+      return completeClaude(bridge, systemPrompt, userPrompt, outputFormat, signal)
+    }
     if (!selected) throw new Error('No DSH model is available')
     const { provider, model } = selected
     return modelAdapter.generate({
@@ -162,7 +189,8 @@ export function createDshCopilotServices(ctx, modelAdapter) {
 For questions, review, missing information or clarification, return only {"answer":"Chinese response"}. For a requested edit to another workflow, ask the user to select it as the editing target.
 For changes, return a JSON object {"actions":[...],"summary":"Chinese summary"}. Use 1 to 100 actions. Each action has only tool and the fields shown here:
 ${mode === 'generate' ? 'Begin with create_workflow {definition} or generate_subworkflow {definition} for an independent child having one manual-trigger.' : 'Modify the supplied workflow. Never create another workflow or replace the whole graph.'}
-update_workflow {changes:{name?,description?,category?,favorite?,tags?}}, add_node {node}, delete_node {nodeId} also removes its edges, connect_nodes {edge}, configure_node {nodeId,config} merges fields, optimize_workflow {settings:{maxConcurrency?,maxExecutionMs?,maxLoopIterations?}}. End with validate_workflow {} and optionally explain_workflow {explanation}. A validation or explanation request alone must contain only these read operations.
+update_workflow {changes:{name?,description?,category?,favorite?,tags?}}, add_node {node}, delete_node {nodeId} also removes its edges, connect_nodes {edge}, disconnect_nodes {edgeId}, configure_node {nodeId,config} merges fields, optimize_workflow {settings:{maxConcurrency?,maxExecutionMs?,maxLoopIterations?}}. End with validate_workflow {} and optionally explain_workflow {explanation}. A validation or explanation request alone must contain only these read operations.
+Each ordinary node (including a trigger) has only one normal outgoing edge, even with an edge condition. Insert if or switch for alternatives, parallel for concurrent paths. Each named branch, loop outlet and dedicated error outlet allows one connection. An ai-decision returns data, route it through if or switch. To insert a step, disconnect the existing edge by id first, then connect both sides, preserving branch handles and conditions.
 Example update action: {"tool":"update_workflow","changes":{"name":"日报"}}. Definition, node and edge shapes: ${schema}. Use unique ids, connect the graph without orphan nodes. Begin with a manual-trigger unless automatic scheduling is requested. Preserve the start and end nodes, and connect terminal branches to an end node. Use only these available node types, config fields and output handles: ${JSON.stringify(catalog)}. Never invent capabilities, include credentials, enable triggers or run workflows.`
     const result = await complete(instruction, request, 'json', signal)
     if (
@@ -207,23 +235,25 @@ A step is {operation,id?,url?,locator?,value?,sensitive?}. Allowed operations: n
   }
 }
 
-export function createDshCatalogServices(ctx, { directory } = {}) {
+export function createDshCatalogServices(ctx, { directory, bridge, forceClaude = false } = {}) {
   return {
     async availability() {
       const live = directory?.available()
       const model = await selectModel(ctx)
       // An ACP route can serve a DSH child without being a direct LLM endpoint.
+      const hasClaude = !!(await bridge?.status())?.available
       const canDelegate = !!model || !!(live?.agents && (await directory?.hasBridgeParent?.()))
       return {
-        models: !!model,
-        copilot: !!model,
+        models: !!model || hasClaude,
+        copilot: (!forceClaude && !!model) || hasClaude,
         agents: canDelegate && !!live?.agents,
         skills: canDelegate && !!live?.skills,
       }
     },
     async listModels() {
       const llm = service(ctx, 'llm')
-      if (typeof llm?.listProviders !== 'function') return []
+      const local = (await bridge?.status())?.available ? [claudeModel] : []
+      if (typeof llm?.listProviders !== 'function') return local
       const providers = llm.listProviders().filter(({ id }) => !needsSession(id))
       const groups = await Promise.all(
         providers.map(async (provider) => {
@@ -243,7 +273,7 @@ export function createDshCatalogServices(ctx, { directory } = {}) {
           }
         }),
       )
-      return groups.flat()
+      return [...groups.flat(), ...local]
     },
     async listSkills(parentId, signal) {
       if (directory) return directory.listSkills(parentId, signal)

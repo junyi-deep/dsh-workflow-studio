@@ -4,7 +4,12 @@ import {
   redactSensitive,
   type BrowserRecording,
 } from '@dsh-workflow/core'
-import type { WorkflowDefinition } from '@dsh-workflow/shared'
+import {
+  normalizeRecordingUrl,
+  recordingInputPaths,
+  type WorkflowDefinition,
+  type DataField,
+} from '@dsh-workflow/shared'
 import { StudioError } from './errors.js'
 
 const privateField =
@@ -84,6 +89,28 @@ function sanitize<T>(value: T): T {
 
 export function cleanWorkflow(definition: WorkflowDefinition, aliases: Map<string, string>) {
   const safe = sanitize(definition)
+  function cleanFields(fields?: DataField[]) {
+    for (const field of fields ?? []) {
+      if (field.value && !reference.test(field.value)) {
+        if (
+          /^(?:pass|password|passwd|passphrase|secret|api[-_]?key|private[-_]?key|authorization|cookie|.*token|密码|验证码|口令|密钥|令牌)$/i.test(
+            field.name,
+          )
+        )
+          field.value = masked
+        else if (['record', 'object', 'array', 'any'].includes(field.type)) {
+          try {
+            const parsed = JSON.parse(field.value)
+            if (parsed && typeof parsed === 'object') field.value = JSON.stringify(sanitize(parsed))
+          } catch {
+            /* A template can be a valid run-time object even if it is not JSON yet. */
+          }
+        }
+      }
+      cleanFields(field.fields)
+    }
+  }
+  cleanFields(safe.settings.variables)
   delete safe.settings.workspaceId
   delete safe.settings.sessionId
   function bind(config: unknown) {
@@ -97,6 +124,8 @@ export function cleanWorkflow(definition: WorkflowDefinition, aliases: Map<strin
     config.credentialId = aliases.get(id)
   }
   for (const [index, { config, type }] of safe.nodes.entries()) {
+    cleanFields(safe.nodes[index].bindings?.inputs)
+    cleanFields(safe.nodes[index].bindings?.outputs)
     const kind = normalizeNodeType(type)
     const original = definition.nodes[index].config
     // parentId and runId can be business fields in input, templates and HTTP bodies.
@@ -155,6 +184,11 @@ export function cleanRecording(recording: BrowserRecording) {
       '请检查录制步骤、网址和定位器。Skill 不支持上传、下载、关闭页面或执行任意页面脚本。',
     )
   const checkUrl = (address: string) => {
+    try {
+      normalizeRecordingUrl(address, (s) => s)
+    } catch {
+      throw invalid()
+    }
     if (!URL.canParse(address) || !['https:', 'http:'].includes(new URL(address).protocol)) throw invalid()
   }
   if (safe.initialUrl) checkUrl(safe.initialUrl)
@@ -198,6 +232,11 @@ export function cleanRecording(recording: BrowserRecording) {
     // Never use the sender's path when someone runs the extracted script.
     if (step.operation === 'screenshot')
       step.value = { fullPage: (step.value as { fullPage?: unknown })?.fullPage === true }
+  }
+  try {
+    recordingInputPaths([{ operation: 'navigate', url: safe.initialUrl }, ...safe.steps])
+  } catch {
+    throw invalid()
   }
   return safe
 }

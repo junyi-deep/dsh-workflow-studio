@@ -51,6 +51,25 @@ function credentialMetadata(input: Credential): Credential {
 export function registerRestRoutes(app: FastifyInstance, services: StudioServices): void {
   registerWorkspaceRoutes(app, services)
   registerSkillRoutes(app, services)
+  const automation = services.dsh?.automation
+  const endpoint = '/api/copilot/automation'
+  app.get(endpoint, async () => (automation ? automation.status() : { available: false }))
+  app.post(endpoint, async (request, reply) => {
+    if (!automation) throw unavailable('Claude Code')
+    const input = parseInput(
+      z.strictObject({
+        prompt: z.string().trim().min(1).max(4000),
+        url: z.string().trim().min(1).max(2048),
+        confirm: z.literal(true),
+      }),
+      request.body,
+    )
+    return reply.code(202).send(await automation.start(input, services))
+  })
+  app.post(endpoint + '/cancel', async (request) => {
+    if (!automation) throw unavailable('Claude Code')
+    return automation.cancel(parseInput(z.strictObject({ id: z.string().uuid() }), request.body).id)
+  })
   app.get('/api/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }))
   app.get('/api/capabilities', async () => services.capabilities())
   app.get('/api/stats', async (request) => services.stats(parseInput(statsQuerySchema, request.query).timezone))
@@ -58,8 +77,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.post('/api/nodes/test', async (request) => {
     if (!services.testNode) throw unavailable('Node testing')
-    const { node, input, confirmRisk } = parseInput(nodeTestSchema, request.body)
-    return services.testNode(node, input, confirmRisk)
+    const { node, input, confirmRisk,variables } = parseInput(nodeTestSchema, request.body)
+    return services.testNode(node, input, confirmRisk,variables)
   })
   app.post('/api/workflows/validate', async (request) => {
     if (!services.preflight) throw unavailable('Workflow validation')
@@ -278,6 +297,7 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
       return await operation()
     } catch (error) {
       if (error instanceof StudioError) throw error
+      if(error instanceof Error && error.name==='RecordingInputError') throw new StudioError(400,'INVALID_RECORDING_INPUT',error.message)
       if (
         error instanceof Error &&
         'results' in error &&

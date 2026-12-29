@@ -99,6 +99,25 @@
             },
             "additionalProperties": {}
           },
+          "bindings": {
+            "type": "object",
+            "properties": {
+              "inputs": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/__schema0"
+                }
+              },
+              "outputs": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/__schema0"
+                }
+              }
+            }
+          },
           "timeoutMs": {
             "default": 30000,
             "type": "integer",
@@ -209,6 +228,13 @@
       },
       "type": "object",
       "properties": {
+        "variables": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
         "workspaceId": {
           "type": "string",
           "minLength": 1,
@@ -255,6 +281,51 @@
     "nodes",
     "edges"
   ],
+  "$defs": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "array",
+            "object",
+            "record",
+            "any"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "fields": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        "assign": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    }
+  },
   "$id": "https://dsh-workflow-studio.local/schemas/workflow-v1.schema.json",
   "title": "DSH Workflow Studio Workflow Definition",
   "description": "Structured, deterministic workflow definition exchanged by the designer, runtime and AI copilot."

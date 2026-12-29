@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto'
+import { assertSandbox, guardContext, failureContext } from './exploration.js'
 import { once } from 'node:events'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { get as getHttp } from 'node:http'
 import { get as getHttps } from 'node:https'
 import { basename, dirname, resolve, sep } from 'node:path'
 import WebSocket from 'ws'
-import { generatePlaywrightScript, recordingToBrowserCommands } from '@dsh-workflow/core'
+import {
+  generatePlaywrightScript,
+  recordingToBrowserCommands,
+  resolveRecordingCommand,
+  maskBrowserSecrets,
+} from '@dsh-workflow/core'
+import { normalizeRecordingUrl, recordingInputPaths } from '@dsh-workflow/shared'
 
 const REDACTED = '[REDACTED]'
 const OPERATIONS = new Set([
@@ -553,6 +560,9 @@ export function createPlaywrightBrowserServices(options = {}) {
   const sessions = new Map()
   const pendingSessions = new Map()
   const runSessions = new Map()
+  // Consecutive scripts can share a page. Keep redaction scoped to that
+  // session, including later extraction and errors after the login script.
+  const sessionSecrets = new WeakMap()
   const shared = new Set(options.sharedSessionIds ?? [])
 
   function resolveRunSession(runId, alias) {
@@ -742,7 +752,7 @@ export function createPlaywrightBrowserServices(options = {}) {
     return { recorded: true }
   }
 
-  async function createSession(sessionId, signal, recording = false, cdpEndpoint) {
+  async function createSession(sessionId, signal, recording = false, cdpEndpoint, sandbox) {
     const driver = await getDriver()
     const timeout = options.timeoutMs ?? 30_000
     let browser
@@ -770,6 +780,9 @@ export function createPlaywrightBrowserServices(options = {}) {
             browser.newContext({
               acceptDownloads: true,
               ...objectOption(options.contextOptions, 'contextOptions'),
+              ...(sandbox
+                ? { acceptDownloads: false, serviceWorkers: 'block', permissions: [], locale: 'zh-CN' }
+                : {}),
             }),
           signal,
           timeout,
@@ -780,6 +793,7 @@ export function createPlaywrightBrowserServices(options = {}) {
         // Session IDs are redacted in persisted outputs, including inside
         // filenames. Use an unrelated ID so artifacts remain addressable.
         artifactId: randomUUID(),
+        sandbox,
         browser,
         context,
         attached: Boolean(cdpEndpoint),
@@ -834,12 +848,14 @@ export function createPlaywrightBrowserServices(options = {}) {
     )
   }
 
-  async function ensureSession(sessionId, signal) {
+  async function ensureSession(sessionId, signal, sandbox) {
     const existing = sessions.get(sessionId)
     if (existing) return existing
     if (pendingSessions.has(sessionId))
       return controlled(() => pendingSessions.get(sessionId), signal, options.timeoutMs ?? 30_000)
-    const pending = createSession(sessionId, signal).finally(() => pendingSessions.delete(sessionId))
+    const pending = createSession(sessionId, signal, false, undefined, sandbox).finally(() =>
+      pendingSessions.delete(sessionId),
+    )
     pendingSessions.set(sessionId, pending)
     return controlled(() => pending, signal, options.timeoutMs ?? 30_000)
   }
@@ -853,6 +869,7 @@ export function createPlaywrightBrowserServices(options = {}) {
 
   async function newPage(session, signal, timeoutMs) {
     const page = await controlled(() => session.context.newPage(), signal, timeoutMs)
+    if (session.sandbox) session.guard = await guardContext(session.context, session.sandbox)
     return trackPage(session, page)
   }
 
@@ -900,27 +917,59 @@ export function createPlaywrightBrowserServices(options = {}) {
         currentUrl = null
       }
     }
+    const payload = { url: visibleUrl(currentUrl), ...details }
+    const secrets = sessionSecrets.get(session)
     return serializable({
       sessionId: session.id,
       pageId: entry.id,
       operation,
-      url: visibleUrl(currentUrl),
-      ...details,
+      ...(secrets ? maskBrowserSecrets(payload, secrets) : payload),
     })
   }
 
   async function execute(request) {
+    try {
+      return await perform(request)
+    } catch (error) {
+      // Capture validation feedback while the failed document is still live.
+      // Never inspect an ordinary browser, an attached CDP session or a new origin.
+      const id = runSessions.get(request?.runId)?.get(request?.input?.sessionId ?? 'default')
+      const session = sessions.get(id)
+      const page = session?.pages.get(session.activePageId)?.page
+      const secrets = sessionSecrets.get(session)
+      if (secrets && error instanceof Error) error.message = maskBrowserSecrets(error.message, secrets)
+      if (session?.sandbox && page && !request.signal?.aborted) {
+        session.guard?.check()
+        const detail = await failureContext(page, session.sandbox)
+        if (detail) {
+          const text = secrets ? maskBrowserSecrets(detail, secrets) : detail
+          throw new BrowserSidecarError(text + '。' + error.message, error.code ?? 'BROWSER_STEP_FAILED')
+        }
+      }
+      throw error
+    }
+  }
+
+  async function perform(request) {
     const input = request?.input
     if (!plainObject(input) || !OPERATIONS.has(input.operation)) {
       throw new BrowserSidecarError('A supported browser operation is required', 'INVALID_BROWSER_COMMAND')
     }
     const commandOptions = objectOption(input.options, 'options')
-    const timeoutMs = timeoutFor(input, options)
+    const automatic = /^studio-auto-[0-9a-f-]{36}$/.test(input.sessionId ?? '')
+    const timeoutMs = Math.min(timeoutFor(input, options), automatic ? 8500 : Infinity)
     const signal = request.signal
     throwIfAborted(signal)
     const sessionId = resolveRunSession(request.runId, checkedId(input.sessionId, 'default', 'sessionId'))
     if (input.pageId !== undefined) checkedId(input.pageId, undefined, 'pageId')
 
+    if (
+      automatic &&
+      !['navigate', 'click', 'check', 'fill', 'select', 'wait', 'extract-text', 'screenshot'].includes(
+        input.operation,
+      )
+    )
+      throw new BrowserSidecarError('自主录制仅允许受限操作。', 'EXPLORATION_ACTION')
     if (input.operation === 'open') {
       const url = input.url === undefined ? undefined : httpUrl(input.url)
       const session = await ensureSession(sessionId, signal)
@@ -936,7 +985,10 @@ export function createPlaywrightBrowserServices(options = {}) {
     }
     if (input.operation === 'navigate') {
       const url = httpUrl(input.url ?? input.value)
-      const session = await ensureSession(sessionId, signal)
+      const sandbox = automatic ? (await assertSandbox(url, signal)).origin : undefined
+      const session = await ensureSession(sessionId, signal, sandbox)
+      if (automatic && session.sandbox !== sandbox)
+        throw new BrowserSidecarError('本次执行不允许更换站点。', 'EXPLORATION_BLOCKED')
       const entry =
         session.pages.size && input.pageId === undefined
           ? currentPage(session)
@@ -952,8 +1004,17 @@ export function createPlaywrightBrowserServices(options = {}) {
     }
 
     const session = existingSession(sessionId)
+    session.guard?.check()
     const entry = currentPage(session, input.pageId)
     const page = entry.page
+    if (
+      commandOptions.replaySensitive &&
+      ['fill', 'type'].includes(input.operation) &&
+      typeof input.value === 'string'
+    ) {
+      if (!sessionSecrets.has(session)) sessionSecrets.set(session, new Set())
+      sessionSecrets.get(session).add(input.value)
+    }
     switch (input.operation) {
       case 'click':
       case 'double-click': {
@@ -1106,8 +1167,33 @@ export function createPlaywrightBrowserServices(options = {}) {
           )
         const expression = stringValue(input.value ?? commandOptions.expression, 'evaluate expression')
         const argument = serializable(commandOptions.argument)
-        const target = input.locator ? makeLocator(page, input.locator) : page
-        const value = await controlled(() => target.evaluate(expression, argument), signal, timeoutMs)
+        const locator = input.locator ? makeLocator(page, input.locator) : undefined
+        // Playwright treats a string as a page expression and ignores the
+        // argument. Keep function source in the page, then call its JSHandle
+        // with the serializable argument and, when selected, the target node.
+        const value = await controlled(
+          async () => {
+            if (!locator && !expression.includes('=>') && !/^\s*\(?\s*(?:async\s+)?function\b/.test(expression))
+              return page.evaluate(expression, argument)
+            const source = /^\s*(?:async\s+)?function\b/.test(expression)
+              ? '(' + expression.trim().replace(/;$/, '') + ')'
+              : expression
+            const handle = await page.evaluateHandle(source)
+            try {
+              if (locator)
+                return await locator.evaluate(
+                  (node, { fn, arg }) => (typeof fn === 'function' ? fn(node, arg) : fn),
+                  { fn: handle, arg: argument },
+                  { timeout: timeoutMs },
+                )
+              return await handle.evaluate((fn, arg) => (typeof fn === 'function' ? fn(arg) : fn), argument)
+            } finally {
+              await handle.dispose()
+            }
+          },
+          signal,
+          timeoutMs,
+        )
         return result(session, entry, 'evaluate', { value: serializable(value) })
       }
       case 'scroll': {
@@ -1297,13 +1383,14 @@ export function createPlaywrightBrowserServices(options = {}) {
       recording.steps.length > (options.maxRecordingSteps ?? 5000)
     )
       throw invalid()
-    if (recording.initialUrl) recording.initialUrl = visibleUrl(httpUrl(recording.initialUrl))
+    const sanitize = (value) => visibleUrl(httpUrl(value))
+    if (recording.initialUrl) recording.initialUrl = normalizeRecordingUrl(recording.initialUrl, sanitize)
     const ids = new Set()
     for (const step of recording.steps) {
       if (!plainObject(step) || !step.id || ids.has(step.id) || !OPERATIONS.has(step.operation)) throw invalid()
       ids.add(step.id)
       if (step.locator && (!LOCATOR_KINDS.has(step.locator.kind) || !step.locator.value)) throw invalid()
-      if (step.url) step.url = visibleUrl(httpUrl(step.url))
+      if (step.url) step.url = normalizeRecordingUrl(step.url, sanitize)
       if (step.network?.url) step.network.url = visibleUrl(httpUrl(step.network.url))
       if (step.operation === 'navigate' && !step.url) throw invalid()
       if (
@@ -1376,19 +1463,36 @@ export function createPlaywrightBrowserServices(options = {}) {
     if (!commands.every((command) => plainObject(command) && OPERATIONS.has(command.operation))) {
       throw new BrowserSidecarError('Replay contains an unsupported operation', 'INVALID_REPLAY')
     }
+    // Replay parameters and private replacements live only in this request.
+    // Resolve the entire set before dispatching the first browser action.
+    const input =
+      plainObject(replayInput?.values) && Object.hasOwn(replayInput, 'scriptInput')
+        ? replayInput.scriptInput
+        : replayInput
+    const secrets = new Set()
+    recordingInputPaths(commands)
+    const prepared = commands.map((original, index) => {
+      if (
+        ['fill', 'type'].includes(original.operation) &&
+        (original.options?.replaySensitive ||
+          original.value === REDACTED ||
+          SENSITIVE_FIELD.test(original.locator?.value))
+      ) {
+        const value = replaySecret(replayInput, original, index)
+        if (typeof value !== 'string' || !value)
+          throw new BrowserSidecarError('Missing secret', 'REPLAY_SECRET_REQUIRED')
+        secrets.add(value)
+        return { ...original, value }
+      }
+      return resolveRecordingCommand(original, input)
+    })
     const replayId = randomUUID()
     const replaySessionId = `replay-${randomUUID()}`
     const results = []
     try {
-      for (let index = 0; index < commands.length; index += 1) {
-        const original = commands[index]
+      for (let index = 0; index < prepared.length; index += 1) {
+        const original = prepared[index]
         const command = { ...original, sessionId: replaySessionId, pageId: undefined }
-        if (
-          ['fill', 'type'].includes(original.operation) &&
-          (original.options?.replaySensitive || original.value === REDACTED)
-        ) {
-          command.value = replaySecret(replayInput, original, index)
-        }
         results.push(
           await execute({
             runId: replayId,
@@ -1403,13 +1507,14 @@ export function createPlaywrightBrowserServices(options = {}) {
         sessionId: replaySessionId,
         status: 'SUCCESS',
         stepsExecuted: results.length,
-        results: serializable(results),
+        results: maskBrowserSecrets(serializable(results), secrets),
       }
     } catch (cause) {
       const error =
         cause instanceof Error ? cause : new BrowserSidecarError(errorMessage(cause), 'BROWSER_REPLAY_FAILED')
       error.replayId = replayId
-      error.results = serializable(results)
+      error.results = maskBrowserSecrets(serializable(results), secrets)
+      if (secrets.size) error.message = maskBrowserSecrets(error.message, secrets)
       throw error
     } finally {
       await closeRun(replayId)

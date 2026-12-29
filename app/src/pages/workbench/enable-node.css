@@ -1,0 +1,84 @@
+.graph-group .graph-library-item.node-locked {
+  gap: 6px;
+  color: var(--yi-muted);
+}
+.graph-library-item.node-locked .graph-icon {
+  opacity: 0.7;
+}
+.node-enable-mark {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--yi-muted);
+}
+.node-enable-mark svg {
+  width: 13px;
+  height: 13px;
+}
+.node-locked:is(:hover, :focus-visible, [data-state='open']) .node-enable-mark {
+  color: var(--yi-accent);
+}
+.node-guide ol {
+  display: grid;
+  gap: 12px;
+}
+.node-guide ol li {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  line-height: 1.6;
+  font-size: 14px;
+}
+.node-guide li > span {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--yi-accent);
+  background: var(--yi-accent-soft);
+}
+.node-shell {
+  padding: 10px;
+  border: var(--line);
+  border-radius: var(--yi-radius-control);
+  min-width: 0;
+}
+.node-shell pre {
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.7;
+  background: var(--yi-hover);
+  border-radius: var(--yi-radius-control);
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.node-shell p {
+  color: var(--yi-muted);
+  font-size: 12px;
+}
+.graph-workspace .graph-warning {
+  display: flex;
+  padding: 2px;
+  align-items: center;
+  max-width: min(480px, calc(100% - 28px));
+  background: var(--yi-panel);
+  border: 1px solid color-mix(in srgb, var(--yi-danger) 32%, var(--border));
+  border-radius: var(--yi-radius-control);
+  box-shadow: var(--graph-shadow);
+}
+.graph-workspace .graph-warning [data-slot='button'] {
+  color: var(--yi-danger);
+}
+.graph-workspace .graph-warning button:first-child {
+  flex-shrink: 1;
+  min-width: 0;
+}

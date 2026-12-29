@@ -8,6 +8,9 @@ import { createDshCatalogServices, createDshCopilotServices, createDshModelAdapt
 import { createPlaywrightBrowserServices } from './browser.js'
 import { createDshAgentAdapters, createDshAgentDirectory } from './agents.js'
 import { createDshWorkspaces } from './workspaces.js'
+import { createClaudeBridge } from './claude-bridge.js'
+import { createAutomation } from './automation.js'
+import { createManagedSkills } from './managed-skills.js'
 import { workflowDatabase } from './paths.js'
 
 export const name = 'dsh-workflow-studio'
@@ -47,6 +50,9 @@ function localPath(url, origin) {
 
 function proxyRequest(req, res, port, token) {
   const headers = { ...req.headers, host: `127.0.0.1:${port}`, authorization: `Bearer ${token}` }
+  // The inner server sees only this proxy's loopback address.
+  const remote = req.socket?.remoteAddress?.replace(/^::ffff:/, '')
+  headers['x-studio-remote'] = remote === '127.0.0.1' || remote === '::1' ? '0' : '1'
   const upstream = httpRequest(
     { host: '127.0.0.1', port, method: req.method, path: localPath(req.url, 'http://local'), headers },
     (response) => {
@@ -152,11 +158,14 @@ export function apply(ctx, config = {}) {
     const agentOptions = { ...config.agentOptions, parent: config.parent }
     const workspaces = config.parent ? undefined : createDshWorkspaces(ctx)
     const directory = createDshAgentDirectory(ctx, { ...agentOptions, workspaces })
-    const model = createDshModelAdapter(ctx, { dynamic: true })
-    const catalog = createDshCatalogServices(ctx, { directory })
-    const copilot = createDshCopilotServices(ctx, model)
+    const bridge = createClaudeBridge(ctx)
+    const model = createDshModelAdapter(ctx, { dynamic: true, bridge })
+    const forceClaude = (config.copilotEngine ?? process.env.DSH_WORKFLOW_COPILOT) === 'claude'
+    const catalog = createDshCatalogServices(ctx, { directory, bridge, forceClaude })
+    const copilot = createDshCopilotServices(ctx, model, { bridge, forceClaude })
     const agents = createDshAgentAdapters(ctx, { ...agentOptions, parent: directory.parent })
     const database = workflowDatabase(config, ctx.get?.('profileContext'))
+    const automation = createAutomation(bridge, database)
     const browserDataDirectory =
       config.browserDataDirectory ??
       resolve(
@@ -176,11 +185,12 @@ export function apply(ctx, config = {}) {
       authToken: token,
       allowedOrigins: [ctx.webServer.getOrigin()],
       database,
+      managedSkills: createManagedSkills({ database }),
       masterKey: config.masterKey ?? process.env.DSH_WORKFLOW_MASTER_KEY,
       adapters: { model, ...agents, browser: browser.adapter },
       browser: browser.services,
       browserDataDirectory,
-      dsh: { ...catalog, workspaces, copilot, available: true, version: null, reason: null },
+      dsh: { ...catalog, workspaces, copilot, automation, available: true, version: null, reason: null },
     })
     const address = app.server.address()
     if (!address || typeof address === 'string') throw new Error('Workflow service did not bind a TCP port')

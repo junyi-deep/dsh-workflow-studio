@@ -63,7 +63,15 @@ function Screenshot({ node, step }: { node: NodeRun; step?: number }) {
   )
 }
 
-function Decision({ node, definition, done }: { node: NodeRun; definition?: WorkflowNode; done: () => void }) {
+export function Decision({
+  node,
+  definition,
+  done,
+}: {
+  node: NodeRun
+  definition?: WorkflowNode
+  done: () => void
+}) {
   const approval = node.nodeType === 'human-approval'
   const [comment, setComment] = useState('')
   const [value, setValue] = useState('true')
@@ -182,7 +190,7 @@ function DataBlock({ title, value }: { title: string; value: unknown }) {
     }
   }
   return (
-    <section>
+    <section className="execution-data">
       <div className="mb-1 flex items-center justify-between">
         <h4 className="text-xs font-semibold">{title}</h4>
         <ActionButton
@@ -269,6 +277,10 @@ export function NodeDetails({
   retry?: () => void
   done: () => void
 }) {
+  const envelope =
+    node.input && typeof node.input === 'object' && 'inputs' in node.input && 'value' in node.input
+      ? node.input
+      : undefined
   const output = node.output && typeof node.output === 'object' ? (node.output as Record<string, unknown>) : null
   const screenshot =
     output?.operation === 'screenshot' &&
@@ -276,64 +288,77 @@ export function NodeDetails({
     ['browser-screenshot', 'browser'].includes(node.nodeType)
   const stack = typeof output?.stack === 'string' ? output.stack : ''
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <NodeIcon type={node.nodeType} category={category} />
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-sm font-semibold">{definition?.name || node.nodeId}</h3>
-          <p className="truncate font-mono text-[10px] text-muted-foreground">{node.nodeId}</p>
+    <div className="execution-columns">
+      <div className="execution-meta pretty-scroll space-y-2">
+        <div className="flex items-center gap-2">
+          <NodeIcon type={node.nodeType} category={category} config={definition?.config} />
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold">{definition?.name || node.nodeId}</h3>
+            <p className="truncate font-mono text-[10px] text-muted-foreground">{node.nodeId}</p>
+          </div>
+          <StatusBadge state={node.state} />
         </div>
-        <StatusBadge state={node.state} />
-      </div>
-      <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground tabular-nums">
-        <span>耗时 {formatDuration(node.durationMs)}</span>
-        <span>尝试 {node.attempt}</span>
-        <span>Token {node.tokens ?? '—'}</span>
-        <span>迭代 {node.iteration}</span>
-      </div>
-      {waiting && node.state === 'WAITING' && <Decision node={node} definition={definition} done={done} />}
-      {node.error && node.state !== 'WAITING' && (
-        <p role="alert" className="graph-error">
-          {node.error}
-        </p>
-      )}
-      {retry && (
-        <ActionButton
-          size="sm"
-          variant="outline"
-          className="w-full"
-          label="从此失败节点续跑"
-          tooltip="保留此版本并复用成功节点的结果"
-          onClick={retry}
-        >
-          <RotateCcw aria-hidden />
-          从此失败节点续跑
-        </ActionButton>
-      )}
-      {stack && <Fold title="异常堆栈" value={stack} />}
-      {definition && <Fold title="节点配置（模型 Prompt／HTTP 请求）" value={definition.config} />}
-      {!!node.attempts?.length && (
-        <section className="space-y-1">
-          <h4 className="mb-2 text-xs font-semibold">尝试记录</h4>
-          {node.attempts.map((attempt) => (
-            <div key={attempt.attempt} className="rounded-md bg-[var(--yi-rail)] px-3 py-2 text-xs">
-              <div className="flex justify-between">
-                <span>
-                  第 {attempt.attempt} 次 · {stateLabels[attempt.state]}
-                </span>
-                <span>{formatDuration(attempt.durationMs)}</span>
+        <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground tabular-nums">
+          <span>耗时 {formatDuration(node.durationMs)}</span>
+          <span>尝试 {node.attempt}</span>
+          <span>Token {node.tokens ?? '—'}</span>
+          <span>迭代 {node.iteration}</span>
+        </div>
+        {waiting && node.state === 'WAITING' && <Decision node={node} definition={definition} done={done} />}
+        {node.error && node.state !== 'WAITING' && (
+          <p role="alert" className="graph-error">
+            {node.error}
+          </p>
+        )}
+        {retry && (
+          <ActionButton
+            size="sm"
+            variant="outline"
+            className="w-full"
+            label="从此失败节点续跑"
+            tooltip="保留此版本并复用成功节点的结果"
+            onClick={retry}
+          >
+            <RotateCcw aria-hidden />
+            从此失败节点续跑
+          </ActionButton>
+        )}
+        {stack && <Fold title="异常堆栈" value={stack} />}
+        {definition && <Fold title="节点配置（模型 Prompt／HTTP 请求）" value={definition.config} />}
+        {!!node.attempts?.length && (
+          <section className="space-y-1">
+            <h4 className="mb-2 text-xs font-semibold">尝试记录</h4>
+            {node.attempts.map((attempt) => (
+              <div key={attempt.attempt} className="rounded-md bg-[var(--yi-rail)] px-3 py-2 text-xs">
+                <div className="flex justify-between">
+                  <span>
+                    第 {attempt.attempt} 次 · {stateLabels[attempt.state]}
+                  </span>
+                  <span>{formatDuration(attempt.durationMs)}</span>
+                </div>
+                <p className="mt-1 text-[11px] text-muted-foreground">{formatFullDate(attempt.startedAt)}</p>
+                {attempt.error && <p className="mt-1 break-all text-[var(--yi-danger)]">{attempt.error}</p>}
               </div>
-              <p className="mt-1 text-[11px] text-muted-foreground">{formatFullDate(attempt.startedAt)}</p>
-              {attempt.error && <p className="mt-1 break-all text-[var(--yi-danger)]">{attempt.error}</p>}
-            </div>
-          ))}
-        </section>
-      )}
-      {screenshot && <Screenshot node={node} />}
-      {node.nodeType === 'browser-script' && Array.isArray(output?.steps) && (
-        <BrowserStepResults node={node} steps={output.steps} />
-      )}
-      <DataPair input={node.input} output={node.output} />
+            ))}
+          </section>
+        )}
+        {screenshot && <Screenshot node={node} />}
+        {node.nodeType === 'browser-script' && Array.isArray(output?.steps) && (
+          <BrowserStepResults node={node} steps={output.steps} />
+        )}
+        {envelope && definition?.bindings?.inputs?.length && 'raw' in envelope ? (
+          <details className="text-xs">
+            <summary
+              className="cursor-pointer text-muted-foreground"
+              data-tip="查看映射前的原始数据，核对取值来源"
+            >
+              映射前的输入
+            </summary>
+            <DataBlock title="连线传入" value={envelope.raw} />
+          </details>
+        ) : null}
+      </div>
+      <DataPair input={envelope ? envelope.value : node.input} output={node.output} />
     </div>
   )
 }
@@ -346,7 +371,7 @@ export function LogPanel({ logs }: { logs: ExecutionLog[] }) {
   )
   return (
     <>
-      <div className="grid grid-cols-[1fr_115px] gap-2">
+      <div className="grid max-w-xl grid-cols-[minmax(0,1fr)_115px] gap-2">
         <Input
           aria-label="搜索日志"
           type="search"
@@ -371,10 +396,10 @@ export function LogPanel({ logs }: { logs: ExecutionLog[] }) {
       <p className="text-xs text-muted-foreground">
         显示 {visible.length} / {logs.length} 条日志
       </p>
-      <div className="space-y-2">
+      <div className="divide-y">
         {visible.map((log) => (
-          <div key={log.id} className="execution-log rounded-md bg-[var(--yi-rail)] p-3">
-            <div className="mb-1 flex gap-2 text-[10px] text-muted-foreground">
+          <div key={log.id} className="execution-log">
+            <div className="flex gap-2 text-[11px] text-muted-foreground">
               <span className={'font-mono uppercase ' + (log.level === 'error' ? 'text-[var(--yi-danger)]' : '')}>
                 {log.level}
               </span>
@@ -383,7 +408,7 @@ export function LogPanel({ logs }: { logs: ExecutionLog[] }) {
             </div>
             <p className="text-xs wrap-anywhere">{log.message}</p>
             {log.data != null && (
-              <pre className="mt-1 overflow-auto text-[10px] whitespace-pre-wrap text-muted-foreground">
+              <pre className="overflow-auto text-[11px] whitespace-pre-wrap text-muted-foreground">
                 {prettyJson(log.data)}
               </pre>
             )}

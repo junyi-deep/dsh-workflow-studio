@@ -1,3 +1,4 @@
+import { HelpTip } from '@/components/context-help'
 import { ChoiceSelect } from '@/components/choice-select'
 import { useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router'
@@ -29,9 +30,9 @@ export default function Versions() {
   return (
     <div className="studio-page">
       <header className="page-heading">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h1>版本历史</h1>
-          <p>对比节点、参数和连线。恢复后会生成新版本，保留已有记录。</p>
+          <HelpTip label="版本历史说明" text="对比节点、参数和连线。恢复后会生成新版本，保留已有记录。" />
         </div>
         {exists && (
           <Button asChild variant="outline" data-tip="在设计器中打开当前版本">

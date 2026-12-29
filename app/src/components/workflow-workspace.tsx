@@ -7,6 +7,7 @@ import { useApiData } from '@/hooks/use-api'
 import type { WorkflowDefinition } from '@/lib/types'
 import { ActionButton } from './action-button'
 import { ChoiceSelect } from './choice-select'
+import { HelpTip } from './context-help'
 
 interface Workspace {
   id: string
@@ -77,7 +78,13 @@ export function DefaultWorkspace() {
   return (
     <section className="panel">
       <div className="section-title">
-        <h2>工作流运行环境</h2>
+        <div className="flex items-center gap-1">
+          <h2>工作流运行环境</h2>
+          <HelpTip
+            label="工作流运行环境说明"
+            text="首次执行 Agent 或 Skill 节点时，会在所选工作区创建与工作流同名的主会话。后续执行复用该会话。工作流可单独指定工作区或绑定已有会话。"
+          />
+        </div>
         <Refresh loading={loading || saving} refresh={() => void refresh()} />
       </div>
       <div className="space-y-2 px-5 pb-5">
@@ -111,10 +118,6 @@ export function DefaultWorkspace() {
             </div>
             {selected?.path && <p className="muted break-all">{selected.path}</p>}
             {!data?.items.length && <p className="muted">在 DSH 中添加工作区后，点刷新即可选择。</p>}
-            <p className="muted">
-              首次执行 Agent 或 Skill
-              节点时，会在所选工作区创建与工作流同名的主会话。后续执行复用该会话。工作流可单独指定工作区或绑定已有会话。
-            </p>
           </>
         )}
       </div>
@@ -189,7 +192,17 @@ export function WorkflowWorkspace({
       {(selected || pinned) && (
         <>
           <div className="field">
-            绑定会话
+            <div className="flex items-center gap-1">
+              绑定会话
+              <HelpTip
+                label="绑定会话说明"
+                text={
+                  pinned
+                    ? '已固定工作区和会话，不更改所选会话的名称。节点明确指定的父会话优先。'
+                    : '执行 Agent 或 Skill 时，按工作流和工作区复用主会话。节点明确指定的父会话优先。'
+                }
+              />
+            </div>
             <ChoiceSelect
               aria-label="绑定会话"
               data-tip="自动创建并复用同名主会话，或绑定工作区现有主会话"
@@ -197,7 +210,7 @@ export function WorkflowWorkspace({
               disabled={loading}
               onValueChange={(value) => choose(value ? (selectedId ?? undefined) : settings.workspaceId, value)}
             >
-              <option value="">
+              <option value="" data-agent={created?.engine}>
                 {created
                   ? ['自动复用', created.engine, created.title].filter(Boolean).join(' · ')
                   : '自动创建并复用同名会话'}
@@ -208,22 +221,13 @@ export function WorkflowWorkspace({
                 </option>
               )}
               {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
+                <option key={s.id} value={s.id} data-agent={s.engine}>
                   {[s.engine, s.title, s.title === s.id ? undefined : s.id.slice(-8)].filter(Boolean).join(' · ')}
                 </option>
               ))}
             </ChoiceSelect>
           </div>
-          {unknownPin ? (
-            <p className="graph-error">会话已归档或移除，请重新绑定。</p>
-          ) : (
-            <p className="muted">
-              {pinned
-                ? '已固定工作区和会话。不会更改所选会话的名称。'
-                : '执行 Agent 或 Skill 时，按工作流和工作区复用主会话。'}
-              节点明确指定的父会话优先。
-            </p>
-          )}
+          {unknownPin && <p className="graph-error">会话已归档或移除，请重新绑定。</p>}
         </>
       )}
       {!selectedId && !pinned && (

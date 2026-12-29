@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { workflowDefinitionSchema } from '@dsh-workflow/shared'
+import { compileActions } from '../src/copilot-actions.js'
 import { createStandaloneServices } from '../src/index.js'
 import { csrf, withApp } from './helpers.js'
 
@@ -68,6 +69,22 @@ async function scenario(
 }
 
 describe('structured Copilot actions with real preflight and persistence', () => {
+  it('disconnects a precise edge before inserting a step, leaving the input workflow untouched', () => {
+    const actions = [
+      { tool: 'disconnect_nodes', edgeId: 'e' },
+      { tool: 'add_node', node: node('wait', 'delay', { ms: 20 }) },
+      { tool: 'connect_nodes', edge: { id: 'new', source: 'entry', target: 'wait' } },
+      { tool: 'connect_nodes', edge: { id: 'next', source: 'wait', target: 'a' } },
+    ]
+    const { definition } = compileActions({ actions }, first, 'modify')
+    expect(definition.edges.map(({ source, target }) => [source, target])).toEqual([
+      ['entry', 'wait'],
+      ['wait', 'a'],
+    ])
+    expect(() => compileActions({ actions: [actions[0]] }, definition, 'modify')).toThrow()
+    expect(first.edges).toEqual([{ id: 'e', source: 'entry', target: 'a' }])
+  })
+
   it('create_workflow creates one unarmed workflow after confirmation', () =>
     scenario(
       [{ tool: 'create_workflow', definition: { ...first, name: 'Created' } }],

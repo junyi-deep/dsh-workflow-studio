@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { ArrowUp, Check, Compass, RotateCcw, Sparkles, Square, X } from 'lucide-react'
+import { HelpTip } from '@/components/context-help'
 import { ActionButton } from '@/components/action-button'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -7,6 +8,7 @@ import { api, ApiError, jsonBody } from '@/lib/api'
 import { operationTitle, type Recording, validAddress } from '@/lib/recording'
 import { useApiData } from '@/hooks/use-api'
 import type { Capabilities } from '@/lib/types'
+import { AutomationMode } from './AutomationMode'
 
 export type RecordingPlan = {
   source: string
@@ -109,27 +111,31 @@ export function RecordingAssistant({
       setBusy('')
     }
   }
-  return (
-    <aside className="rec-ai" aria-label="录制助手">
-      <header>
-        <Sparkles aria-hidden size={16} />
-        <h2>AI 录制助手</h2>
-        <span className="flex-1" />
-        <ActionButton
-          label="关闭录制助手"
-          tooltip="关闭助手，放弃未应用的预览"
-          size="icon-sm"
-          variant="ghost"
-          onClick={close}
-        >
-          <X />
-        </ActionButton>
-      </header>
+  const header = (
+    <header>
+      <Sparkles aria-hidden size={16} />
+      <h2>AI 录制助手</h2>
+      <span className="flex-1" />
+      <ActionButton
+        label="关闭录制助手"
+        tooltip="关闭助手，放弃未应用的预览"
+        size="icon-sm"
+        variant="ghost"
+        onClick={close}
+      >
+        <X />
+      </ActionButton>
+    </header>
+  )
+  const standard = (
+    <>
       <div className="assistant-thread pretty-scroll" aria-live="polite">
         {!messages.length && (
           <div className="assistant-start">
-            <h2>想在网页上做什么？</h2>
-            <p>描述操作，或在录制时探索当前页。生成的步骤会先显示在画布上。</p>
+            <h2>
+              想在网页上做什么？{' '}
+              <HelpTip label="录制助手说明" text="描述操作，或在录制时探索当前页。生成的步骤会先显示在画布上。" />
+            </h2>
             {(failure
               ? ['修复第 ' + failure + ' 步的定位器，保留其他操作']
               : graph.steps.length
@@ -293,6 +299,14 @@ export function RecordingAssistant({
             : '填写起始网址或连接录制页面后可探索。'}
         不会自动点击或提交。
       </p>
+    </>
+  )
+  return (
+    <aside className="rec-ai" aria-label="录制助手">
+      {header}
+      <AutomationMode address={target} busy={!!busy || disabled} recording={!!sessionId}>
+        {standard}
+      </AutomationMode>
     </aside>
   )
 }

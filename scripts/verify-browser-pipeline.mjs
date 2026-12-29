@@ -342,6 +342,8 @@ async function screenshots(origin, { workflow, scripts, failed, success, definit
     await take('/designer/' + workflow.id, 'pipeline-design', definition.nodes.length)
     await take('/executions/' + failed.id, 'pipeline-failure', definition.nodes.length, 'lookup')
     await page.locator('.react-flow__node[data-id="start"]').click()
+    await expect(page.locator('.execution-details')).not.toContainText('第 1 步 · navigate 失败')
+    await page.getByRole('button', { name: '查看全部节点' }).click()
     await page.getByRole('button', { name: '定位失败节点' }).click()
     await expect(page.locator('.execution-details')).toContainText('第 1 步 · navigate 失败')
     const failedNode = page.locator('.react-flow__node[data-id="lookup"]')

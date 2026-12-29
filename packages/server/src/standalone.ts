@@ -27,6 +27,7 @@ import { assertRunnable, checkForSave, preflight, risks, testNode } from './pref
 import { TriggerManager, defaultTriggerDataDirectory } from './triggers.js'
 
 export interface StandaloneServicesOptions {
+  managedSkills?: StudioServices['managedSkills']
   database?: string
   masterKey?: string
   adapters?: AdapterPorts
@@ -257,6 +258,7 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
   }
 
   const raw: StudioServices = {
+    managedSkills: options.managedSkills,
     capabilities: async () => ({
       dsh: {
         available: options.dsh?.available ?? Boolean(options.dsh),
@@ -275,7 +277,7 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       await availability()
       return registry.list()
     },
-    testNode: (node, input, confirmRisk) => testNode(node, input, confirmRisk, registry, storage, dataDirectory),
+    testNode: (node, input, confirmRisk,variables) => testNode(node, input, confirmRisk, registry, storage, dataDirectory,variables),
     preflight: (definition) => preflight(definition, registry, storage),
     workflows: {
       // The mention menu needs identifiers and labels, never raw configurations.
@@ -454,6 +456,8 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       },
     },
     close: async () => {
+      await options.managedSkills?.close()
+      await options.dsh?.automation?.close()
       triggerManager.close()
       schedules.close()
       engine.dispose()
@@ -471,6 +475,7 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
         call(() => (method as (...values: unknown[]) => unknown)(...args))
     }
   }
+  options.managedSkills?.attach(raw)
   if (options.recover !== false)
     void engine
       .recoverRuns()

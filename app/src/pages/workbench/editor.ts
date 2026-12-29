@@ -5,7 +5,7 @@ import { api, ApiError, jsonBody } from '@/lib/api'
 import type { WorkflowRecord } from '@/lib/types'
 import { emptyDefinition } from '@/lib/format'
 import { redactDefinition } from '@/lib/workflow'
-import { asDefinition, drawing, parseDefinition, type Definition, type Drawing } from './graph'
+import { asDefinition, drawing, inspectDownstream, parseDefinition, type Definition, type Drawing } from './graph'
 
 type Base = WorkflowRecord & { enabled?: boolean; risks?: string[] }
 type Draft = { definition: Definition; version: number; incomplete?: boolean }
@@ -195,6 +195,11 @@ export function useDocument(initial: Base | null, draftId: string) {
     async (mode: 'manual' | 'auto' | 'overwrite' | 'copy' = 'manual'): Promise<Base | null> => {
       if (pending.current) return null
       const local = latest.current
+      const invalidOutput = inspectDownstream(local.present)[0]
+      if (invalidOutput) {
+        setError(invalidOutput.message)
+        return null
+      }
       if (conflict && mode !== 'overwrite' && mode !== 'copy') {
         setError('请先处理版本冲突')
         return null

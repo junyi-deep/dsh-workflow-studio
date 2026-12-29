@@ -71,6 +71,9 @@ await verifyUi(
       const period = dialog.getByRole('combobox', { name: '循环周期' })
       await period.focus()
       await expect(page.getByRole('tooltip')).toContainText('选择循环周期')
+      // The dialog's scroll container can finish its focus scroll after paint.
+      await dialog.dispatchEvent('scroll')
+      await expect(page.getByRole('tooltip')).toContainText('选择循环周期')
       await period.press('ArrowDown')
       await page.getByRole('listbox', { name: '循环周期' }).waitFor()
       await page.keyboard.press('Home')

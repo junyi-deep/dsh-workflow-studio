@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow-studio",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "icon": "./icon.svg",
   "private": true,
   "type": "module",
@@ -37,6 +37,7 @@
     "examples/03-loop-items.json",
     "examples/04-parallel-join.json",
     "examples/05-csv-transform.json",
+    "examples/06-warehouse-bindings.json",
     "docs/ARCHITECTURE.md",
     "docs/COPILOT.md",
     "docs/INSTALLATION.md",
@@ -78,14 +79,15 @@
     "package": "node scripts/package.mjs",
     "build:runtime": "npm run build -w @dsh-workflow/shared && npm run build -w @dsh-workflow/core && npm run build -w @dsh-workflow/server",
     "bundle": "node scripts/bundle.mjs",
-    "test:ui": "node scripts/verify-ui.mjs && node scripts/verify-workbench.mjs && node scripts/verify-auth-ui.mjs && node scripts/verify-retry-ui.mjs && node scripts/verify-screenshot-ui.mjs && node scripts/verify-recorder-ui.mjs && node scripts/verify-script-ui.mjs && node scripts/verify-schedules-ui.mjs && node scripts/verify-library-ui.mjs && node scripts/verify-hosted-ui.mjs && node scripts/verify-canvas-ui.mjs && node scripts/verify-copilot-ui.mjs && node scripts/verify-recording-assistant.mjs && node scripts/verify-workspace-ui.mjs && node scripts/verify-folders-ui.mjs && node scripts/verify-skill-ui.mjs && node scripts/verify-theme-ui.mjs && npm run test:slots",
+    "test:ui": "node scripts/verify-ui.mjs && node scripts/verify-workbench.mjs && node scripts/verify-auth-ui.mjs && node scripts/verify-retry-ui.mjs && node scripts/verify-screenshot-ui.mjs && node scripts/verify-recorder-ui.mjs && node scripts/verify-script-ui.mjs && node scripts/verify-schedules-ui.mjs && node scripts/verify-library-ui.mjs && node scripts/verify-hosted-ui.mjs && node scripts/verify-canvas-ui.mjs && node scripts/verify-copilot-ui.mjs && node scripts/verify-recording-assistant.mjs && node scripts/verify-workspace-ui.mjs && node scripts/verify-folders-ui.mjs && node scripts/verify-skill-ui.mjs && node scripts/verify-theme-ui.mjs && node scripts/verify-selection-ui.mjs && node scripts/verify-node-data.mjs && node scripts/verify-visual-polish.mjs && node scripts/verify-recording-parameters.mjs && node scripts/verify-downstream-ui.mjs && node scripts/verify-execution-dock.mjs && node scripts/verify-managed-ui.mjs && npm run test:slots",
     "test:slots": "node scripts/verify-slots.mjs --simulated",
     "test:package": "npm run package && node scripts/verify-package.mjs",
     "test:sandbox": "node scripts/verify-sandbox.mjs",
     "test:skill": "node scripts/verify-skill-transfer.mjs",
     "test:pipeline": "node scripts/verify-browser-pipeline.mjs",
     "test:host": "node scripts/verify-host-agents.mjs",
-    "verify": "npm run build && npm run schema && npm run typecheck && npm run lint && npm test && npm run test:ui && npm run test:package"
+    "verify": "npm run build && npm run schema && npm run typecheck && npm run lint && npm test && npm run test:ui && npm run test:matrix && npm run test:package",
+    "test:matrix": "node --test scripts/order-portal/warehouse.test.mjs && node scripts/verify-node-matrix.mjs && node scripts/verify-browser-node-matrix.mjs && node scripts/verify-trigger-matrix.mjs"
   },
   "dependencies": {
     "playwright": "1.66.1",
@@ -102,7 +104,8 @@
     "tsx": "^4.21.0",
     "esbuild": "^0.28.2",
     "@playwright/test": "^1.66.1",
-    "prettier": "^3.6.2"
+    "prettier": "^3.6.2",
+    "tiny-pinyin": "1.3.2"
   },
   "keywords": [
     "dsh-plugin",

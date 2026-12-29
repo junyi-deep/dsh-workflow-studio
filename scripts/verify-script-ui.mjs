@@ -87,7 +87,7 @@ await verifyUi(
       await button('运行').click()
       await page.getByRole('dialog').getByRole('checkbox').check()
       await button('开始运行').click()
-      await page.waitForURL(/\/executions\/[0-9a-f-]{36}/)
+      await page.waitForURL((url) => url.pathname.includes('/designer/') && url.searchParams.has('run'))
       const card = page.locator('.graph-card[data-state="SUCCESS"]').filter({ hasText: '核验订单截图' })
       await card.click({ timeout: 25000 })
       await button('第 2 步 · 页面截图').click()

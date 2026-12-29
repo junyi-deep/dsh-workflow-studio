@@ -1,3 +1,4 @@
+import {hasPrivateLiteral} from '@dsh-workflow/shared'
 import type { WorkflowDefinition } from './types'
 import { downloadText } from './api'
 
@@ -9,7 +10,7 @@ export function redactDefinition<T>(definition: T): T {
     if (item && typeof item === 'object') {
       const record = item as Record<string, unknown>
       const sensitive =
-        record.sensitive || record.redacted || record.isSensitive || record.inputType === 'password'
+        typeof record.name==='string' && typeof record.type==='string' && typeof record.value==='string' && hasPrivateLiteral(record.name,record.value) || record.sensitive || record.redacted || record.isSensitive || record.inputType === 'password'
       return Object.fromEntries(
         Object.entries(record).map(([k, v]) => [
           k,

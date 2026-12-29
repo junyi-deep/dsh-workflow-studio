@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { generatePlaywrightScript, normalizeNodeType, type BrowserRecording } from '@dsh-workflow/core'
-import { workflowDefinitionSchema, type WorkflowDefinition } from '@dsh-workflow/shared'
+import { workflowDefinitionSchema, recordingInputPaths, type WorkflowDefinition } from '@dsh-workflow/shared'
 import type { FastifyInstance } from 'fastify'
 import { zipSync } from 'fflate'
 import { z } from 'zod'
@@ -10,6 +10,8 @@ import { cleanRecording, cleanWorkflow } from './skill-data.js'
 import { importer } from './skill-import.js'
 import type { StudioServices } from './types.js'
 import { parseInput } from './validation.js'
+import { responseSignal } from './cancellation.js'
+import { isLoopbackHostname } from './security.js'
 
 const requestSchema = z.union([
   z.strictObject({ workflowId: z.string().uuid(), expectedVersion: z.number().int().positive() }),
@@ -56,6 +58,10 @@ class Skill {
     this.file('references/' + key + '.json', stringify(recording))
     this.file('scripts/' + key + '.mjs', generatePlaywrightScript(recording))
     const secrets = recording.steps.flatMap((s, i) => (s.sensitive ? ['DSH_STEP_' + (i + 1)] : []))
+    const parameters = recordingInputPaths([
+      { operation: 'navigate', url: recording.initialUrl },
+      ...recording.steps,
+    ])
     this.detail.push(
       '- `scripts/' +
         key +
@@ -68,7 +74,10 @@ class Skill {
         (recording.steps[0]?.operation === 'open' && recording.steps[0]?.url)
           ? ''
           : ' · 依赖前序页面，请在原流程中执行') +
-        (secrets.length ? ' · 运行前设置环境变量 ' + secrets.join('、') : ''),
+        (secrets.length ? ' · 运行前设置环境变量 ' + secrets.join('、') : '') +
+        (parameters.length
+          ? ' · 独立运行时用 `DSH_INPUT` JSON 对象提供 ' + parameters.map((path) => '`' + path + '`').join('、')
+          : ''),
     )
     return { key, name: recording.name }
   }
@@ -252,6 +261,63 @@ class Skill {
 }
 
 export function registerSkillRoutes(app: FastifyInstance, services: StudioServices) {
+  const scope = z
+    .string()
+    .regex(/^(user|project:[a-f0-9]{64})$/)
+    .optional()
+  const selection = z.strictObject({
+    kind: z.enum(['workflow', 'browser']),
+    id: z.string().uuid(),
+    version: z.number().int().positive(),
+    alias: z
+      .string()
+      .max(50)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+      .optional(),
+  })
+  const changes = z
+    .strictObject({
+      scope,
+      action: z.enum(['install', 'remove']),
+      items: z.array(selection).min(1).max(500),
+      targets: z
+        .array(z.enum(['dsh', 'claude', 'codex']))
+        .min(1)
+        .max(3),
+    })
+    .refine(
+      (v) =>
+        new Set(v.targets).size === v.targets.length &&
+        new Set(v.items.map((i) => i.kind + i.id)).size === v.items.length,
+      '不能重复选择同一对象或宿主。',
+    )
+  const local = (ip: string) => isLoopbackHostname(ip.replace(/^::ffff:/, ''))
+  app.get('/api/skills/managed', async (request, reply) => {
+    reply.header('cache-control', 'no-store')
+    if (!local(request.ip) || request.headers['x-studio-remote'] === '1' || !services.managedSkills)
+      return {
+        items: [],
+        targets: [
+          ['dsh', 'DSH'],
+          ['claude', 'Claude Code'],
+          ['codex', 'Codex'],
+        ].map(([id, name]) => ({
+          id,
+          name,
+          available: false,
+          reason: '请从本机 DSH 工作台管理 Skill。',
+        })),
+      }
+    const query = parseInput(z.strictObject({ scope }), request.query)
+    return services.managedSkills.list(query.scope, responseSignal(reply))
+  })
+  app.post('/api/skills/managed', async (request, reply) => {
+    reply.header('cache-control', 'no-store')
+    if (!local(request.ip) || request.headers['x-studio-remote'] === '1')
+      throw new StudioError(403, 'LOCAL_ONLY', '仅能在本机管理 Skill。')
+    if (!services.managedSkills) throw unavailable('Managed skills', '请从本机 DSH 工作台管理 Skill。')
+    return services.managedSkills.update(parseInput(changes, request.body), responseSignal(reply))
+  })
   app.post('/api/skills/export', async (request, reply) => {
     const skill = await new Skill(services).build(parseInput(requestSchema, request.body))
     return reply

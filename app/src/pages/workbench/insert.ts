@@ -1,6 +1,6 @@
 import type { Connection, Edge, XYPosition } from '@xyflow/react'
 import type { NodeDefinition, WorkflowNode } from '@/lib/types'
-import { cardSize, checkConnection, names, ports, toEdge, type Drawing, type GraphNode } from './graph'
+import { cardSize, checkConnection, clearOf, names, ports, toEdge, type Drawing, type GraphNode } from './graph'
 
 export type Placement = {
   screen: XYPosition
@@ -133,11 +133,70 @@ export function insertNode(doc: Drawing, item: NodeDefinition, placement: Placem
 
 export function copySelection(nodes: GraphNode[], edges: Edge[], fields: Drawing['fields']) {
   const ids = new Set(nodes.map((n) => n.id))
+  // Only internal links can be moved to new endpoints. React Flow also
+  // highlights links to unrelated nodes when dragging a selection rectangle.
+  const links = edges.filter((e) => ids.has(e.source) && ids.has(e.target))
   return {
     nodes,
-    edges: edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+    edges: links.some((e) => e.selected) ? links.filter((e) => e.selected) : links,
     fields: Object.entries(fields).filter(([key]) => ids.has(key.split('/')[0])),
   }
+}
+
+// Rewrite references in expressions, never substrings in quoted values,
+// environment names, source code, resource ids or plain prompt text.
+const reserved = new Set([
+  'env',
+  'input',
+  '$input',
+  '$json',
+  'output',
+  'nodes',
+  'source',
+  'iteration',
+  'run',
+  'subworkflow',
+  'value',
+  'item',
+  'index',
+  'true',
+  'false',
+  'null',
+])
+function replaceIds(text: string, ids: Map<string, string>, expression = false): string {
+  const replace = (source: string) =>
+    source.replace(
+      /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<![\w$.])nodes\s*\[\s*(['"])([\w.:-]+)\1\s*\]|(?<![\w$.])(nodes\s*\.\s*)?([\w-]+)(?=[.[]|\s*}}|$|\s*[!=<>+*/&|,)\]])/g,
+      (match, quote: string, bracket: string, prefix: string, simple: string) => {
+        const key = bracket || simple
+        if (!key || (!prefix && !bracket && reserved.has(key))) return match
+        const next = ids.get(key)
+        return next ? (bracket ? 'nodes[' + quote + next + quote + ']' : (prefix || '') + next) : match
+      },
+    )
+  return expression ? replace(text) : text.replace(/{{[^{}]+}}/g, replace)
+}
+
+function remap<T>(value: T, ids: Map<string, string>, context?: 'config' | 'switch' | 'operations' | 'cases'): T {
+  if (typeof value === 'string') return replaceIds(value, ids) as T
+  if (Array.isArray(value)) return value.map((item) => remap(item, ids, context)) as T
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, field]) => {
+        const root = context === 'config' || context === 'switch'
+        if (root && (key === 'code' || key === 'script')) return [key, field]
+        if (root && (key === 'operations' || key === 'cases')) return [key, remap(field, ids, key)]
+        const expression =
+          context &&
+          (key === 'expression' ||
+            (root ? key === 'condition' : key === 'when') ||
+            (context === 'switch' && key === 'value'))
+        if (expression && typeof field === 'string' && !field.includes('{{'))
+          return [key, replaceIds(field, ids, true)]
+        return [key, remap(field, ids)]
+      }),
+    ) as T
+  return value
 }
 
 export function pasteSelection(clip: ReturnType<typeof copySelection>, step: number) {
@@ -145,7 +204,9 @@ export function pasteSelection(clip: ReturnType<typeof copySelection>, step: num
   const copies: GraphNode[] = clip.nodes.map(({ id: old, position: at, data }) => {
     const id = ids.get(old)!
     const position = { x: at.x + 36 * step, y: at.y + 108 * step }
-    const node = { ...structuredClone(data.node), id, name: data.node.name + ' 副本', position }
+    const node = { ...structuredClone(data.node), id, name: data.node.name.slice(0, 157) + ' 副本', position }
+    node.config = remap(node.config, ids, node.type === 'switch' ? 'switch' : 'config')
+    if (node.bindings) node.bindings = remap(node.bindings, ids)
     return { id, type: 'workflow', position, data: { node }, measured: cardSize(node), selected: true }
   })
   const edges = clip.edges.map((e) => ({
@@ -153,18 +214,22 @@ export function pasteSelection(clip: ReturnType<typeof copySelection>, step: num
     id: nextId('edge'),
     source: ids.get(e.source)!,
     target: ids.get(e.target)!,
-    selected: false,
+    label: typeof e.label === 'string' ? replaceIds(e.label, ids, true) : e.label,
+    selected: Boolean(e.selected),
   }))
   const fields = Object.fromEntries(
     clip.fields.map(([key, value]) => {
       const sep = key.indexOf('/')
-      return [ids.get(key.slice(0, sep))! + key.slice(sep), value]
+      return [
+        ids.get(key.slice(0, sep))! + key.slice(sep),
+        /\/property\/(code|script)$/.test(key) ? value : replaceIds(value, ids),
+      ]
     }),
   )
   return (doc: Drawing): Drawing => ({
     ...doc,
     fields: { ...doc.fields, ...fields },
-    nodes: [...doc.nodes.map(clear), ...copies],
+    nodes: [...doc.nodes.map(clear), ...clearOf(copies, doc.nodes)],
     edges: [...doc.edges.map(clear), ...edges],
   })
 }

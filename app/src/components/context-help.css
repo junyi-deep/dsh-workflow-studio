@@ -1,0 +1,44 @@
+.context-help {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: -2px 0;
+  border-radius: 50%;
+  color: var(--yi-muted);
+  background: transparent;
+  vertical-align: middle;
+  cursor: help;
+  touch-action: manipulation;
+}
+.context-help svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
+}
+.context-help:hover,
+.context-help:focus-visible,
+.context-help[aria-describedby] {
+  background: var(--yi-accent-soft);
+  color: var(--yi-accent);
+}
+.context-help:focus-visible {
+  outline: 2px solid var(--yi-accent);
+  outline-offset: 1px;
+}
+.studio-agent-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+@media (pointer: coarse) {
+  .context-help {
+    width: 30px;
+    height: 30px;
+  }
+  .context-help svg {
+    width: 17px;
+    height: 17px;
+  }
+}

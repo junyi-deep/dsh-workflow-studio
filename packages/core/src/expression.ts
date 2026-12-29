@@ -40,7 +40,7 @@ function evaluateAst(node: Expression, scope: Record<string, unknown>): unknown 
       const name = (node as jsep.Identifier).name
       if (BLOCKED_PROPERTIES.has(name))
         throw new WorkflowError('Unsafe expression identifier', 'UNSAFE_EXPRESSION')
-      return scope[name]
+      return Object.hasOwn(scope, name) ? scope[name] : undefined
     }
     case 'ArrayExpression':
       return (node as jsep.ArrayExpression).elements.map((item) => (item ? evaluateAst(item, scope) : null))
@@ -54,7 +54,7 @@ function evaluateAst(node: Expression, scope: Record<string, unknown>): unknown 
         ? evaluateAst(member.property, scope)
         : (member.property as jsep.Identifier).name
       assertSafeProperty(property)
-      return object[property]
+      return Object.hasOwn(object, property) ? object[property] : undefined
     }
     case 'UnaryExpression': {
       const expression = node as jsep.UnaryExpression
@@ -131,6 +131,12 @@ function evaluateAst(node: Expression, scope: Record<string, unknown>): unknown 
             typeof args[2] === 'string' ? args[2].replace(/[^gimsuy]/g, '') : undefined,
           ).test(args[0])
         }
+        case 'SUM': {
+          const values = args[0]
+          if (!Array.isArray(values) || !values.every(Number.isFinite))
+            throw new WorkflowError('SUM 需要数值数组', 'INVALID_FIELD')
+          return values.reduce((total: number, n: number) => total + n, 0)
+        }
         case 'LENGTH':
           return (args[0] as string | unknown[] | null | undefined)?.length ?? 0
         case 'NUMBER':
@@ -150,8 +156,57 @@ function evaluateAst(node: Expression, scope: Record<string, unknown>): unknown 
   }
 }
 
+// Unquoted hyphenated IDs would normally be parsed as subtraction. In a direct
+// dotted reference prefer an existing node. Bracket notation remains unambiguous.
+function normalizePath(expression: string, exists: (id: string) => boolean) {
+  return expression.replace(/^(\s*)([a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+)(?=\.|\[)/, (original, space, id) =>
+    exists(id) ? space + 'nodes[' + JSON.stringify(id) + ']' : original,
+  )
+}
+
+export function expressionPaths(source: string, exists: (id: string) => boolean = () => false): string[][] {
+  const paths: string[][] = []
+  function walk(node: Expression) {
+    if (node.type === 'CallExpression') {
+      for (const argument of (node as jsep.CallExpression).arguments) walk(argument)
+      return
+    }
+    if (node.type === 'MemberExpression' || node.type === 'Identifier') {
+      const parts: string[] = []
+      while (node.type === 'MemberExpression') {
+        const member = node as jsep.MemberExpression
+        if (!member.computed) parts.unshift((member.property as jsep.Identifier).name)
+        else if (member.property.type === 'Literal') parts.unshift(String((member.property as jsep.Literal).value))
+        else {
+          if (
+            member.object.type === 'Identifier' &&
+            ['nodes', 'env'].includes((member.object as jsep.Identifier).name)
+          )
+            throw Error('请直接指定节点标识或环境变量名')
+          walk(member.property)
+          parts.length = 0
+        }
+        node = member.object
+      }
+      if (node.type === 'Identifier') paths.push([(node as jsep.Identifier).name, ...parts])
+      else walk(node)
+      return
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) {
+        for (const child of value) if (child?.type) walk(child)
+      } else if (value && typeof value === 'object' && 'type' in value) walk(value as Expression)
+    }
+  }
+  walk(parse(normalizePath(source, exists)))
+  return paths
+}
+
 export function evaluateExpression(expression: string, scope: Record<string, unknown>): unknown {
-  return evaluateAst(parse(expression), scope)
+  return evaluateAst(
+    parse(normalizePath(expression, (id) => !!scope.nodes && Object.hasOwn(scope.nodes as object, id))),
+    scope,
+  )
 }
 
 /** Renders {{ expression }} placeholders. A single full-string placeholder preserves its original type. */
@@ -159,9 +214,10 @@ export function renderTemplate<T = unknown>(value: T, scope: Record<string, unkn
   if (typeof value === 'string') {
     const full = value.match(/^\s*\{\{((?:(?!\}\})[\s\S])+)\}\}\s*$/)
     if (full) return evaluateExpression(full[1]!, scope) as T
-    return value.replace(/\{\{([\s\S]+?)\}\}/g, (_, expression: string) =>
-      String(evaluateExpression(expression, scope) ?? ''),
-    ) as T
+    return value.replace(/\{\{([\s\S]+?)\}\}/g, (_, expression: string) => {
+      const item = evaluateExpression(expression, scope)
+      return item !== null && typeof item === 'object' ? JSON.stringify(item) : String(item ?? '')
+    }) as T
   }
   if (Array.isArray(value)) return value.map((item) => renderTemplate(item, scope)) as T
   if (value && typeof value === 'object') {

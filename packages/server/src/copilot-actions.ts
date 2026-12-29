@@ -39,6 +39,7 @@ const action = z.discriminatedUnion('tool', [
   z.strictObject({ tool: z.literal('add_node'), node }),
   z.strictObject({ tool: z.literal('delete_node'), nodeId }),
   z.strictObject({ tool: z.literal('connect_nodes'), edge }),
+  z.strictObject({ tool: z.literal('disconnect_nodes'), edgeId: workflowEdgeSchema.shape.id }),
   z.strictObject({
     tool: z.literal('configure_node'),
     nodeId,
@@ -114,6 +115,12 @@ export function compileActions(
         if (['constructor', 'prototype', '__proto__'].some((key) => Object.hasOwn(item.config, key)))
           reject('配置键无效。', index)
         target.config = { ...target.config, ...item.config }
+        break
+      }
+      case 'disconnect_nodes': {
+        const position = candidate.edges.findIndex((e) => e.id === item.edgeId)
+        if (position === -1) reject('要断开的连线不存在。', index)
+        candidate.edges.splice(position, 1)
         break
       }
       case 'connect_nodes': {

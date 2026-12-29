@@ -48,6 +48,22 @@ const url = str('目标 URL', '使用 http 或 https，支持 {{input.url}}')
 const locator = obj('元素定位器', '例如 {"kind":"getByText","value":"登录"}')
 const options = obj('浏览器选项')
 const value = { title: '输入值' }
+export function requiresBrowserLocator(operation: unknown): boolean {
+  return (
+    typeof operation === 'string' &&
+    [
+      'click',
+      'double-click',
+      'type',
+      'fill',
+      'check',
+      'select',
+      'upload-file',
+      'download-file',
+      'extract-elements',
+    ].includes(operation)
+  )
+}
 const browserFields: Record<string, Fields> = {
   open: { url },
   navigate: { url },
@@ -63,7 +79,10 @@ const browserFields: Record<string, Fields> = {
   'extract-elements': { locator },
   evaluate: { value: str('脚本') },
   scroll: { value },
-  'upload-file': { locator, value: str('文件路径') },
+  'upload-file': {
+    locator,
+    value: { title: '文件路径', description: '浏览器数据目录中的单个路径或路径数组，最多 20 个文件' },
+  },
   'download-file': { locator },
   'close-page': {},
 }
@@ -141,7 +160,7 @@ const entries: Record<string, [string, Fields?, string[]?]> = {
     {
       path,
       query: str('SQL 语句'),
-      parameters: list('绑定参数'),
+      parameters: list('绑定参数', 'SQL 中使用 ? 占位，按顺序绑定值，例如 ["{{input.sku}}", "{{env.quantity}}"]'),
       limit: num('最大行数', 1000, 1, 100000),
       write: bool('允许写入'),
     },
@@ -227,12 +246,7 @@ export function nodeCatalog(type: string, name: string) {
           }),
       options,
     }
-    required =
-      op === 'navigate'
-        ? ['url']
-        : ['click', 'double-click', 'type', 'fill', 'check', 'select', 'upload-file'].includes(op)
-          ? ['locator']
-          : []
+    required = op === 'navigate' ? ['url'] : requiresBrowserLocator(op) ? ['locator'] : []
   }
   const defaultConfig = Object.fromEntries(
     Object.entries(properties)

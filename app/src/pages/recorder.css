@@ -163,10 +163,6 @@
   background: var(--yi-danger);
   box-shadow: 0 0 0 4px var(--yi-danger-soft);
 }
-.rec-hint {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .rec-inspector {
   width: clamp(292px, 28cqw, 360px);
   border-left: var(--line);
@@ -270,9 +266,6 @@
   }
   .rec-footer {
     padding-inline: 10px;
-  }
-  .rec-hint {
-    display: none;
   }
 }
 @container (max-width: 550px) {

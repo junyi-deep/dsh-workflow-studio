@@ -1,7 +1,8 @@
 import { ChoiceSelect } from '@/components/choice-select'
 import { ArrowDown, ArrowUp, Copy, LockKeyhole, RotateCcw, Trash2, X } from 'lucide-react'
 import { ActionButton } from '@/components/action-button'
-import { Button } from '@/components/ui/button'
+import { RecordingParameter } from './RecordingParameter'
+import { HelpTip } from '@/components/context-help'
 import { Input } from '@/components/ui/input'
 import {
   actions,
@@ -16,6 +17,7 @@ import {
 
 type Props = {
   step: RecorderStep
+  steps: RecorderStep[]
   number: number
   count: number
   busy: boolean
@@ -37,6 +39,7 @@ const hints: Record<Locator['kind'], string> = {
 
 export function RecordingInspector({
   step,
+  steps,
   number,
   count,
   busy,
@@ -140,17 +143,7 @@ export function RecordingInspector({
             ))}
           </ChoiceSelect>
         </label>
-        {step.operation === 'navigate' && (
-          <label className="field">
-            页面地址
-            <Input
-              type="url"
-              placeholder="https://example.com/"
-              value={step.url ?? ''}
-              onChange={(e) => patch({ url: e.target.value, network: undefined })}
-            />
-          </label>
-        )}
+        {step.operation === 'navigate' && <RecordingParameter step={step} steps={steps} update={patch} />}
         {step.network && (
           <details>
             <summary data-tip="展开主文档请求与响应状态">
@@ -200,36 +193,14 @@ export function RecordingInspector({
           </>
         )}
         {needsSecret(step) ? (
-          <p className="rec-hidden-field">
+          <div className="rec-hidden-field">
             <LockKeyhole size={15} aria-hidden />
-            已脱敏，回放时重新输入。工作流中请绑定凭据字段。
-          </p>
+            已脱敏，回放时重新输入
+            <HelpTip label="敏感输入说明" text="请在工作流的浏览器脚本节点中选择凭据字段。不会保存密码原文。" />
+          </div>
         ) : (
           ['fill', 'type', 'select'].includes(step.operation) && (
-            <>
-              <label className="field">
-                {Array.isArray(step.value) ? '多个选项，每行一个' : '输入值'}
-                {Array.isArray(step.value) ? (
-                  <textarea
-                    value={step.value.join('\n')}
-                    onChange={(e) => patch({ value: e.target.value.split('\n') })}
-                  />
-                ) : (
-                  <Input value={String(step.value ?? '')} onChange={(e) => patch({ value: e.target.value })} />
-                )}
-              </label>
-              {['fill', 'type'].includes(step.operation) && (
-                <Button
-                  data-tip="立即清除输入值，回放时再输入"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => patch({ sensitive: true })}
-                >
-                  <LockKeyhole aria-hidden />
-                  标记为敏感输入
-                </Button>
-              )}
-            </>
+            <RecordingParameter step={step} steps={steps} update={patch} />
           )
         )}
         {step.operation === 'check' && (

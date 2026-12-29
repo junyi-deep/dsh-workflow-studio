@@ -5,6 +5,8 @@ import { useId, useState, type ReactNode } from 'react'
 import { ChevronDown, CirclePlay, ExternalLink, FlaskConical, Search, X } from 'lucide-react'
 import { Link } from 'react-router'
 import { ActionButton } from '@/components/action-button'
+import { HelpTip } from '@/components/context-help'
+import { EnableNode } from './EnableNode'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,6 +21,8 @@ import { BrowserScriptSettings } from './BrowserScriptSettings'
 import { NodeIcon } from './GraphView'
 import { AdvancedEditor } from './AdvancedEditor'
 import { problem } from './editor'
+import { withVariables } from './variables'
+import { RunVariables, NodeData, ReferenceInput } from './NodeData'
 
 export function Palette({
   catalog,
@@ -96,30 +100,28 @@ export function Palette({
                 <span className="ml-auto font-normal tabular-nums">{list.length}</span>
               </ActionButton>
               {expanded &&
-                list.map((item) => (
-                  <ActionButton
-                    key={item.type}
-                    className="graph-library-item"
-                    variant="ghost"
-                    draggable={item.available}
-                    disabled={!item.available}
-                    tooltip={
-                      item.available
-                        ? '点击添加或拖入画布 · ' + item.name
-                        : item.unavailableReason || '当前环境不可用'
-                    }
-                    label={`${names[item.type] || item.name} · ${item.name} ${category} · ${item.type}`}
-                    onClick={() => add(item)}
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData('application/dsh-node', item.type)
-                      event.dataTransfer.effectAllowed = 'move'
-                    }}
-                  >
-                    <NodeIcon type={item.type} category={category} />
-                    <span className="min-w-0 truncate">{names[item.type] ?? item.name}</span>
-                    {!item.available && <span className="ml-auto text-[10px]">未启用</span>}
-                  </ActionButton>
-                ))}
+                list.map((item) =>
+                  !item.available ? (
+                    <EnableNode key={item.type} item={item} add={add} catalog={catalog} />
+                  ) : (
+                    <ActionButton
+                      key={item.type}
+                      className="graph-library-item"
+                      variant="ghost"
+                      draggable
+                      tooltip={'点击添加或拖入画布 · ' + (names[item.type] || item.name)}
+                      label={`${names[item.type] || item.name} · ${item.name} ${category} · ${item.type}`}
+                      onClick={() => add(item)}
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData('application/dsh-node', item.type)
+                        event.dataTransfer.effectAllowed = 'move'
+                      }}
+                    >
+                      <NodeIcon type={item.type} category={category} />
+                      <span className="min-w-0 truncate">{names[item.type] ?? item.name}</span>
+                    </ActionButton>
+                  ),
+                )}
             </section>
           )
         })}
@@ -134,8 +136,10 @@ export function Choice({
   options,
   set,
   searchable,
+  agents,
 }: {
   searchable?: boolean
+  agents?: boolean
   title: string
   value: string
   options: [string, string][]
@@ -144,7 +148,7 @@ export function Choice({
   return (
     <ChoiceSelect searchable={searchable} className="w-full" value={value} onValueChange={set} aria-label={title}>
       {options.map(([key, name]) => (
-        <option key={key} value={key}>
+        <option key={key} value={key} data-agent={agents && key !== '__none' ? name : undefined}>
           {name}
         </option>
       ))}
@@ -165,12 +169,12 @@ function FieldRow({
 }) {
   return (
     <div className="graph-field">
-      <div className="text-xs font-medium">
+      <div className="flex items-center text-xs font-medium">
         {title}
         {required && <span className="ml-1 text-[var(--yi-danger)]">*</span>}
+        {description && <HelpTip text={description} label={title + '说明'} />}
       </div>
       {children}
-      {description && <div className="text-[11px] leading-4 text-muted-foreground">{description}</div>}
     </div>
   )
 }
@@ -228,20 +232,29 @@ function ResourceField({
         : resource === 'agents'
           ? result.presets
           : result.skills
-    return (raw ?? [])
-      .filter((item) => !item.unavailable && item.enabled !== false)
-      .map((item) => ({
-        id: item.id || item.name,
-        label: [item.name || item.id, item.provider, item.status].filter(Boolean).join(' · '),
-        detail: typeof item.description === 'string' ? item.description : undefined,
-        provider: typeof item.provider === 'string' ? item.provider : undefined,
-      }))
+    return (
+      (raw ?? [])
+        .filter((item) => !item.unavailable && item.enabled !== false)
+        // A child Agent gets its model from the DSH session. The local bridge
+        // is a direct generation route, not a child Agent model ID.
+        .filter((item) => !(resource === 'models' && nodeType === 'agent' && item.provider === 'dsh-agent-bridge'))
+        .map((item) => ({
+          id: item.id || item.name,
+          label: [item.name || item.id, item.provider, item.status].filter(Boolean).join(' · '),
+          detail: typeof item.description === 'string' ? item.description : undefined,
+          provider: typeof item.provider === 'string' ? item.provider : undefined,
+        }))
+    )
   }, [resource, workflowId, parentId, nodeType])
   const [search, setSearch] = useState('')
   const options = result.data ?? []
+  // Match both parts exactly. A saved model without an explicit provider must
+  // remain selectable even when a client with the same model ID appears.
+  const provider = resource === 'models' && typeof config.provider === 'string' ? config.provider : ''
   const selected = options.find(
-    (item) => item.id === value && (!item.provider || !config.provider || item.provider === config.provider),
+    (item) => item.id === value && (resource !== 'models' || (item.provider ?? '') === provider),
   )
+  const previous = [value, provider].filter(Boolean).join(' · ')
   const key = (item: Candidate) => JSON.stringify([item.id, item.provider])
   const matches = options.filter(
     (item) =>
@@ -258,26 +271,32 @@ function ResourceField({
         placeholder={'搜索' + title}
         aria-controls={id}
       />
-      <div id={id}>
-        <Choice
-          title={title}
-          searchable={false}
-          value={selected ? key(selected) : value || '__none'}
-          options={[
-            ['__none', resource === 'parents' ? '自动 · 跟随工作流设置' : '未选择'],
-            ...(value && !selected ? [[value, value] as [string, string]] : []),
-            ...matches.map((item) => [key(item), item.label] as [string, string]),
-          ]}
-          set={(next) => {
-            const entry = options.find((item) => key(item) === next)
-            onChange(entry?.id, entry?.provider)
-          }}
-        />
+      <div id={id} className="flex items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <Choice
+            title={title}
+            agents={resource === 'agents' || resource === 'parents' || resource === 'models'}
+            searchable={false}
+            value={selected ? key(selected) : value ? '__current' : '__none'}
+            options={[
+              ['__none', resource === 'parents' ? '自动 · 跟随工作流设置' : '未选择'],
+              ...(value && !selected ? [['__current', previous] as [string, string]] : []),
+              ...matches.map((item) => [key(item), item.label] as [string, string]),
+            ]}
+            set={(next) => {
+              const entry = options.find((item) => key(item) === next)
+              if (entry || next === '__none') onChange(entry?.id, entry?.provider)
+            }}
+          />
+        </div>
+        {resource === 'parents' && !value && options.length > 1 && (
+          <HelpTip
+            label="父会话说明"
+            text="指定父会话可覆盖工作流绑定。未设置工作区时，多个活动会话需要明确选择。"
+          />
+        )}
+        {selected?.detail && <HelpTip label={selected.label + '详情'} text={selected.detail} />}
       </div>
-      {resource === 'parents' && !value && options.length > 1 && (
-        <p className="muted">指定父会话可覆盖工作流绑定。未设置工作区时，多个活动会话需要明确选择。</p>
-      )}
-      {selected?.detail && <p className="text-xs leading-5 text-muted-foreground">{selected.detail}</p>}
       {result.error && <p className="graph-error">{result.error.message}</p>}
       {!result.loading && !result.error && !matches.length && (
         <div className="text-xs text-muted-foreground">
@@ -368,7 +387,13 @@ type SettingsProps = {
 }
 function ConfigFields({ node, definition, doc, update, workflowId }: SettingsProps) {
   const schema = definition?.configSchema as Schema | undefined
-  const properties = Object.entries(schema?.properties ?? {})
+  const model = node.type === 'model' || node.type === 'ai-decision'
+  const local = model && node.config.provider === 'dsh-agent-bridge' && node.config.model === 'claude-code'
+  const advanced = ['provider', 'temperature', 'maxTokens', 'parameters']
+  const properties = Object.entries(schema?.properties ?? {}).filter(
+    ([key]) => !local || !advanced.slice(1).includes(key),
+  )
+  if (model) properties.sort(([a], [b]) => Number(advanced.includes(a)) - Number(advanced.includes(b)))
   const [raw, setRaw] = useState(!properties.length || node.id + '/json' in doc.fields)
   const invalid = Object.keys(doc.fields).some((key) => key.startsWith(node.id + '/'))
   const save = (key: string | null, value: unknown, invalid?: string, provider?: string) => {
@@ -452,7 +477,16 @@ function ConfigFields({ node, definition, doc, update, workflowId }: SettingsPro
             )
           }
           return (
-            <FieldRow key={key} title={title} description={field.description} required={required}>
+            <FieldRow
+              key={key}
+              title={title}
+              description={
+                local && key === 'model'
+                  ? '使用本机 Claude Code 的模型和采样设置。只发送提示词，调用会消耗模型额度。'
+                  : field.description
+              }
+              required={required}
+            >
               {resource ? (
                 <ResourceField
                   title={title}
@@ -472,6 +506,18 @@ function ConfigFields({ node, definition, doc, update, workflowId }: SettingsPro
                 />
               ) : type === 'boolean' ? (
                 <Switch checked={Boolean(value)} aria-label={title} onCheckedChange={change} />
+              ) : (key === 'template' && (value === undefined || typeof value === 'string')) ||
+                /prompt|^rule$|^condition$|^expression$/i.test(key) ||
+                (key === 'query' && node.type === 'knowledge-search') ? (
+                <ReferenceInput
+                  doc={doc}
+                  node={node}
+                  title={title}
+                  value={current}
+                  multiline
+                  change={change}
+                  expression={['condition', 'expression'].includes(key)}
+                />
               ) : isJson ? (
                 <JsonField
                   title={title}
@@ -605,7 +651,16 @@ export function WorkflowSettings({ doc, update, id }: { doc: Drawing; update: Up
   )
 }
 
-function TestNode({ node, disabled }: { node: WorkflowNode; disabled: boolean }) {
+function TestNode({
+  node,
+  disabled,
+  variables = [],
+}: {
+  node: WorkflowNode
+  disabled: boolean
+  variables?: Drawing['meta']['settings']['variables']
+}) {
+  const [values, changeValues] = useState<Record<string, string>>({})
   const [input, setInput] = useState('{}')
   const [result, setResult] = useState<{ state: string; output: unknown; durationMs: number; error?: string }>()
   const [error, setError] = useState('')
@@ -643,7 +698,10 @@ function TestNode({ node, disabled }: { node: WorkflowNode; disabled: boolean })
     try {
       const value = JSON.parse(input)
       setResult(
-        await api('/nodes/test', { method: 'POST', ...jsonBody({ node, input: value, confirmRisk: confirmed }) }),
+        await api('/nodes/test', {
+          method: 'POST',
+          ...jsonBody({ node, variables, input: withVariables(value, variables, values), confirmRisk: confirmed }),
+        }),
       )
     } catch (cause) {
       setError(cause instanceof SyntaxError ? '输入必须是有效的 JSON' : problem(cause))
@@ -654,6 +712,7 @@ function TestNode({ node, disabled }: { node: WorkflowNode; disabled: boolean })
   }
   return (
     <>
+      <RunVariables fields={variables} values={values} change={changeValues} />
       <FieldRow title="测试输入 JSON">
         <Textarea
           aria-label="测试输入 JSON"
@@ -703,7 +762,7 @@ function TestNode({ node, disabled }: { node: WorkflowNode; disabled: boolean })
 
 export function NodeSettings(props: SettingsProps) {
   const { node, update, doc, definition } = props
-  const [tab, setTab] = useState<'config' | 'strategy' | 'test'>('config')
+  const [tab, setTab] = useState<'config' | 'bindings' | 'strategy' | 'test'>('config')
   const patch = (values: Partial<WorkflowNode>) =>
     update(
       (current) => ({
@@ -717,7 +776,7 @@ export function NodeSettings(props: SettingsProps) {
   return (
     <>
       <div className="flex items-center gap-2 px-3 pt-1 pb-3">
-        <NodeIcon type={node.type} category={definition?.category} />
+        <NodeIcon type={node.type} category={definition?.category} config={node.config} />
         <div className="min-w-0 flex-1">
           <Input
             value={node.name}
@@ -728,9 +787,12 @@ export function NodeSettings(props: SettingsProps) {
           <p className="truncate px-1 font-mono text-[10px] text-muted-foreground">{node.id}</p>
         </div>
       </div>
-      <div className="graph-tabs">
+      <div className="graph-tabs flow-node-tabs">
         <Button size="sm" variant="ghost" aria-pressed={tab === 'config'} onClick={() => setTab('config')}>
           参数
+        </Button>
+        <Button size="sm" variant="ghost" aria-pressed={tab === 'bindings'} onClick={() => setTab('bindings')}>
+          输入输出
         </Button>
         <Button size="sm" variant="ghost" aria-pressed={tab === 'strategy'} onClick={() => setTab('strategy')}>
           运行策略
@@ -748,13 +810,22 @@ export function NodeSettings(props: SettingsProps) {
         </ActionButton>
       </div>
       <div className="graph-fields">
+        {tab === 'bindings' && <NodeData doc={doc} node={node} change={(bindings) => patch({ bindings })} />}
         {tab === 'config' && (
           <>
-            {!definition?.available && (
-              <p className="graph-error">{definition?.unavailableReason || '此节点不可用'}</p>
-            )}
+            {!definition?.available &&
+              (definition ? (
+                <EnableNode item={definition} />
+              ) : (
+                <p className="graph-error">找不到此节点的定义。</p>
+              ))}
             {node.type === 'browser-script' ? (
-              <BrowserScriptSettings node={node} patch={patch} canLeave={props.canLeave !== false} />
+              <BrowserScriptSettings
+                node={node}
+                patch={patch}
+                canLeave={props.canLeave !== false}
+                onEditInputs={() => setTab('bindings')}
+              />
             ) : (
               <ConfigFields {...props} />
             )}
@@ -849,6 +920,7 @@ export function NodeSettings(props: SettingsProps) {
         )}
         {tab === 'test' && (
           <TestNode
+            variables={doc.meta.settings.variables}
             node={node}
             disabled={
               !definition?.available || Object.keys(doc.fields).some((key) => key.startsWith(node.id + '/'))

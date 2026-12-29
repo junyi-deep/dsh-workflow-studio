@@ -31,6 +31,7 @@ function temporaryDatabase() {
 }
 
 const start = node('start', 'manual-trigger')
+const fork = node('fork', 'parallel')
 const end = node('end', 'end')
 const edges = (...pairs: [string, string, string?, string?][]) => pairs.map((pair, i) => edge(String(i), ...pair))
 
@@ -39,14 +40,14 @@ describe('durable execution and terminal states', () => {
     const { engine } = open()
     const saved = engine.saveWorkflow(
       workflow(
-        [start, node('bad', 'json'), node('other', 'delay', { ms: 50 })],
-        edges(['start', 'bad'], ['start', 'other']),
+        [start, fork, node('bad', 'json'), node('other', 'delay', { ms: 50 })],
+        edges(['start', 'fork'], ['fork', 'bad'], ['fork', 'other']),
         { maxConcurrency: 1, maxExecutionMs: 1000 },
       ),
     )
     const run = await engine.runWorkflow(saved.id, 'invalid')
     expect(run.state).toBe('FAILED')
-    expect(run.nodes.map((n) => n.state)).toEqual(['SUCCESS', 'FAILED', 'CANCELLED'])
+    expect(run.nodes.map((n) => n.state)).toEqual(['SUCCESS', 'SUCCESS', 'FAILED', 'CANCELLED'])
     expect(run.error).toContain('Invalid JSON')
   })
 
@@ -179,8 +180,15 @@ describe('durable execution and terminal states', () => {
     )
     const saved = engine.saveWorkflow(
       workflow(
-        [start, node('counter', 'counter'), node('fault', 'fault'), node('join', 'join'), end],
-        edges(['start', 'counter'], ['start', 'fault'], ['counter', 'join'], ['fault', 'join'], ['join', 'end']),
+        [start, fork, node('counter', 'counter'), node('fault', 'fault'), node('join', 'join'), end],
+        edges(
+          ['start', 'fork'],
+          ['fork', 'counter'],
+          ['fork', 'fault'],
+          ['counter', 'join'],
+          ['fault', 'join'],
+          ['join', 'end'],
+        ),
       ),
     )
     const first = await engine.runWorkflow(saved.id)
@@ -219,6 +227,7 @@ describe('branch, loop and expression semantics', () => {
       workflow(
         [
           start,
+          fork,
           node('loop', 'loop'),
           node('body', 'template', { template: '{{input.item * 2}}' }),
           node('side', 'template', { template: 'ok' }),
@@ -226,8 +235,9 @@ describe('branch, loop and expression semantics', () => {
           end,
         ],
         edges(
-          ['start', 'loop'],
-          ['start', 'side'],
+          ['start', 'fork'],
+          ['fork', 'loop'],
+          ['fork', 'side'],
           ['loop', 'body', 'loop'],
           ['body', 'loop', 'default', 'next'],
           ['loop', 'join', 'done'],

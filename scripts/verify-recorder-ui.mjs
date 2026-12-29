@@ -109,6 +109,13 @@ await verifyUi(
       await expect(address).toHaveValue(initial + 'edited')
       await button('下移步骤 1').click()
       await button('上移步骤 2').click()
+      // Keep the stop response pending for longer than one polling interval.
+      // The backend has released this session, so another GET would be a 404.
+      await page.route('**/browser/recorder/stop', async (route) => {
+        const response = await route.fetch()
+        await page.waitForTimeout(1100)
+        await route.fulfill({ response })
+      }, { times: 1 })
       await button('停止录制').click()
       await page.getByText('可继续编辑', { exact: true }).waitFor({ timeout: 30000 })
       await expect.poll(sessions).toBe(baseline)

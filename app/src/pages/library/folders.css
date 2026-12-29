@@ -65,6 +65,12 @@
   background: var(--yi-accent-soft);
   font-weight: 550;
 }
+.folder-line[data-menu-open='true'] {
+  box-shadow: inset 3px 0 var(--yi-accent);
+}
+.folder-line[data-menu-open='true'] .folder-options {
+  color: var(--yi-accent);
+}
 .folder-line button {
   min-height: 35px;
   gap: 7px;

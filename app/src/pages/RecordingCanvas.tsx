@@ -9,6 +9,7 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   getBezierPath,
   useReactFlow,
   useStore,
@@ -24,6 +25,7 @@ import {
   Camera,
   CheckSquare,
   CircleStop,
+  Copy,
   Clock,
   FileSearch,
   Globe2,
@@ -39,6 +41,7 @@ import {
   Plus,
   ScanText,
   TextCursorInput,
+  Trash2,
   type LucideIcon,
 } from 'lucide-react'
 import { ActionButton } from '@/components/action-button'
@@ -59,6 +62,8 @@ import {
 } from '@/lib/recording'
 import './workbench/workbench.css'
 import './workbench/canvas.css'
+import { CanvasActions } from './workbench/CanvasActions'
+import { useRecordingSelection } from './workbench/use-recording-selection'
 
 const icons: Record<Operation, LucideIcon> = {
   navigate: Globe2,
@@ -92,6 +97,7 @@ function indexAt(position: XYPosition, columns: number) {
 }
 function caption(step: RecorderStep) {
   if (needsSecret(step)) return '回放时输入敏感值'
+  if (typeof step.value === 'string' && /\{\{\s*input\./.test(step.value)) return step.value
   if (step.locator) return String(step.locator.options?.name ?? step.locator.value)
   if (step.operation === 'wait') return step.value + ' 毫秒'
   if (step.operation === 'scroll') return step.value + ' 像素'
@@ -214,11 +220,17 @@ type Props = {
   select: (id: string) => void
   add: Add
   remove: (id: string) => void
+  replace: (next: RecorderStep[]) => void
   move: (id: string, offset: number) => void
 }
 
-function Board({ preview, steps, selected, recording, disabled, select, add, remove, move }: Props) {
-  const [link, setLink] = useState('')
+function Board(props: Props) {
+  const { preview, steps, selected, recording, disabled, add, move } = props
+  const host = useRef<HTMLDivElement>(null)
+  const { marked, chosen, link, choose, click, erase, duplicate, active, canBatch, toggle } =
+    useRecordingSelection(host, props)
+  const selecting = useRef<Set<string> | null>(null)
+  const [layout, setLayout] = useState<{ limit: number }>()
   const [drag, setDrag] = useState<{ id: string; position: XYPosition }>()
   const [motion, setMotion] = useState(() => localStorage.getItem('studio:flow-motion') !== 'off')
   const [reduce, setReduce] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -227,9 +239,9 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
   const h = useStore((state) => state.height)
   const zoom = useStore((state) => state.transform[2])
   const count = steps.length + 2
-  const cols = Math.min(count, Math.max(1, Math.floor((w + 28) / spacingX)))
+  const cols = Math.min(count, layout ? layout.limit || count : Math.max(1, Math.floor((w + 28) / spacingX)))
   const duration = reduce ? 0 : 160
-  const current = steps.findIndex((step) => step.id === selected)
+  const current = steps.findIndex((step) => step.id === (selected || chosen.at(-1)?.id))
   const previous = useRef<{ w: number; h: number; count: number; cols: number; current: number } | undefined>(
     undefined,
   )
@@ -262,6 +274,9 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
     if (next.x !== viewport.x || next.y !== viewport.y || next.zoom !== viewport.zoom)
       void graph.setViewport(next, { duration: last ? duration : 0 })
   }, [w, h, cols, count, current, graph, duration, recording])
+  useEffect(() => {
+    if (layout) void graph.fitView({ padding: 0.2, minZoom: 0.04, maxZoom: 1.1, duration })
+  }, [layout, graph, duration])
   const { nodes, edges } = useMemo(() => {
     const nodes: StepNode[] = []
     const edges: StepLink[] = []
@@ -293,9 +308,9 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
         // Keep measured handles when React Flow adopts a new controlled step list.
         measured: { width, height },
         deletable: false,
-        draggable: !!step && !disabled,
+        draggable: !!step && !disabled && !active && chosen.length < 2,
         selectable: !!step,
-        selected: !!step && selected === step.id,
+        selected: !!step && marked.has(step.id),
         ariaLabel: title,
         domAttributes: { 'data-tip': tip } as HTMLAttributes<HTMLDivElement>,
       })
@@ -307,12 +322,12 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
           type: 'sequence',
           source: from,
           target: id,
-          selected: !selected && edgeId === link,
+          selected: !chosen.length && edgeId === link,
           deletable: false,
           data: {
             index: i - 1,
             onAdd: (index, operation) => {
-              setLink('')
+              choose([])
               add(index, operation)
             },
             disabled,
@@ -323,43 +338,30 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
       }
     }
     return { nodes, edges }
-  }, [steps, cols, count, selected, link, add, disabled])
-  const onClickNode = (step?: RecorderStep) => {
-    setLink('')
-    select(step?.id ?? '')
-  }
+  }, [steps, cols, count, chosen.length, marked, choose, active, link, add, disabled])
   const fit = () => void graph.fitView({ padding: 0.2, minZoom: 0.04, maxZoom: 1.1, duration })
   return (
     <div
+      ref={host}
       className="graph-stage rec-stage"
       aria-label="录制流程图"
       onKeyDownCapture={(event) => {
         const target = event.target as Element
         if (target.closest('button,[role=menuitem],input,textarea,select')) return
-        if (event.key === 'Escape') {
-          setLink('')
-          select('')
-          return
-        }
         const edge = target.closest('.react-flow__edge')?.getAttribute('data-id')
         const node = target.closest('.react-flow__node')?.getAttribute('data-id')
         if ((edge || node) && ['Enter', ' '].includes(event.key)) {
           event.preventDefault()
           event.stopPropagation()
           if (edge) {
-            setLink(edge)
-            select('')
-          } else if (node) onClickNode(nodes.find((n) => n.id === node)?.data.step)
+            choose([], edge)
+          } else if (node) click(nodes.find((n) => n.id === node)?.data.step?.id, event.metaKey || event.ctrlKey)
           return
         }
         if (disabled || event.ctrlKey || event.metaKey) return
         if (event.key === '0') fit()
         if (event.key === '-') void graph.zoomOut({ duration })
         if (event.key === '+' || event.key === '=') void graph.zoomIn({ duration })
-        if (selected && ['Delete', 'Backspace'].includes(event.key)) {
-          event.preventDefault()
-          remove(selected)
-        }
         if (selected && event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
           event.preventDefault()
           event.stopPropagation()
@@ -375,9 +377,36 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
         nodesConnectable={false}
         edgesReconnectable={false}
         deleteKeyCode={null}
-        selectionKeyCode={null}
-        multiSelectionKeyCode={null}
-        onNodeClick={(_, node) => onClickNode(node.data.step)}
+        selectionKeyCode={canBatch ? 'Shift' : null}
+        multiSelectionKeyCode={canBatch ? ['Meta', 'Control'] : null}
+        data-multi={active}
+        selectionMode={SelectionMode.Partial}
+        selectionOnDrag={active}
+        panOnDrag={!active}
+        onSelectionStart={() => {
+          window.getSelection()?.removeAllRanges()
+          selecting.current = new Set()
+        }}
+        onNodesChange={(changes) => {
+          if (!selecting.current) return
+          for (const change of changes)
+            if (change.type === 'select' && change.id.startsWith('step-')) {
+              const id = change.id.slice(5)
+              if (change.selected) selecting.current.add(id)
+              else selecting.current.delete(id)
+            }
+          choose([...selecting.current])
+        }}
+        onSelectionEnd={() => {
+          window.getSelection()?.removeAllRanges()
+          selecting.current = null
+        }}
+        onNodeClick={(e, node) => click(node.data.step?.id, e.metaKey || e.ctrlKey)}
+        onNodeContextMenu={(event, node) => {
+          if (!event.ctrlKey) return
+          event.preventDefault()
+          click(node.data.step?.id, true)
+        }}
         onNodeDrag={(_, node) => setDrag({ id: node.id, position: node.position })}
         onNodeDragStop={(_, node) => {
           setDrag(undefined)
@@ -385,16 +414,14 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
           if (!step) return
           const next = Math.max(1, Math.min(steps.length, indexAt(node.position, cols)))
           if (next !== index) move(step.id, next - index)
-          onClickNode(step)
+          click(step.id)
         }}
-        onPaneClick={() => onClickNode()}
+        onPaneClick={() => click()}
         onEdgeClick={(_, edge) => {
-          setLink(edge.id)
-          select('')
+          choose([], edge.id)
         }}
         onEdgeDoubleClick={(_, edge) => {
-          setLink(edge.id)
-          select('')
+          choose([], edge.id)
         }}
         minZoom={0.04}
         maxZoom={2.5}
@@ -410,6 +437,31 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
             <AddMenu index={steps.length} onAdd={add} disabled={disabled} />
           )}
           <span>{steps.length} 步</span>
+          {canBatch && chosen.length > 0 && !selected && (
+            <div className="graph-tools">
+              <span className="canvas-chosen-count" role="status">
+                已选 {chosen.length} 步
+              </span>
+              <ActionButton
+                variant="ghost"
+                size="icon-sm"
+                label="复制所选步骤"
+                tooltip="在选区后复制所选步骤（⌘/Ctrl D）"
+                onClick={duplicate}
+              >
+                <Copy aria-hidden />
+              </ActionButton>
+              <ActionButton
+                variant="ghost"
+                size="icon-sm"
+                label="删除所选步骤"
+                tooltip="删除所选步骤（Delete），按 ⌘/Ctrl Z 撤销"
+                onClick={erase}
+              >
+                <Trash2 aria-hidden />
+              </ActionButton>
+            </div>
+          )}
         </Panel>
         <Panel position="bottom-left" className="graph-tools">
           <ActionButton
@@ -443,6 +495,15 @@ function Board({ preview, steps, selected, recording, disabled, select, add, rem
           <ActionButton size="icon-sm" variant="ghost" label="适应画布" tooltip="显示全部步骤 (0)" onClick={fit}>
             <Maximize aria-hidden />
           </ActionButton>
+          {canBatch && (
+            <CanvasActions
+              sequential
+              selectMode={active}
+              toggleMode={toggle}
+              selected={chosen.length}
+              onArrange={(limit) => setLayout({ limit })}
+            />
+          )}
           <ActionButton
             size="icon-sm"
             variant="ghost"

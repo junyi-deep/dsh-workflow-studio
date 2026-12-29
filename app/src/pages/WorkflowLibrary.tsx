@@ -1,3 +1,4 @@
+import { HelpTip } from '@/components/context-help'
 import { ChoiceSelect } from '@/components/choice-select'
 import { lazy, Suspense, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -10,6 +11,7 @@ import {
   GitBranch,
   History,
   PackageOpen,
+  PackagePlus,
   Play,
   Plus,
   Power,
@@ -31,6 +33,7 @@ import { Input } from '@/components/ui/input'
 import { StatusBadge } from '@/components/status-badge'
 import { Confirmation, Pager } from '@/components/collection'
 import { SkillExportDialog } from '@/components/skill-export'
+import { ManagedSkillsButton, ManagedSkillsDialog } from '@/components/managed-skills'
 import { EmptyState, ErrorState, PageLoading } from '@/components/page-state'
 import { batchAction, api, apiPage, apiAll, post } from '@/lib/api'
 import { emptyDefinition, formatDate } from '@/lib/format'
@@ -43,7 +46,7 @@ import { label, exportFiles, readUploads, type ImportData } from './library/file
 import { draftKey, putDraft } from './workbench/editor'
 
 const RunDialog = lazy(() => import('./workbench/RunDialog').then((m) => ({ default: m.RunDialog })))
-type Modal = { kind: 'run' | 'remove' | 'toggle' | 'stop' | 'skill'; record: WorkflowRecord }
+type Modal = { kind: 'run' | 'remove' | 'toggle' | 'stop' | 'skill' | 'manage'; record: WorkflowRecord }
 type Impact = { versions: number; runs: number; schedules: number; references: { id: string; name: string }[] }
 const pageSize = 15
 
@@ -58,6 +61,14 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
     kind === 'stop' ? apiAll('/runs?active=true&workflowId=' + w.id) : Promise.resolve([]),
   )
   const label = w.definition.name + ' · v' + w.version
+  if (kind === 'manage')
+    return (
+      <ManagedSkillsDialog
+        initial={[{ kind: 'workflow', id: w.id, version: w.version }]}
+        triggerId={'workflow-menu-' + w.id}
+        close={close}
+      />
+    )
   if (kind === 'skill')
     return <SkillExportDialog source={{ workflow: w }} triggerId={'workflow-menu-' + w.id} close={close} />
   if (kind === 'run')
@@ -253,13 +264,17 @@ export default function WorkflowLibrary() {
   return (
     <div className="studio-page">
       <div className="page-heading">
-        <div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <h1>工作流库</h1>
-          <p className="break-all">
-            {filters.category
-              ? '当前目录 · ' + label(filters.category) + '（含子目录）'
-              : '按目录管理工作流，可同时导入多个 JSON 或整个目录包。'}
-          </p>
+          <HelpTip
+            label="工作流库说明"
+            text="按目录管理工作流，子目录会一起显示。可同时导入多个 JSON 或整个目录包。"
+          />
+          {filters.category && (
+            <span className="text-xs text-muted-foreground break-all">
+              当前目录 · {label(filters.category)}（含子目录）
+            </span>
+          )}
         </div>
         <div className="toolbar">
           <input
@@ -379,6 +394,14 @@ export default function WorkflowLibrary() {
                 <Download />
                 批量导出
               </Button>
+              <ManagedSkillsButton
+                mode="batch"
+                initial={selected.map((id) => ({
+                  kind: 'workflow',
+                  id,
+                  version: items.find((record) => record.id === id)?.version,
+                }))}
+              />
               <Button
                 size="sm"
                 variant="outline"
@@ -535,6 +558,13 @@ export default function WorkflowLibrary() {
                           >
                             <PackageOpen aria-hidden />
                             导出 Skill
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            data-tip="把当前工作流安装为 DSH、Claude Code 或 Codex 的本机 Skill"
+                            onSelect={() => open('manage')}
+                          >
+                            <PackagePlus aria-hidden />
+                            安装 Skill
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem onSelect={() => open('stop')}>

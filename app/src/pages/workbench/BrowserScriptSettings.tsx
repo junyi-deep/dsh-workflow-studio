@@ -1,6 +1,8 @@
 import { ChoiceSelect } from '@/components/choice-select'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { ArrowUpCircle, ExternalLink, Video, RefreshCw } from 'lucide-react'
+import { ArrowUpCircle, ExternalLink, Video, RefreshCw, Braces } from 'lucide-react'
+import { recordingInputPaths, safeName, type DataField } from '@dsh-workflow/shared'
+import { HelpTip } from '@/components/context-help'
 import { useApiData } from '@/hooks/use-api'
 import { api } from '@/lib/api'
 import { actions, type BrowserScript, type ScriptSummary, type ScriptBindings } from '@/lib/recording'
@@ -13,6 +15,91 @@ type Props = {
   node: WorkflowNode
   patch: (fields: Partial<WorkflowNode>) => void
   canLeave: boolean
+  onEditInputs?: () => void
+}
+
+// Preserve mappings already written for this node. Only expand objects made
+// of explicit child fields, never replace an existing dynamic input object.
+function scriptFields(paths: string[], current: DataField[] = []) {
+  const fields = structuredClone(current)
+  if (fields.some((f) => f.name === '$')) return fields
+  for (const path of paths) {
+    const parts = path.split('.')
+    let siblings = fields
+    for (const [i, name] of parts.entries()) {
+      if (!safeName(name) || name.length > 80) break
+      const next = parts[i + 1]
+      let field = siblings.find((f) => f.name === name)
+      if (!field) {
+        if (siblings.length >= 100) break
+        const type = !next ? 'any' : /^\d+$/.test(next) ? 'array' : i >= 7 ? 'record' : 'object'
+        field = {
+          name,
+          type,
+          required: true,
+          ...(type === 'object' ? { fields: [] } : { value: '{{input.' + parts.slice(0, i + 1).join('.') + '}}' }),
+        }
+        siblings.push(field)
+      }
+      if (field.type !== 'object' || field.value || !field.fields) break
+      siblings = field.fields
+    }
+  }
+  return fields
+}
+
+function ScriptParameters({
+  script,
+  node,
+  patch,
+  onEditInputs,
+}: Omit<Props, 'canLeave'> & { script: BrowserScript }) {
+  let paths: string[]
+  try {
+    paths = recordingInputPaths(script.commands)
+  } catch (error) {
+    return (
+      <p className="graph-error" role="alert">
+        {error instanceof Error ? error.message : '请检查脚本参数。'}
+      </p>
+    )
+  }
+  if (!paths.length) return null
+  const inputs = scriptFields(paths, node.bindings?.inputs)
+  const changed = JSON.stringify(inputs) !== JSON.stringify(node.bindings?.inputs ?? [])
+  return (
+    <section className="grid min-w-0 gap-1.5">
+      <div className="flex items-center gap-1">
+        <h4>脚本参数 · {paths.length}</h4>
+        <HelpTip
+          label="脚本参数说明"
+          text="默认从前一个节点收到的对象读取。可在输入输出中引用更早的节点或环境变量。同步只补充缺少的字段，不覆盖现有配置。"
+        />
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {paths.map((path) => (
+          <code key={path} className="break-all rounded bg-muted px-1.5 py-1 text-xs">
+            input.{path}
+          </code>
+        ))}
+      </div>
+      {(changed || onEditInputs) && (
+        <ActionButton
+          size="sm"
+          variant="outline"
+          label={changed ? '同步脚本参数到节点输入' : '配置脚本参数'}
+          tooltip={changed ? '按脚本补齐输入字段，再选择上游来源' : '打开节点输入与输出，修改参数来源'}
+          onClick={() => {
+            if (changed) patch({ bindings: { ...node.bindings, inputs } })
+            onEditInputs?.()
+          }}
+        >
+          <Braces aria-hidden />
+          {changed ? '同步到节点输入' : '配置脚本参数'}
+        </ActionButton>
+      )}
+    </section>
+  )
 }
 
 function SensitiveInputs({
@@ -27,7 +114,13 @@ function SensitiveInputs({
   const credentials = useApiData<Credential[]>(() => api('/credentials'))
   return (
     <section className="grid gap-2">
-      <h4>敏感输入</h4>
+      <div className="flex items-center gap-1">
+        <h4>敏感输入</h4>
+        <HelpTip
+          label="绑定凭据说明"
+          text="用户名和密码可使用同一条登录凭据的不同字段。请勿将密码放在普通输入或会话变量中。"
+        />
+      </div>
       {script.commands.map((command, i) => {
         const step = command.options?.recorderStepId
         if (!command.options?.replaySensitive || !step) return null
@@ -72,7 +165,7 @@ function SensitiveInputs({
   )
 }
 
-export function BrowserScriptSettings({ node, patch, canLeave }: Props) {
+export function BrowserScriptSettings({ node, patch, canLeave, onEditInputs }: Props) {
   const { config } = node
   const navigate = useNavigate()
   const location = useLocation()
@@ -203,6 +296,7 @@ export function BrowserScriptSettings({ node, patch, canLeave }: Props) {
         </ActionButton>
       </div>
       {!canLeave && <p role="status">请先修正未完成的输入，并等待画布保存。</p>}
+      {current && <ScriptParameters script={current} node={node} patch={patch} onEditInputs={onEditInputs} />}
       {current?.commands.some((c) => c.options?.replaySensitive) && (
         <SensitiveInputs
           script={current}
@@ -210,18 +304,21 @@ export function BrowserScriptSettings({ node, patch, canLeave }: Props) {
           change={(bindings) => patch({ config: { ...config, bindings } })}
         />
       )}
-      <label className="grid gap-1.5">
-        浏览器会话
+      <div className="grid gap-1.5">
+        <div className="flex items-center gap-1">
+          浏览器会话
+          <HelpTip
+            label="浏览器会话说明"
+            text="同一次执行中使用相同会话名，可跨脚本继续操作页面。并行分支建议分开命名。"
+          />
+        </div>
         <Input
           aria-label="浏览器会话"
           value={String(config.pageGroup ?? 'default')}
           placeholder="default"
           onChange={(e) => patch({ config: { ...config, pageGroup: e.target.value } })}
         />
-      </label>
-      <p className="text-xs leading-5 text-muted-foreground">
-        同一次执行中使用相同会话名，可跨脚本继续操作页面。并行分支建议分开命名。
-      </p>
+      </div>
     </div>
   )
 }

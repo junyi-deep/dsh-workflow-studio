@@ -44,9 +44,16 @@ dsh --profile web
 
 1. 下载[数组筛选示例](examples/02-filter-map.json)，在工作流库点「导入」。确认画布上的筛选条件和映射表达式。
 2. 点「保存」和「运行」，用示例数组开始执行。保存本身不会启动自动触发。
-3. 打开执行详情，依次检查输入、输出、重试次数和日志。更改流程后，旧执行仍指向当时的版本。
+3. 运行情况会出现在画布下方。向上拖动分隔线可放大面板，单击节点只查看该节点的输入、输出和日志，点空白恢复全流程。双击节点可编辑设置。
+4. 普通节点只能连接一个下游。需要分流时插入「条件判断」或「多路分支」，需要同时执行时插入「并行处理」。修改流程后，旧执行仍保留当时的版本。
 
 ![工作区概览，使用隔离环境中实际运行的示例数据](docs/images/overview.png)
+
+## 在本机助手中调用工作流和录制
+
+保存后，在设计器或录制器的「导出 Skill」旁点「安装 Skill」。选择「当前用户」或「指定项目」，勾选 DSH、Claude Code 或 Codex，安装后复制对应的命令。工作流库支持批量选择，「设置」里可以[统一管理本机 Skill](docs/USER_GUIDE.md#在本机助手中调用工作流和录制)。
+
+例如，在 Claude Code 中输入 `/dws-workflow:上海仓复核` 或 `/dws-browser:查询库存`。请保持原 DSH 工作台运行。只安装你信任并愿意让助手读取结果的流程。
 
 ## 用 Skill 分享工作流和录制
 
@@ -63,7 +70,9 @@ dsh --profile web
 | 手动、Cron、间隔、文件、事件与 Webhook 触发 | 保存后按版本显式启用，手动运行无需启用 |
 | HTTP、数据转换、文件与 SQLite 节点 | 本机服务，文件访问限制在数据目录下的 `triggers` |
 | 浏览器录制、脚本库、回放与步骤截图 | 录制可连接本机 CDP 或启动 Chromium。回放与执行使用独立 Playwright Chromium |
-| 模型、AI 判断、Copilot | DSH 配置支持直接调用的模型提供方 |
+| 模型、AI 判断 | DSH 配置支持直接调用的模型提供方 |
+| 普通助手 | DSH 直连模型或本机 dsh-agent-bridge 的 Claude Code |
+| [Claude Code 自主执行](docs/COPILOT.md#用一句话完成浏览器任务) | 已登录的本机 Claude Code、dsh-agent-bridge、Playwright Chromium 和允许重复试跑的本机页面 |
 | Agent 与 Skill 节点 | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
 | 加密凭据与跨进程恢复敏感输入 | 启动前提供稳定的 `DSH_WORKFLOW_MASTER_KEY` |
 | JavaScript、TypeScript、Python | 显式开启 Docker 沙箱并准备两张本地镜像 |

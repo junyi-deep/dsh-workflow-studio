@@ -192,6 +192,7 @@ type TreeProps = {
 }
 export function FolderTree({ items, current, choose, edit, download, upload }: TreeProps) {
   const [closed, collapse] = useState<string[]>([])
+  const [menu, setMenu] = useState<string | null>(null)
   const [visible, show] = useState(true)
   const children = useMemo(() => {
     const map = new Map<string, FolderItem[]>()
@@ -205,15 +206,17 @@ export function FolderTree({ items, current, choose, edit, download, upload }: T
   function tree({ path, count }: FolderItem) {
     const list = children.get(path)
     const active = current === path
+    const highlighted = (menu ?? current) === path
     const expanded = !closed.includes(path)
     const name = label(path)
     const Arrow = expanded ? ChevronDown : ChevronRight
-    const Icon = !path ? Folders : active ? FolderOpen : Folder
+    const Icon = !path ? Folders : highlighted ? FolderOpen : Folder
     return (
       <li key={path}>
         <div
           className="folder-line"
-          data-selected={active}
+          data-selected={highlighted}
+          data-menu-open={menu === path}
           style={{ paddingLeft: path ? Math.min((path.split('/').length - 1) * 14, 52) : 0 }}
         >
           {list && path ? (
@@ -242,7 +245,10 @@ export function FolderTree({ items, current, choose, edit, download, upload }: T
             <span>{path ? name.split('/').at(-1) : '全部工作流'}</span>
             <small>{count}</small>
           </button>
-          <DropdownMenu>
+          <DropdownMenu
+            open={menu === path}
+            onOpenChange={(open) => setMenu((previous) => (open ? path : previous === path ? null : previous))}
+          >
             <DropdownMenuTrigger asChild>
               <button
                 className="folder-options"

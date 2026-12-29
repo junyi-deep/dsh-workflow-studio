@@ -47,6 +47,9 @@ function executor(
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
+function promptText(value: unknown): string {
+  return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '')
+}
 function requireArray(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new WorkflowError('Expected an array input', 'INVALID_NODE_INPUT')
   return value
@@ -102,7 +105,10 @@ function logicExecutors(): NodeExecutor[] {
         let branch = 'default'
         for (let index = 0; index < cases.length; index++) {
           const item = asRecord(cases[index])
-          if (Object.is(value, item.value) || (item.when && context.evaluate(String(item.when), { value }))) {
+          if (
+            (Object.hasOwn(item, 'value') && Object.is(value, item.value)) ||
+            (item.when && context.evaluate(String(item.when), { value }))
+          ) {
             branch = String(item.branch ?? `case${index}`)
             break
           }
@@ -219,7 +225,9 @@ function logicExecutors(): NodeExecutor[] {
       output: { __loopControl: 'continue', value: context.input },
     })),
     executor(definition('merge', 'Merge', 'logic'), (context) => {
-      const values = Object.values(context.inputs).filter((value) => value !== undefined)
+      const values = Object.values(
+        context.node.bindings?.inputs?.length ? asRecord(context.input) : context.inputs,
+      ).filter((value) => value !== undefined)
       return {
         output:
           context.config.mode === 'object'
@@ -227,7 +235,9 @@ function logicExecutors(): NodeExecutor[] {
             : values.flatMap((value) => (Array.isArray(value) ? value : [value])),
       }
     }),
-    executor(definition('join', 'Join', 'control'), (context) => ({ output: context.inputs })),
+    executor(definition('join', 'Join', 'control'), (context) => ({
+      output: context.node.bindings?.inputs?.length ? context.input : context.inputs,
+    })),
     executor(definition('parallel', 'Parallel', 'control'), (context) => ({ output: context.input })),
     executor(
       definition('filter', 'Filter', 'logic', {
@@ -477,23 +487,21 @@ function dataExecutors(dataDirectory: string): NodeExecutor[] {
       const write = Boolean(context.config.write)
       if (!write && !/^\s*(SELECT|WITH|PRAGMA\s+table_info)/i.test(query))
         throw new WorkflowError('Read-only SQLite nodes only allow SELECT/WITH queries', 'SQL_NOT_ALLOWED')
+      // Keep SQL static. Only the positional values are templates and SQLite binds them separately.
+      const parameters = requireArray(context.render(context.config.parameters ?? [])).map((value, index) => {
+        if (value === null || typeof value === 'string' || typeof value === 'bigint') return value
+        if (typeof value === 'number' && Number.isFinite(value)) return value
+        if (typeof value === 'boolean') return Number(value)
+        throw new WorkflowError(`SQLite 绑定参数 ${index + 1} 必须为文本、数值、布尔值或 null`, 'INVALID_NODE_INPUT')
+      })
       const db = new DatabaseSync(filename, { readOnly: !write })
       try {
         if (write) {
           if (!/^\s*(?:WITH|SELECT|INSERT|DELETE|UPDATE|REPLACE|CREATE|ALTER|DROP)\b/i.test(query))
             throw new WorkflowError('Unsafe SQLite statement', 'SQL_NOT_ALLOWED')
-          const parameters = Array.isArray(context.config.parameters) ? context.config.parameters : []
-          return {
-            output: db.prepare(query).run(...parameters.map((value) => value as string | number | bigint | null)),
-          }
+          return { output: db.prepare(query).run(...parameters) }
         }
-        const rows = db
-          .prepare(query)
-          .iterate(
-            ...(Array.isArray(context.config.parameters)
-              ? context.config.parameters.map((value) => value as string | number | bigint | null)
-              : []),
-          )
+        const rows = db.prepare(query).iterate(...parameters)
         const output = []
         for (const row of rows) {
           output.push(row)
@@ -644,8 +652,8 @@ function integrationExecutors(options: RegistryOptions): NodeExecutor[] {
           input: {
             provider: config.provider as string | undefined,
             model: String(config.model ?? ''),
-            systemPrompt: config.systemPrompt as string | undefined,
-            userPrompt: String(config.userPrompt ?? context.input ?? ''),
+            systemPrompt: config.systemPrompt == null ? undefined : promptText(config.systemPrompt),
+            userPrompt: promptText(config.userPrompt ?? context.input),
             parameters: {
               ...asRecord(config.parameters),
               ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
@@ -726,7 +734,7 @@ function integrationExecutors(options: RegistryOptions): NodeExecutor[] {
             ...(parentId ? { parentId } : {}),
             agent: String(config.agent ?? ''),
             model: config.model as string | undefined,
-            prompt: String(config.prompt ?? context.input ?? ''),
+            prompt: promptText(config.prompt ?? context.input),
             tools: config.tools as string[] | undefined,
             skills: config.skills as string[] | undefined,
             maxTurns: Number(config.maxTurns ?? 10),
@@ -881,6 +889,10 @@ async function browserConfig(context: NodeContext) {
       if (!field || typeof secret[field] !== 'string')
         throw new WorkflowError('请选择有效的凭据字段', 'INVALID_CREDENTIAL_FIELD')
       config.value = secret[field]
+      // A later page or extraction can echo this value, including its
+      // URL-encoded form. Give direct browser steps the same session
+      // redaction as a credential-bound recorded script.
+      config.options = { ...asRecord(config.options), replaySensitive: true }
     } else if (config.value === '[REDACTED]')
       throw new WorkflowError('此步骤需要绑定凭据', 'REPLAY_SECRET_REQUIRED')
   }

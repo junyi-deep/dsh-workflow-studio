@@ -6,13 +6,11 @@ import {
   Bot,
   CirclePause,
   CirclePlay,
-  Crosshair,
   Download,
   FileText,
   Pencil,
   RotateCcw,
   Square,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ActionButton } from '@/components/action-button'
@@ -27,17 +25,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useApiData } from '@/hooks/use-api'
 import { api, downloadText, jsonBody } from '@/lib/api'
-import { formatDuration, formatFullDate, stateLabels } from '@/lib/format'
+import { formatDuration, formatFullDate } from '@/lib/format'
 import type { NodeDefinition, NodeRun, WorkflowRun } from '@/lib/types'
 import { graphNodeTypes, graphEdgeTypes } from './workbench/nodeTypes'
 import { CanvasTools } from './workbench/GraphView'
-import { Choice } from './workbench/NodeSettings'
-import { DataPair, LogPanel, NodeDetails } from './workbench/ExecutionDetails'
 import { drawing, preferRecord, type GraphNode } from './workbench/graph'
 import { markdown, readLogs, terminal, useExecution } from './workbench/execution'
+import { ExecutionDock } from './workbench/ExecutionDock'
 import { problem } from './workbench/editor'
 
 type Control = 'pause' | 'resume' | 'cancel' | 'retry' | 'retry-from'
@@ -45,14 +41,14 @@ type Insight = { explanation: string; suggestions: string[] }
 function Inspector({ id }: { id: string }) {
   const navigate = useNavigate()
   const flow = useReactFlow<GraphNode, Edge>()
-  const { run, version, logs, error, refresh } = useExecution(id)
+  const execution = useExecution(id)
+  const { run, version, logs, error, refresh } = execution
   const catalog = useApiData<NodeDefinition[]>(() => api('/nodes'))
-  const [selectedId, setSelectedId] = useState('')
-  const [tab, setTab] = useState('nodes')
+  const [selectedId, setSelectedId] = useState<string>()
+  const [selectedRecordId, setSelectedRecordId] = useState<string>()
   const [busy, setBusy] = useState('')
   const [retry, setRetry] = useState<{ nodeId?: string }>()
-  const [diagnosis, setDiagnosis] = useState<Insight>()
-  const selected = run?.nodes.find((node) => node.id === selectedId) ?? preferRecord(run?.nodes ?? [])
+  const [diagnosis, setDiagnosis] = useState<Insight & { nodeId?: string }>()
   const categories = useMemo(() => new Map(catalog.data?.map((n) => [n.type, n.category])), [catalog.data])
   const graph = useMemo(() => {
     if (!version || !run) return { nodes: [], edges: [] }
@@ -65,12 +61,15 @@ function Inspector({ id }: { id: string }) {
     }
     const result = nodes.map((n) => ({
       ...n,
-      selected: n.id === selected?.nodeId,
+      selected: n.id === selectedId,
       data: {
         ...n.data,
         inspect: true,
         category: categories.get(n.data.node.type),
-        record: n.id === selected?.nodeId ? selected : preferRecord(records.get(n.id) ?? []),
+        record:
+          (n.id === selectedId && selectedRecordId
+            ? records.get(n.id)?.find((record) => record.id === selectedRecordId)
+            : undefined) ?? preferRecord(records.get(n.id) ?? []),
       },
     }))
     const executed = new Set(run.nodes.filter((n) => n.state !== 'SKIPPED').map((n) => n.nodeId))
@@ -88,7 +87,7 @@ function Inspector({ id }: { id: string }) {
         }
       }),
     }
-  }, [run, version, selected, categories])
+  }, [run, version, selectedId, selectedRecordId, categories])
 
   async function control(action: Control, nodeId?: string) {
     setBusy(action)
@@ -128,13 +127,11 @@ function Inspector({ id }: { id: string }) {
     setBusy('ai')
     setDiagnosis(undefined)
     try {
-      setDiagnosis(
-        await api<Insight>('/copilot/debug', {
-          method: 'POST',
-          ...jsonBody({ runId: id, nodeId: selected?.nodeId }),
-        }),
-      )
-      setTab('diagnose')
+      const insight = await api<Insight>('/copilot/debug', {
+        method: 'POST',
+        ...jsonBody({ runId: id, nodeId: selectedId }),
+      })
+      setDiagnosis({ ...insight, nodeId: selectedId })
     } catch (cause) {
       toast.error(problem(cause))
     } finally {
@@ -153,23 +150,21 @@ function Inspector({ id }: { id: string }) {
         <PageLoading />
       </div>
     )
-  const selectedNode = version.definition.nodes.find((n) => n.id === selected?.nodeId)
-  const waiting = run.nodes.find((n) => n.state === 'WAITING')
-  const failure = run.nodes.find((n) => n.state === 'FAILED')
-  function focusRecord(record: NodeRun) {
-    setSelectedId(record.id)
-    setTab('nodes')
+  function selectNode(nodeId?: string, recordId?: string) {
+    setSelectedId(nodeId)
+    setSelectedRecordId(recordId)
+    if (nodeId !== selectedId) setDiagnosis(undefined)
+  }
+  function focusNode(nodeId?: string, recordId?: string) {
+    selectNode(nodeId, recordId)
+    if (!nodeId) return
     void flow.fitView({
-      nodes: [{ id: record.nodeId }],
+      nodes: [{ id: nodeId }],
       padding: 0.25,
       maxZoom: 1.1,
       duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240,
     })
   }
-  const list: [string, string][] = run.nodes.map((n) => {
-    const def = version.definition.nodes.find((item) => item.id === n.nodeId)
-    return [n.id, `${def?.name || n.nodeId} · 迭代 ${n.iteration} · ${stateLabels[n.state]}`]
-  })
   const attempts = run.nodes.reduce((sum, node) => sum + node.attempt, 0)
   return (
     <div className="graph-workspace inspector">
@@ -303,32 +298,6 @@ function Inspector({ id }: { id: string }) {
         </span>
         <span className="ml-auto truncate font-mono">{id}</span>
       </div>
-      {(run.error || (failure && run.state === 'FAILED')) && (
-        <div className="graph-notice" role="alert">
-          <span className="min-w-0 max-h-24 overflow-auto break-all">{run.error || failure?.error}</span>
-          {failure && (
-            <ActionButton
-              className="shrink-0"
-              variant="outline"
-              size="sm"
-              label="定位失败节点"
-              tooltip="居中查看失败节点、错误和尝试记录"
-              onClick={() => focusRecord(failure)}
-            >
-              <Crosshair aria-hidden />
-              定位失败节点
-            </ActionButton>
-          )}
-        </div>
-      )}
-      {run.state === 'WAITING' && waiting && (
-        <div className="graph-notice">
-          等待{waiting.nodeType === 'human-approval' ? '人工审批' : '外部信号'} · {waiting.nodeId}
-          <Button size="sm" variant="outline" onClick={() => focusRecord(waiting)}>
-            前往处理
-          </Button>
-        </div>
-      )}
       <div className="graph-body">
         <section className="graph-stage" aria-label="节点执行状态画布">
           <ReactFlow<GraphNode, Edge>
@@ -336,14 +305,8 @@ function Inspector({ id }: { id: string }) {
             edges={graph.edges}
             nodeTypes={graphNodeTypes}
             edgeTypes={graphEdgeTypes}
-            onNodeClick={(_, n) => {
-              if (!n.data.record) {
-                toast.info('该节点尚无运行记录')
-                return
-              }
-              setSelectedId(n.data.record.id)
-              setTab('nodes')
-            }}
+            onNodeClick={(_, node) => selectNode(node.id === selectedId ? undefined : node.id)}
+            onPaneClick={() => selectNode()}
             nodesDraggable={false}
             nodesConnectable={false}
             deleteKeyCode={null}
@@ -355,83 +318,17 @@ function Inspector({ id }: { id: string }) {
             <CanvasTools count={graph.nodes.length} />
           </ReactFlow>
         </section>
-        <aside className="execution-details">
-          <Tabs className="h-full gap-0" value={tab} onValueChange={setTab}>
-            <TabsList className="mx-3 mt-3 w-auto shrink-0">
-              <TabsTrigger value="nodes">节点 I/O</TabsTrigger>
-              <TabsTrigger value="run">执行 I/O</TabsTrigger>
-              <TabsTrigger value="logs">日志</TabsTrigger>
-              {diagnosis && <TabsTrigger value="diagnose">诊断</TabsTrigger>}
-            </TabsList>
-            <TabsContent value="nodes" className="execution-tab pretty-scroll">
-              {selected ? (
-                <>
-                  <Choice
-                    title="选择节点运行"
-                    options={list}
-                    value={selected.id}
-                    set={(id) => {
-                      const record = run.nodes.find((n) => n.id === id)
-                      if (record) focusRecord(record)
-                    }}
-                  />
-                  <NodeDetails
-                    key={selected.id}
-                    node={selected}
-                    definition={selectedNode}
-                    category={categories.get(selected.nodeType)}
-                    retry={
-                      run.state === 'FAILED' && selected.state === 'FAILED'
-                        ? () => setRetry({ nodeId: selected.nodeId })
-                        : undefined
-                    }
-                    waiting={run.state === 'WAITING'}
-                    done={refresh}
-                  />
-                </>
-              ) : (
-                <p className="text-xs text-muted-foreground">等待第一个节点开始执行…</p>
-              )}
-            </TabsContent>
-            <TabsContent value="run" className="execution-tab pretty-scroll">
-              {run.parentRunId && (
-                <Button size="sm" variant="outline" onClick={() => navigate('/executions/' + run.parentRunId)}>
-                  打开父流程执行
-                </Button>
-              )}
-              <DataPair input={run.input} output={run.output} />
-            </TabsContent>
-            <TabsContent value="logs" className="execution-tab pretty-scroll">
-              <LogPanel logs={logs} />
-            </TabsContent>
-            {diagnosis && (
-              <TabsContent value="diagnose" className="execution-tab pretty-scroll">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">AI 执行诊断</h3>
-                  <ActionButton
-                    variant="ghost"
-                    size="icon-sm"
-                    label="关闭诊断"
-                    tooltip="返回节点面板"
-                    onClick={() => {
-                      setDiagnosis(undefined)
-                      setTab('nodes')
-                    }}
-                  >
-                    <X aria-hidden />
-                  </ActionButton>
-                </div>
-                <p className="text-sm leading-6 whitespace-pre-wrap">{diagnosis.explanation}</p>
-                <ul className="list-disc space-y-2 pl-4 text-xs leading-5">
-                  {diagnosis.suggestions.map((text, i) => (
-                    <li key={i}>{text}</li>
-                  ))}
-                </ul>
-              </TabsContent>
-            )}
-          </Tabs>
-        </aside>
       </div>
+      <ExecutionDock
+        id={id}
+        execution={execution}
+        selectedNodeId={selectedId}
+        onSelectNode={focusNode}
+        categories={categories}
+        onRetry={(nodeId) => setRetry({ nodeId })}
+        diagnosis={diagnosis?.nodeId === selectedId ? diagnosis : undefined}
+        onDismissDiagnosis={() => setDiagnosis(undefined)}
+      />
       <Dialog
         open={!!retry}
         onOpenChange={(open) => {

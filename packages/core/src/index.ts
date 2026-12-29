@@ -1,4 +1,4 @@
-export { scriptBinding } from './script-node.js'
+export { scriptBinding, maskBrowserSecrets } from './script-node.js'
 export { WorkflowEngine } from './engine.js'
 export { Registry } from './registry.js'
 export { createDefaultRegistry } from './nodes.js'
@@ -16,6 +16,7 @@ export { assertSafeUrl, isPrivateAddress, resolveConfinedPath } from './security
 export {
   generatePlaywrightScript,
   recordingToBrowserCommands,
+  resolveRecordingCommand,
   type BrowserRecorderStep,
   type BrowserRecording,
 } from './browser.js'

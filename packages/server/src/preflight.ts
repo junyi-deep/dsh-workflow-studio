@@ -165,6 +165,7 @@ export async function testNode(
   registry: Registry,
   storage: Storage,
   dataDirectory: string,
+  variables?:WorkflowDefinition['settings']['variables'],
 ) {
   const type = normalizeNodeType(node.type)
   if (
@@ -193,6 +194,7 @@ export async function testNode(
   const start = randomUUID()
   const definition = workflowDefinitionSchema.parse({
     name: '单节点测试',
+    settings:{variables},
     nodes: [
       { id: start, type: 'manual-trigger', name: 'Input', position: { x: 0, y: 0 } },
       { ...node, onError: 'fail', timeoutMs: Math.min(node.timeoutMs, 30_000), retry: { maxAttempts: 1 } },

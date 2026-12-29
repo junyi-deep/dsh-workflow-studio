@@ -1,6 +1,7 @@
 import { Children, isValidElement, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { Check, ChevronDown, Search } from 'lucide-react'
+import { AgentIcon } from './context-help'
 import './choice-select.css'
 
 type Props = {
@@ -17,16 +18,24 @@ type Props = {
   children: ReactNode
 }
 
-type Item = { key: string; text: string; disabled?: boolean }
+type Item = { key: string; text: string; disabled?: boolean; agent?: string }
 
 // Treat option elements as data. No native picker or duplicate hidden select.
 function optionsOf(children: ReactNode) {
   const items: Item[] = []
   Children.forEach(children, (child) => {
-    if (!isValidElement<{ value?: string | number; children?: ReactNode; disabled?: boolean }>(child)) return
+    if (
+      !isValidElement<{
+        value?: string | number
+        children?: ReactNode
+        disabled?: boolean
+        'data-agent'?: string
+      }>(child)
+    )
+      return
     const { value, disabled, children: label } = child.props
     const text = Children.toArray(label).join('') || String(value ?? '')
-    items.push({ key: String(value ?? text), text, disabled })
+    items.push({ key: String(value ?? text), text, disabled, agent: child.props['data-agent'] })
   })
   return items
 }
@@ -132,7 +141,10 @@ export function ChoiceSelect({
             }
           }}
         >
-          <span>{selected?.text ?? placeholder}</span>
+          <span>
+            {selected?.agent && <AgentIcon agent={selected.agent} />}
+            {selected?.text ?? placeholder}
+          </span>
           <ChevronDown aria-hidden />
         </button>
       </Popover.Trigger>
@@ -197,7 +209,10 @@ export function ChoiceSelect({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(item)}
               >
-                <span>{item.text}</span>
+                <span>
+                  {item.agent && <AgentIcon agent={item.agent} />}
+                  {item.text}
+                </span>
                 {selected === item && <Check aria-hidden />}
               </div>
             ))}

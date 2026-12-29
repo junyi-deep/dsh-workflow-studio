@@ -1,4 +1,6 @@
 import { ChoiceSelect } from '@/components/choice-select'
+import { recordingInputPaths } from '@dsh-workflow/shared'
+import { HelpTip } from '@/components/context-help'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -22,6 +24,7 @@ import { ActionButton } from '@/components/action-button'
 import { ErrorState, PageLoading } from '@/components/page-state'
 import { RecordingInsert } from '@/components/recording-insert'
 import { SkillExportButton } from '@/components/skill-export'
+import { ManagedSkillsButton } from '@/components/managed-skills'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -58,7 +61,23 @@ import './recorder.css'
 
 type Status = { available: boolean; reason: string | null; backend: string; sessions: number }
 type Replay = { replayId: string; status: string; stepsExecuted: number }
-type Capture = { sessionId: string; replacing?: string }
+
+function replayValue(values: Record<string, string>, name: string) {
+  return Object.hasOwn(values, name) ? values[name] : ''
+}
+
+function buildReplayInput(names: string[], values: Record<string, string>) {
+  const data: Record<string, unknown> = Object.create(null)
+  for (const path of names) {
+    let obj = data
+    const parts = path.split('.')
+    const key = parts.pop()!
+    for (const name of parts) obj = (obj[name] ??= Object.create(null)) as Record<string, unknown>
+    obj[key] = replayValue(values, path)
+  }
+  return data
+}
+type Capture = { sessionId: string; replacing?: string; polling: AbortController }
 type Draft = { list: StepList; url: string; name: string; startedAt: string; dirty: boolean }
 type Modal = 'replace' | 'replay' | 'insert' | 'clear' | 'new' | 'switch' | 'source' | null
 const endpoint = '/browser/recorder/'
@@ -167,6 +186,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   const [generationError, setGenerationError] = useState('')
   const [generated, setGenerated] = useState<{ source: Recording; result: Generated } | null>(null)
   const [secrets, setSecrets] = useState<Record<string, string>>({})
+  const [parameters, setParameters] = useState<Record<string, string>>({})
   const [replayed, setReplayed] = useState<{ source: Recording; result: Replay } | null>(null)
   const [tab, setTab] = useState<'script' | 'commands'>('script')
   const session = useRef<Capture | null>(null)
@@ -185,6 +205,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   )
   const result = generated?.source === recording ? generated.result : null
   const sensitive = result?.steps.filter(needsSecret) ?? []
+  const inputPaths = useMemo(() => recordingInputPaths(result?.commands ?? []), [result])
   const replayResult = replayed?.source === recording ? replayed.result : null
   const warning =
     error ||
@@ -203,6 +224,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     function closeSession() {
       const current = session.current
       session.current = null
+      current?.polling.abort()
       if (current) void release(current.sessionId).catch(() => {})
     }
     window.addEventListener('pagehide', closeSession)
@@ -223,25 +245,31 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   }, [draft.dirty, capture])
   useEffect(() => {
     if (!capture) return
+    const {
+      sessionId,
+      replacing,
+      polling: { signal },
+    } = capture
     let active = true
     let timer: number
     async function poll() {
+      if (!active || signal.aborted || session.current !== capture) return
       try {
-        const next = await api<RecorderStep[]>(
-          endpoint + 'steps?sessionId=' + encodeURIComponent(capture!.sessionId),
-        )
-        if (!active || session.current !== capture) return
+        const next = await api<RecorderStep[]>(endpoint + 'steps?sessionId=' + encodeURIComponent(sessionId), {
+          signal,
+        })
+        if (!active || signal.aborted || session.current !== capture) return
         setPollError('')
-        if (capture!.replacing) setCandidates(next.map(protectStep))
+        if (replacing) setCandidates(next.map(protectStep))
         else
           setDraft((old) => {
             const list = reconcile(old.list, next)
             return list === old.list ? old : { ...old, list, dirty: true }
           })
       } catch (cause) {
-        if (active) setPollError('读取最新步骤失败，已保留编辑内容。' + message(cause))
+        if (active && !signal.aborted) setPollError('读取最新步骤失败，已保留编辑内容。' + message(cause))
       } finally {
-        if (active) timer = window.setTimeout(() => void poll(), 900)
+        if (active && !signal.aborted) timer = window.setTimeout(() => void poll(), 900)
       }
     }
     void poll()
@@ -303,6 +331,8 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     setModal(null)
     try {
       if (url && !validAddress(url)) throw new Error('请填写有效的 HTTP 或 HTTPS 网址，或者留空。')
+      if (url.includes('{{'))
+        throw new Error('开始录制请填写实际网址或留空。参数化网址可通过「回放」提供本次输入。')
       if (cdp && !cdpEndpoint.trim()) throw new Error('请填写本机 CDP 调试地址。')
       const info = await post<{ sessionId: string; initialUrl?: string | null }>(endpoint + 'start', {
         ...(url ? { url } : {}),
@@ -312,7 +342,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
         await release(info.sessionId)
         return
       }
-      const next = { sessionId: info.sessionId, replacing: step?.id }
+      const next = { sessionId: info.sessionId, replacing: step?.id, polling: new AbortController() }
       session.current = next
       if (!step) {
         select('')
@@ -333,11 +363,20 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   async function stop(replace = false) {
     const current = session.current
     if (!current) return
+    // Stop polls before the backend drops the session. Chromium can take
+    // longer than one polling interval to close its context.
+    current.polling.abort()
+    session.current = null
     setBusy('stop')
     setError('')
     try {
-      const { recording: final } = await release(current.sessionId)
-      session.current = null
+      const { recording: final } = await release(current.sessionId).catch((error) => {
+        if (mounted.current) {
+          session.current = { ...current, polling: new AbortController() }
+          setCapture(session.current)
+        }
+        throw error
+      })
       setCapture(null)
       setPollError('')
       setModal(null)
@@ -369,7 +408,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     try {
       const replay = await post<Replay>(endpoint + 'replay', {
         steps: result.recording,
-        input: { values: secrets },
+        input: { values: secrets, scriptInput: buildReplayInput(inputPaths, parameters) },
       })
       setReplayed({ source: recording, result: replay })
       toast.success('已回放 ' + replay.stepsExecuted + ' 个步骤')
@@ -383,6 +422,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       }
     } finally {
       setSecrets({})
+      setParameters({})
       await refresh(true)
       setBusy('')
     }
@@ -398,6 +438,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     else {
       setModal(null)
       setSecrets({})
+      setParameters({})
     }
   }
   const selectedIndex = steps.findIndex((s) => s.id === selected)
@@ -593,6 +634,20 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
                       : undefined
             }
           />
+          <ManagedSkillsButton
+            initial={script ? [{ kind: 'browser', id: script.id, version: script.version }] : []}
+            blocked={
+              plan
+                ? '请先应用或放弃 AI 预览'
+                : capture
+                  ? '请先停止录制'
+                  : oldVersion
+                    ? '请先切换到脚本的最新版本'
+                    : !script || draft.dirty
+                      ? '请先保存脚本，再安装为 Skill'
+                      : undefined
+            }
+          />
           <ActionButton
             label="在独立浏览器回放"
             tooltip={recording.initialUrl ? '在独立浏览器中回放当前步骤' : '独立回放需要先添加「打开网页」步骤'}
@@ -760,6 +815,16 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
           add={(i, o) => !plan && add(i, o)}
           move={(id, o) => !plan && move(id, o)}
           remove={(id) => !plan && remove(id)}
+          replace={(next) => {
+            if (locked) return
+            setDraft((old) => ({
+              ...old,
+              dirty: true,
+              list: { ...old.list, steps: next, edited: new Set(next.map((s) => s.id)) },
+            }))
+            setSecrets({})
+            setError('')
+          }}
         />
         {assistant && (
           <RecordingAssistant
@@ -789,6 +854,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
           <RecordingInspector
             key={current.id}
             step={current}
+            steps={steps}
             number={selectedIndex + 1}
             count={steps.length}
             busy={!!busy}
@@ -836,15 +902,18 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
         >
           <RefreshCw aria-hidden />
         </ActionButton>
-        <span className="rec-hint">
-          {capture
-            ? '在浏览器中操作，步骤会自动加入流程图。'
-            : !steps.length && cdp
-              ? '只连接本机调试端口，停止录制后保留外部浏览器。'
-              : steps.length && !recording.initialUrl
-                ? '此脚本需要前序页面。独立回放请先加「打开网页」。'
-                : '选择连线插入操作 · 点击节点编辑 · 拖动节点排序'}
-        </span>
+        <HelpTip
+          label="录制与编辑说明"
+          text={
+            capture
+              ? '在浏览器中操作，步骤会自动加入流程图。'
+              : !steps.length && cdp
+                ? '只连接本机调试端口，停止录制后保留外部浏览器。'
+                : steps.length && !recording.initialUrl
+                  ? '此脚本需要前序页面。独立回放请先加「打开网页」。'
+                  : '选择连线插入操作，点击节点编辑，拖动节点排序。'
+          }
+        />
         <ActionButton
           label="清空录制步骤"
           tooltip="清空所有操作，保留开始和结束节点"
@@ -880,7 +949,10 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             <>
               <DialogHeader>
                 <DialogTitle>脚本预览</DialogTitle>
-                <DialogDescription>下载使用当前步骤，敏感内容将保留为占位符。</DialogDescription>
+                <DialogDescription>
+                  下载使用当前步骤，敏感内容将保留为占位符。
+                  {inputPaths.length > 0 && '独立执行时通过 DSH_INPUT 环境变量提供 JSON 对象。'}
+                </DialogDescription>
               </DialogHeader>
               <div className="flex gap-2">
                 <Button
@@ -981,22 +1053,56 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
                 </DialogDescription>
               </DialogHeader>
               <p className="break-all rounded-lg bg-muted p-3 text-sm">{recording.initialUrl}</p>
-              {sensitive.map((step) => (
-                <label className="field" key={step.id}>
-                  步骤 {steps.findIndex((s) => s.id === step.id) + 1} · {step.locator?.value}
-                  <Input
-                    type="password"
-                    autoComplete="new-password"
-                    value={secrets[step.id] ?? ''}
-                    onChange={(e) => setSecrets({ ...secrets, [step.id]: e.target.value })}
-                  />
-                </label>
-              ))}
+              {!!(inputPaths.length || sensitive.length) && (
+                <div className="grid max-h-[48dvh] gap-3 overflow-y-auto px-1 py-1 pretty-scroll sm:grid-cols-2">
+                  {!!inputPaths.length && (
+                    <div className="col-span-full flex items-center gap-2 text-sm font-medium">
+                      脚本参数
+                      <HelpTip
+                        label="回放参数说明"
+                        text="同一参数只填一次。工作流运行时取自浏览器脚本节点的输入。密码等敏感信息请单独使用敏感输入。"
+                      />
+                    </div>
+                  )}
+                  {inputPaths.map((path) => (
+                    <label
+                      key={path}
+                      className={inputPaths.length === 1 ? 'field col-span-full' : 'field min-w-0'}
+                    >
+                      <code className="break-all">input.{path}</code>
+                      <Input
+                        autoComplete="off"
+                        value={replayValue(parameters, path)}
+                        aria-label={'脚本参数 ' + path}
+                        onChange={(e) => setParameters({ ...parameters, [path]: e.target.value })}
+                      />
+                    </label>
+                  ))}
+                  {!!sensitive.length && <h4 className="col-span-full text-sm font-medium">敏感输入</h4>}
+                  {sensitive.map((step) => (
+                    <label className="field col-span-full break-all" key={step.id}>
+                      步骤 {steps.findIndex((s) => s.id === step.id) + 1} · {step.locator?.value}
+                      <Input
+                        type="password"
+                        autoComplete="new-password"
+                        value={replayValue(secrets, step.id)}
+                        onChange={(e) => setSecrets({ ...secrets, [step.id]: e.target.value })}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
               <DialogFooter>
                 <Button variant="outline" onClick={close}>
                   取消
                 </Button>
-                <Button disabled={sensitive.some((step) => !secrets[step.id])} onClick={() => void replay()}>
+                <Button
+                  disabled={
+                    sensitive.some((step) => !replayValue(secrets, step.id)) ||
+                    inputPaths.some((path) => !replayValue(parameters, path))
+                  }
+                  onClick={() => void replay()}
+                >
                   确认回放
                 </Button>
               </DialogFooter>

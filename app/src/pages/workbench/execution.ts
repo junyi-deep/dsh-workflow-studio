@@ -19,21 +19,22 @@ export async function readLogs(id: string, current: ExecutionLog[], signal?: Abo
 
 export const terminal = (run: WorkflowRun) => ['SUCCESS', 'FAILED', 'CANCELLED'].includes(run.state)
 
+type Snapshot = { id: string; run?: WorkflowRun; version?: WorkflowRecord; logs: ExecutionLog[]; error: string }
+const empty: Snapshot = { id: '', logs: [], error: '' }
+
 export function useExecution(id: string) {
-  const [run, setRun] = useState<WorkflowRun>()
-  const [version, setVersion] = useState<WorkflowRecord>()
-  const [logs, setLogs] = useState<ExecutionLog[]>([])
-  const [error, setError] = useState('')
+  const [snapshot, setSnapshot] = useState(empty)
   const [revision, retry] = useState(0)
 
   useEffect(() => {
+    if (!id) return
     const controller = new AbortController()
     const { signal } = controller
     let loading = false
     let again = false
     let timer: number | undefined
     let history: ExecutionLog[] = []
-    let pinned = false
+    let pinned: WorkflowRecord | undefined
     const request = (delay: number) => {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => void refresh(), delay)
@@ -54,18 +55,15 @@ export function useExecution(id: string) {
           )
           if (signal.aborted) return
           if (record.version !== result.workflowVersion) throw new Error('找不到运行时的工作流版本')
-          pinned = true
-          setVersion({ ...record, definition: redactDefinition(record.definition) })
+          pinned = { ...record, definition: redactDefinition(record.definition) }
         }
         // Read after the run response, including the transition to a terminal state.
         history = await readLogs(id, history, signal)
         if (signal.aborted) return
-        setLogs(history)
-        setRun(result)
-        setError('')
+        setSnapshot({ id, version: pinned, run: result, logs: history, error: '' })
         finished = terminal(result)
       } catch (cause) {
-        if (!signal.aborted) setError(problem(cause))
+        if (!signal.aborted) setSnapshot({ ...empty, id, error: problem(cause) })
       } finally {
         loading = false
         if (!signal.aborted && !finished) {
@@ -87,7 +85,7 @@ export function useExecution(id: string) {
       window.removeEventListener('dsh:execution', handler)
     }
   }, [id, revision])
-  return { run, version, logs, error, refresh: () => retry((value) => value + 1) }
+  return { ...(id === snapshot.id ? snapshot : empty), refresh: () => retry((value) => value + 1) }
 }
 
 export function markdown(run: WorkflowRun, workflow: WorkflowRecord, logs: ExecutionLog[]) {

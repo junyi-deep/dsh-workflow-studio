@@ -1,0 +1,66 @@
+.arrange-tools {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.graph-stage .arrange-tools [data-slot='button'].arrange-options {
+  width: 24px;
+  min-width: 24px;
+  padding: 0;
+}
+.arrange-options svg {
+  max-width: 13px;
+}
+.arrange-limit {
+  position: absolute;
+  bottom: -1px;
+  left: 17px;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 12px;
+  padding-inline: 2px;
+  color: var(--graph-accent);
+  background: var(--card);
+  border-radius: 4px;
+}
+.graph-stage [data-multi='true'] .react-flow__pane {
+  cursor: crosshair;
+}
+.graph-stage .react-flow {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.graph-stage .react-flow :is(input, textarea, [contenteditable]) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.graph-stage [data-multi='true'] .react-flow__nodesselection-rect,
+.rec-stage .react-flow__nodesselection-rect {
+  pointer-events: none;
+}
+.graph-stage .graph-float {
+  max-width: calc(100% - 28px);
+  flex-wrap: wrap;
+}
+.graph-stage .graph-float .graph-tools {
+  max-width: 100%;
+}
+.canvas-chosen-count {
+  font-size: 11px;
+  font-weight: 550;
+  padding: 0 5px;
+  white-space: nowrap;
+  color: var(--graph-accent);
+}
+.rec-stage .rec-append {
+  flex-wrap: wrap;
+  max-width: calc(100% - 22px);
+  gap: 7px;
+}
+@container (max-width: 470px) {
+  .graph-stage .graph-tools.react-flow__panel [data-slot='button']:not(.arrange-options) {
+    width: clamp(27px, calc((100cqw - 122px) / 7), 44px);
+    min-width: 0;
+    padding: 0;
+  }
+}

@@ -1,5 +1,23 @@
 # Copilot 引用与预览
 
+## 用一句话完成浏览器任务
+
+在设计器或浏览器录制打开「AI 助手」，切换到「Claude Code · 自主执行」。输入目标和本机起始网址，核对显示的地址，点「同意并开始自主执行」。浏览器录制页面也可沿用已填写的起始网址。
+
+可用仓库内的[经纬仓配](https://github.com/junyi-deep/dsh-workflow-studio/blob/v0.2.0/scripts/order-portal/README.md)练习。先在项目根目录运行 `node scripts/order-portal/server.mjs`，已启动时无需再运行。然后试试这句话。
+
+> 请在 http://127.0.0.1:31879/practice 筛选上海仓已付款的加急订单，用顺丰特快发货，备注“签收前电话联系”，完成全部出库复核并提交，返回回执编号和各商品剩余库存。
+
+助手会分轮观察页面、对照控件执行、录制、拆分脚本，并新建一个带手动入口的工作流。它将用新批次运行工作流并核验结果。失败时会读取可见的表单校验信息，让 Claude Code 诊断，在独立批次复现前面已验证的操作，遇到控件变化时重新规划。修复会创建新版本，旧版和失败记录都能查看。可以点脚本、试跑记录或工作流名称打开详情。各阶段共享同一浏览器页面，请从工作流入口运行完整流程。
+
+每个练习批次有独立库存。首次探索普通批次后，后续批次会增加易碎品复核。可在网址末尾加 `?series=second`，换一个未用过的名称重现业务差异。到[批次记录](http://127.0.0.1:31879/history)核对新回执，每个批次的回执号应当不同。工作台不会联系真实快递公司。
+
+**范围与停止条件**
+
+- 自主执行会进行真实的页面点击、填写及提交。仅支持允许重复操作的本机测试站点，起始地址必须使用 `localhost` 或 `127.0.0.1`，站点需对起始地址的 HEAD 请求直接返回成功和 `X-Workflow-Studio-Sandbox: disposable`。请仅在可重复的隔离业务环境配置此响应头。跨站请求、新窗口、文件下载和密码输入受到限制。其他网站仍可用普通助手预览录制方案。
+- 需求、可见页面文本、控件信息、试跑结果和失败诊断会交给本机 Claude Code 使用的模型。上游由本机 Claude Code 配置决定，可能是远程服务。请避免在需求和测试页面中提供隐私、密钥或生产数据。工作台使用独立的 ACP 会话并禁用模型工具。网页交互由工作台逐步校验和执行。
+- 每次仅运行一个自主任务。最多 3 轮，每轮最多 45 步，总计最多 36 次模型请求和 15 分钟。关闭面板后任务继续；可点「停止自主执行」中断。已提交的操作不会自动撤销。服务重启不会自动重放任务。面板保留最近一次进展，生成的脚本、工作流和试跑可在相应列表中找到。
+
 ## 先选择编辑目标
 
 在工作流库打开目标工作流，或从概览点「AI 编排」新建。设计器中的「AI 助手」始终修改当前画布，其他工作流只作为参考。原有 `/copilot` 链接仍可使用，带 `workflowId` 的链接进入对应画布。
@@ -43,7 +61,7 @@
 
 ## 模型和运行条件
 
-Copilot 通过 DSH 内核的 `llm.stream` 调用模型，工作台自行管理上下文、预览与确认，无需读取 DSH 会话历史。可通过 `DSH_WORKFLOW_PROVIDER` 和 `DSH_WORKFLOW_MODEL` 指定服务和模型。未指定时优先使用已注册的宿主默认模型，再查找第一个可直接调用的模型。需要绑定会话的 `acp-*` 提供方不参与选择。
+普通助手优先使用 DSH 的 `llm.stream`，可通过 `DSH_WORKFLOW_PROVIDER` 和 `DSH_WORKFLOW_MODEL` 指定模型。未找到直连模型时，如果已启用 dsh-agent-bridge 且安装了 Claude Code，可通过该插件自带的 Claude ACP 入口请求文本。设置 `DSH_WORKFLOW_COPILOT=claude` 可让普通助手也固定使用这条路径。自主执行始终使用 Claude Code。请先在终端确认本机 Claude Code 已登录并可用。工作台不读取或向已有 DSH 会话写入聊天消息。
 
 运行 Agent 或 Skill 节点时，可按[工作区设置](USER_GUIDE.md#选择工作区和绑定会话)选择或自动复用父会话。
 
@@ -70,7 +88,8 @@ Copilot 通过 DSH 内核的 `llm.stream` 调用模型，工作台自行管理�
 | update_workflow | changes | 修改 name、description、category、tags、favorite 中的一个或多个字段。 |
 | add_node | node | 添加具有唯一 ID、类型、名称和坐标的节点。 |
 | delete_node | nodeId | 删除指定节点及与它相连的所有边。 |
-| connect_nodes | edge | 连接已有节点，保留 sourceHandle、targetHandle 和 condition。 |
+| connect_nodes | edge | 连接已有节点，普通节点只能接一个下游。分流使用条件或并行节点。 |
+| disconnect_nodes | edgeId | 断开指定连线。插入中间节点时先断开旧连线，再连接前后两段，并保留原分支条件。 |
 | configure_node | nodeId、config | 仅合并指定节点配置的第一层字段，嵌套值整体替换。 |
 | validate_workflow | 无 | 校验最终候选，返回执行计划和风险。 |
 | explain_workflow | explanation | 展示模型对最终候选的文字说明，附上服务端生成的执行计划。 |

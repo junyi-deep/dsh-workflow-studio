@@ -1,4 +1,7 @@
+export * from './downstream.js'
 import { z } from 'zod'
+import { bindingsSchema, dataFieldSchema } from './fields.js'
+export * from './fields.js'
 
 export const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
   z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]),
@@ -19,6 +22,7 @@ export const workflowNodeSchema = z.object({
   config: z.record(z.string(), z.unknown()).default({}),
   inputSchema: z.record(z.string(), z.unknown()).optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
+  bindings: bindingsSchema.optional(),
   timeoutMs: z.number().int().min(1).max(3_600_000).default(30_000),
   retry: retryPolicySchema.default({ maxAttempts: 1, delayMs: 0, backoff: 'fixed' }),
   onError: z.enum(['fail', 'continue', 'error-branch']).default('fail'),
@@ -45,6 +49,7 @@ export const workflowDefinitionSchema = z.object({
   nodes: z.array(workflowNodeSchema).max(1000),
   edges: z.array(workflowEdgeSchema).max(3000),
   settings: z.object({
+    variables: z.array(dataFieldSchema).max(100).optional(),
     workspaceId: z.string().trim().min(1).max(256).optional(),
     sessionId: z.string().trim().min(1).max(256).optional(),
     maxConcurrency: z.number().int().min(1).max(100).default(4),
@@ -223,3 +228,5 @@ export interface ApiErrorBody {
 export const createWorkflowInputSchema = z.object({ definition: workflowDefinitionSchema })
 export const updateWorkflowInputSchema = z.object({ definition: workflowDefinitionSchema, expectedVersion: z.number().int().positive().optional() })
 export const copilotInputSchema = z.object({ prompt: z.string().min(1).max(20_000), workflow: workflowDefinitionSchema.optional() })
+
+export * from './recording-input.js'

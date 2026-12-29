@@ -140,6 +140,12 @@ export interface CopilotDebugInput extends CopilotExplainInput {
 }
 
 export interface DshServices {
+  automation?: {
+    status(): MaybePromise<unknown>
+    start(input: { url: string; prompt: string; confirm: true }, services: StudioServices): MaybePromise<unknown>
+    cancel(id: string): MaybePromise<unknown>
+    close(): MaybePromise<void>
+  }
   workspaces?: import('./workspaces.js').WorkspaceProvider
   listModels(): MaybePromise<unknown>
   availability?(): MaybePromise<{ models: boolean; agents: boolean; skills: boolean; copilot: boolean }>
@@ -213,6 +219,20 @@ export interface LaunchInput {
 }
 
 export interface StudioServices {
+  managedSkills?: {
+    attach(services: StudioServices): void
+    list(scope?: string, signal?: AbortSignal): MaybePromise<unknown>
+    update(
+      input: {
+        scope?: string
+        action: 'install' | 'remove'
+        items: { kind: 'workflow' | 'browser'; id: string; version: number; alias?: string }[]
+        targets: ('claude' | 'dsh' | 'codex')[]
+      },
+      signal: AbortSignal,
+    ): MaybePromise<unknown>
+    close(): MaybePromise<void>
+  }
   workspaces?: import('./workspaces.js').WorkspaceBindings
   library?: import('./library.js').Library
   browserScripts?: Pick<
@@ -222,7 +242,7 @@ export interface StudioServices {
   capabilities(): MaybePromise<Capabilities>
   stats(timezone?: string): MaybePromise<DashboardStats>
   nodes(): MaybePromise<NodeDefinition[]>
-  testNode?(node: WorkflowNode, input: unknown, confirmRisk: boolean): MaybePromise<unknown>
+  testNode?(node: WorkflowNode, input: unknown, confirmRisk: boolean,variables?:WorkflowDefinition['settings']['variables']): MaybePromise<unknown>
   preflight?(definition: WorkflowDefinition): MaybePromise<WorkflowValidationResult>
   workflows: {
     outlines?(): MaybePromise<WorkflowOutline[]>

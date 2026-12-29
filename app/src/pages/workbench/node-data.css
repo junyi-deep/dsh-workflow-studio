@@ -1,0 +1,266 @@
+.flow-node-tabs.graph-tabs {
+  padding-inline: 8px;
+  gap: 0;
+}
+.flow-node-tabs.graph-tabs button {
+  padding-inline: 5px;
+  min-width: 0;
+  gap: 3px;
+}
+.flow-node-tabs.graph-tabs button[aria-pressed='true'] {
+  font-weight: 600;
+}
+.flow-data,
+.flow-data section,
+.flow-data-fields,
+.flow-data-row,
+.flow-run-env {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  font-size: 12px;
+  min-width: 0;
+}
+.flow-data {
+  gap: 18px;
+}
+.flow-data section + section {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.flow-data-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.flow-data-title [data-slot='button'] {
+  height: 27px;
+  padding-inline: 7px;
+  font-size: 12px;
+}
+.flow-data-default {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.flow-data-row {
+  border-left: 2px solid var(--border);
+  padding: 4px 0 4px 9px;
+  gap: 6px;
+}
+.flow-data-row:focus-within {
+  border-color: var(--graph-accent, var(--primary));
+}
+.flow-data-row :is(input:not([type='checkbox']), .choice-trigger),
+.flow-run-env input {
+  min-width: 0;
+  height: 30px;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.flow-data-head {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.91fr) 28px;
+  align-items: center;
+}
+.flow-data-options {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  min-height: 20px;
+}
+.flow-data-options .choice-trigger {
+  max-width: calc(100% - 62px);
+  width: auto;
+  height: 26px;
+  border: 0;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  background: transparent;
+  font-size: 11px;
+}
+.flow-data-options label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.flow-data-options input {
+  accent-color: var(--graph-accent, var(--primary));
+}
+.flow-data-nested {
+  padding: 6px 0 4px 2px;
+}
+.flow-data-row > [data-slot='button'] {
+  justify-self: start;
+  font-size: 11px;
+  height: 25px;
+  padding: 0 6px;
+}
+.flow-ref {
+  display: grid;
+  position: relative;
+  min-width: 0;
+}
+.flow-ref [data-slot='button'] {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  color: var(--graph-accent, var(--primary));
+  height: 28px;
+  width: 28px;
+}
+.flow-ref :is([data-slot='input'], textarea.graph-json) {
+  padding-right: 30px !important;
+}
+.flow-ref.multiline textarea {
+  min-height: 88px;
+  line-height: 1.58;
+}
+.flow-ref-picker,
+.flow-env-dialog {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 89dvh;
+  max-width: calc(100vw - 26px);
+  min-width: 0;
+  overflow: auto;
+}
+.flow-ref-picker[data-slot='dialog-content'] {
+  width: min(456px, calc(100vw - 26px));
+}
+.flow-env-dialog[data-slot='dialog-content'] {
+  width: min(650px, calc(100vw - 26px));
+}
+.flow-ref-list {
+  max-height: 43dvh;
+  min-height: 80px;
+  overflow: auto;
+}
+.flow-ref-group {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  padding: 10px 6px 4px;
+  overflow-wrap: anywhere;
+}
+.flow-ref-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+}
+.flow-ref-option:is(:hover, :focus-within) {
+  background: var(--accent);
+}
+.flow-ref-option button:first-child {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+.flow-ref-option code {
+  overflow-wrap: anywhere;
+}
+.flow-ref-option span {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.flow-env-content {
+  max-height: 50dvh;
+  overflow: auto;
+  padding: 3px 5px;
+}
+.flow-env-content .flow-data-fields {
+  margin-bottom: 10px;
+}
+.flow-env-content .variable {
+  align-items: center;
+  border-left: 0;
+  padding: 0;
+}
+.flow-env-content .flow-data-head {
+  display: contents;
+}
+.flow-env-content .flow-data-head button:last-child {
+  grid-column: 5;
+  grid-row: 1;
+  width: 28px;
+}
+.flow-env-content .variable > [data-slot='input'] {
+  grid-column: 3;
+  grid-row: 1;
+}
+.flow-env-content .flow-data-head input {
+  width: 100%;
+  min-width: 0;
+}
+.flow-env-content .variable {
+  grid-template-columns: minmax(0, 1fr) 110px minmax(0, 1.3fr) auto 28px;
+}
+.flow-env-content .graph-error {
+  grid-column: 1 / -1;
+}
+.flow-run-env label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr);
+  align-items: center;
+  gap: 8px;
+}
+.flow-run-env label span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 740px) {
+  .flow-data-head {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.91fr) 44px;
+  }
+  .flow-ref :is([data-slot='input'], textarea.graph-json) {
+    padding-right: 46px !important;
+    min-height: 46px;
+  }
+  .flow-ref [data-slot='button'] {
+    width: 44px;
+  }
+  .flow-env-content .variable {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 9px;
+  }
+  .flow-env-content .flow-data-head button:last-child {
+    grid-column: 3;
+  }
+  .flow-env-content .variable > [data-slot='input'] {
+    grid-column: 1/3;
+    grid-row: 2;
+  }
+  .flow-env-content .flow-data-options {
+    grid-column: 1/-1;
+  }
+}
+
+.flow-env-caption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px minmax(0, 1.3fr);
+  padding: 0 79px 7px 0;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.flow-env-caption span {
+  padding-left: 6px;
+}
+@media (max-width: 740px) {
+  .flow-env-caption {
+    display: none;
+  }
+}

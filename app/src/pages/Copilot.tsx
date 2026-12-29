@@ -2,6 +2,7 @@ import { CopilotMentions, type Mention } from './workbench/CopilotMentions'
 import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router'
 import { ArrowUp, BookOpen, Check, Sparkles, Square, TextSearch, X } from 'lucide-react'
+import { HelpTip } from '@/components/context-help'
 import { toast } from 'sonner'
 import { api, post, jsonBody, ApiError } from '@/lib/api'
 import { useApiData } from '@/hooks/use-api'
@@ -10,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { WorkflowDiff } from '@/components/diff'
 import { arrangeProposal } from './workbench/graph'
 import { ProposalCanvas } from './workbench/ProposalCanvas'
+import { AutomationMode } from './AutomationMode'
 
 type Trial = { status: 'success' | 'failed' | 'skipped'; message: string; output?: string }
 type Proposal = {
@@ -215,14 +217,16 @@ export function CopilotPanel({ definition, canvas, focusedId, workflowId, versio
       setBusy('')
     }
   }
-  return (
-    <section className="assistant-panel embedded" aria-label="AI Copilot">
+  const standard = (
+    <>
       <div className="assistant-thread" aria-live="polite">
         {!turns.length && !pending && (
           <div className="assistant-start">
             <Sparkles size={26} />
-            <h2>{definition ? '一起改进工作流' : '描述你想自动完成的任务'}</h2>
-            <p>用 @ 引用工作流或节点。修改前可以先预览差异。</p>
+            <h2>
+              {definition ? '一起改进工作流' : '描述你想自动完成的任务'}{' '}
+              <HelpTip label="工作流助手说明" text="用 @ 引用工作流或节点。修改前可以先预览差异。" />
+            </h2>
             {(definition
               ? ['检查是否遗漏了失败分支', '为写入操作增加人工审批']
               : ['筛选 CSV 中金额大于 500 的订单', '每个工作日早上 9 点读取数据并生成摘要']
@@ -384,6 +388,11 @@ export function CopilotPanel({ definition, canvas, focusedId, workflowId, versio
           )}
         </div>
       </div>
+    </>
+  )
+  return (
+    <section className="assistant-panel embedded" aria-label="AI Copilot">
+      <AutomationMode busy={!!busy}>{standard}</AutomationMode>
     </section>
   )
 }

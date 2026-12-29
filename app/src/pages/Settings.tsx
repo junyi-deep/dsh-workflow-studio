@@ -1,4 +1,6 @@
+import { HelpTip } from '@/components/context-help'
 import { DefaultWorkspace } from '@/components/workflow-workspace'
+import { ManagedSkillsButton } from '@/components/managed-skills'
 import { ChoiceSelect } from '@/components/choice-select'
 import { useState } from 'react'
 import { useOutletContext } from 'react-router'
@@ -77,9 +79,9 @@ export default function Settings() {
   return (
     <div className="studio-page max-w-[1040px]">
       <div className="page-heading">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h1>设置</h1>
-          <p>调整工作区偏好，检查运行环境和服务连接。</p>
+          <HelpTip label="设置说明" text="调整工作区偏好，检查运行环境和服务连接。" />
         </div>
         <Button variant="outline" onClick={() => void refresh()}>
           <RefreshCw className={loading ? 'animate-spin' : ''} />
@@ -88,7 +90,10 @@ export default function Settings() {
       </div>
       <section className="panel">
         <div className="section-title">
-          <h2>显示偏好</h2>
+          <div className="flex items-center gap-1">
+            <h2>显示偏好</h2>
+            <HelpTip label="时区说明" text="时区用于概览统计与执行时间显示。计划按各自配置的时区触发。" />
+          </div>
         </div>
         <div className="form-grid px-5 pb-5">
           <label className="field">
@@ -125,9 +130,20 @@ export default function Settings() {
             </ChoiceSelect>
           </label>
         </div>
-        <p className="muted px-5 pb-5">时区用于概览统计与执行时间显示。计划按各自配置的时区触发。</p>
       </section>
       <DefaultWorkspace />
+      <section className="panel">
+        <div className="section-title">
+          <div className="flex items-center gap-1">
+            <h2>本机 Skill</h2>
+            <HelpTip
+              label="本机 Skill 说明"
+              text="在 DSH、Claude Code 或 Codex 中调用已保存的工作流和浏览器脚本。工作流归入 dws-workflow，脚本归入 dws-browser。"
+            />
+          </div>
+          <ManagedSkillsButton mode="settings" />
+        </div>
+      </section>
       {error && <ErrorState message={error.message} retry={() => void refresh()} />}
       {!data && loading ? (
         <PageLoading />

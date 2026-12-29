@@ -1,3 +1,4 @@
+import type {DataField} from '@dsh-workflow/shared'
 export type ExecutionState =
   'CREATED' | 'QUEUED' | 'RUNNING' | 'PAUSED' | 'WAITING' | 'SUCCESS' | 'FAILED' | 'CANCELLED'
 export type NodeRunState =
@@ -12,6 +13,7 @@ export interface WorkflowNode {
   config: Record<string, unknown>
   inputSchema?: Record<string, unknown>
   outputSchema?: Record<string, unknown>
+  bindings?:{inputs?:DataField[];outputs?:DataField[]}
   timeoutMs: number
   retry: { maxAttempts: number; delayMs: number; backoff: 'fixed' | 'exponential' }
   onError: 'fail' | 'continue' | 'error-branch'
@@ -38,6 +40,7 @@ export interface WorkflowDefinition {
   nodes: WorkflowNode[]
   edges: WorkflowEdge[]
   settings: {
+    variables?:DataField[]
     workspaceId?: string
     sessionId?: string
     maxConcurrency: number

@@ -55,9 +55,11 @@ export function Tips() {
     bubble.setAttribute('role', 'tooltip')
     let active: HTMLElement | null = null
     let timer = 0
+    let frame = 0
     let touch = 0
     function clear() {
       clearTimeout(timer)
+      cancelAnimationFrame(frame)
       if (active) {
         const previous = active
           .getAttribute('aria-describedby')
@@ -69,6 +71,15 @@ export function Tips() {
       }
       active = null
       bubble.remove()
+    }
+    function position(rect: DOMRect) {
+      if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) return clear()
+      const { width, height } = bubble.getBoundingClientRect()
+      const left = Math.max(6, Math.min(innerWidth - width - 6, rect.left + (rect.width - width) / 2))
+      const top =
+        rect.top >= height + 12 ? rect.top - height - 7 : Math.min(innerHeight - height - 6, rect.bottom + 7)
+      bubble.style.left = left + 'px'
+      bubble.style.top = Math.max(top, 6) + 'px'
     }
     function show(el: HTMLElement | null, immediate = false) {
       if (!el || Date.now() < touch) {
@@ -91,12 +102,7 @@ export function Tips() {
             'aria-describedby',
             [el.getAttribute('aria-describedby'), bubble.id].filter(Boolean).join(' '),
           )
-          const { width, height } = bubble.getBoundingClientRect()
-          const left = Math.max(6, Math.min(innerWidth - width - 6, rect.left + (rect.width - width) / 2))
-          const top =
-            rect.top >= height + 12 ? rect.top - height - 7 : Math.min(innerHeight - height - 6, rect.bottom + 7)
-          bubble.style.left = left + 'px'
-          bubble.style.top = Math.max(top, 6) + 'px'
+          position(rect)
         },
         immediate ? 30 : 180,
       )
@@ -105,11 +111,18 @@ export function Tips() {
       if (e.pointerType !== 'touch') show(control(e.target))
     }
     function out(e: PointerEvent) {
-      if (active && !active.contains(e.relatedTarget as Node | null)) clear()
+      if (active && active.contains(e.target as Node) && !active.contains(e.relatedTarget as Node | null)) clear()
     }
     function down(e: PointerEvent) {
       if (e.pointerType === 'touch') touch = Date.now() + 1000
       clear()
+    }
+    // Unlike action tips, the explanation is itself the touch target.
+    function click(e: MouseEvent) {
+      const el = control(e.target)
+      if (!el?.hasAttribute('data-context-help')) return
+      touch = 0
+      show(el, true)
     }
     function focus(e: FocusEvent) {
       show(control(e.target), true)
@@ -123,17 +136,22 @@ export function Tips() {
     document.addEventListener('pointerover', over, opts)
     document.addEventListener('pointerout', out, opts)
     document.addEventListener('pointerdown', down, opts)
+    document.addEventListener('click', click, opts)
     document.addEventListener('focusin', focus, opts)
     document.addEventListener('focusout', clear, opts)
     document.addEventListener('keydown', key, opts)
     window.addEventListener('resize', clear, opts)
-    // Keyboard focus can scroll an off-screen control into view before
-    // its first tooltip paint. Measure after that scroll instead of cancelling.
+    // A dialog can finish scrolling a focused button into view after the
+    // tooltip is already painted. Follow focus instead of losing the hint.
     document.addEventListener(
       'scroll',
       () => {
-        if (active === document.activeElement && !bubble.isConnected) return
-        clear()
+        if (!active || active !== document.activeElement) return clear()
+        if (!bubble.isConnected) return
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => {
+          if (active && bubble.isConnected) position(active.getBoundingClientRect())
+        })
       },
       opts,
     )

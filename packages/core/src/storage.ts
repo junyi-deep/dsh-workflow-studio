@@ -681,6 +681,7 @@ export class Storage {
       envelope.inputs,
     )
     this.updateNodeRun(clone.id, {
+      input: envelope,
       state: source.state,
       output: source.output,
       error: source.error,

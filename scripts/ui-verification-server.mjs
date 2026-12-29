@@ -7,7 +7,7 @@ import { startStandalone } from '../packages/server/dist/standalone.js'
 import { createPlaywrightBrowserServices } from '../dsh/browser.js'
 
 // Verification must never mutate an already running Studio by default.
-export async function verifyUi(test, { origin, browser = false, authToken, dsh } = {}) {
+export async function verifyUi(test, { origin, browser = false, authToken, dsh, managedSkills, database = ':memory:' } = {}) {
   if (origin) return test({ origin })
   const temp = await mkdtemp(join(tmpdir(), 'dsh-workbench-'))
   const browserDataDirectory = join(temp, 'browser')
@@ -17,7 +17,7 @@ export async function verifyUi(test, { origin, browser = false, authToken, dsh }
       dataDirectory: browserDataDirectory, headless: true, recorderHeadless: true,
     })
     service = await startStandalone({
-      authToken, dsh, port: 0, database: ':memory:', masterKey: crypto.randomUUID(), browserDataDirectory,
+      authToken, dsh, managedSkills, port: 0, database, masterKey: crypto.randomUUID(), browserDataDirectory,
       adapters: { browser: sidecar?.adapter }, browser: sidecar?.services,
     })
     const target = 'http://127.0.0.1:' + service.app.server.address().port

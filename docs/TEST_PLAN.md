@@ -8,6 +8,20 @@
 - 每个测试记录输入、工作流版本、运行 ID、节点状态、日志和实际结果。
 - 失败恢复与重启恢复测试需要第二次启动新的 Runtime 进程。
 
+## 节点联测
+
+先运行 `npm run build`。以下验证独立于用户的工作流库和生产账号。
+
+| 入口 | 节点 | 核查内容 |
+| --- | --- | --- |
+| `node scripts/verify-node-matrix.mjs` | 通用节点 28 种 | 双仓调拨、CSV、库存循环、并行汇合、异常恢复、实际 HTTP、文件、SQLite、审批、知识库和子流程。生成的可导入示例位于 `.verification/020/matrix/`。 |
+| `node scripts/verify-browser-node-matrix.mjs` | 浏览器 19 种 | 本机 Chromium 双页面、表单、文件、凭据、截图、会话隔离和禁止操作。页面脚本只在隔离测试中显式开启。 |
+| `node scripts/verify-trigger-matrix.mjs` | 其他触发器 5 种 | 实际 POST、重复请求、事件、文件写入、间隔与 Cron，等待跨分钟触发。 |
+| `node scripts/verify-fields-live.mjs` | 脚本 3 种，模型及 AI 判断 2 种 | 可选。需要 Docker、已登录的 Claude Code 和 dsh-agent-bridge。发送合成订单并消耗真实模型额度。 |
+| DSH 实机验收 | Agent、Skill 共 2 种 | 从手动触发串联装箱计算、调用当前会话可见技能、核对技能独有的随机校验码。需可用的宿主父会话和模型。 |
+
+`npm run test:matrix` 执行前三项及本地仓库演练服务的测试。真实模型调用不在公开 CI 中运行。浏览器交互回归使用 `npm run test:ui`，涵盖画布接线、运行面板、重试、审批、凭据、录制、计划、主题和窄屏交互。
+
 ## 端到端测试
 
 | ID | 场景 | 操作 | 通过条件 |
@@ -81,11 +95,28 @@
 | Skill 压缩包、敏感信息处理、凭据重绑定和导入失败分支 | `npm run test -w @dsh-workflow/server -- skill-export` |
 | Skill 三个导出入口、下载、取消和窄屏交互 | `node scripts/verify-skill-ui.mjs` |
 | Skill 跨实例导出、导入和真实浏览器运行 | `npm run test:skill` |
-| 五个示例，包括外网请求 | `npm run test:examples` |
+| 本地安装、冲突、升级、重启、撤销和访问控制 | `node --test tests/managed-skills.test.mjs` |
+| 管理入口、键盘提示、跨类型批量操作、子流程版本和移动布局 | `node scripts/verify-managed-ui.mjs` |
+| 隔离安装与发现、执行和分组卸载，需本机 Claude Code、Codex CLI 和 Playwright Chromium | `node scripts/verify-managed-clients.mjs`。通过 `DWS_DSH_NODE_MODULES` 指定含 DSH 依赖的目录可核对宿主扫描结果，缺失时仅核对 DSH 文件。此项不向模型发送消息。 |
+| 六个示例，包括外网请求 | `npm run test:examples` |
 | 三种语言的 Docker 隔离 | `npm run test:sandbox` |
 | 仓库地址到真实侧栏 | `node scripts/verify-distribution.mjs` |
-| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.1.9.tgz"` |
+| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.2.0.tgz"` |
 | 侧栏和面板注册、Windows 模拟标题栏与还原 | `npm run test:slots` |
 | 宿主资源与离线模型 | `npm run test:host` |
+| 真实 Claude Code 出库验证 | `node scripts/verify-autonomous-live.mjs --inspect` |
+
+### 本机 Claude Code 自主执行
+
+通过真实 dsh-agent-bridge 在 DSH Web 中运行，使用已登录的独立测试配置。经纬仓配服务监听本机 31879 端口，DSH Web 监听本机 31878 端口。可用 `DSH_TEST_STORAGE_STATE` 指向私有的 Playwright 登录状态文件。请勿提交或分享此文件。
+
+先按 [Copilot 指南](COPILOT.md#用一句话完成浏览器任务)手动完成一个有易碎品复核差异的批次，或显式使用 `--start` 发送新任务。后者会调用实际模型并消耗模型额度。脚本会打开独立测试页，验证初次失败的原因、修复版本、节点结果、脚本引用及仓库回执的库存和备注。用 `--inspect` 只核对上一次任务。加 `--repeat` 会运行保存的工作流，并校验新批次的回执号及模型请求次数。退出检查后，宿主、仓库服务及业务数据均保留。
 
 真实宿主脚本需要已安装的 DSH CLI、Git 和 pnpm。设 `DSH_TEST_CLI` 为 CLI 可执行文件的绝对路径。模型脚本还需 `DSH_TEST_LLM_MODULE` 指向该宿主安装中 `@deepseek-ai/dsh-llm/lib/index.js` 的绝对路径。脚本在独立配置内加载测试提供方，测试目录随用例清理。离线输出只验证接入逻辑，商业模型质量应由接入方在获准使用的环境中独立评估。
+
+## 画布、变量与实机复核
+
+- 用 `node scripts/verify-node-data.mjs` 验证键盘提示、环境变量、嵌套输入、自由对象路径、写入与本次覆盖、非空检查以及 375px 宽度。用 `node scripts/verify-selection-ui.mjs` 验证两种画布的选区、快捷键、连线重映射和换行。
+- 用 `node scripts/verify-visual-polish.mjs` 验证目录目标、不可用节点引导、孤立节点以及窄屏。用 `node scripts/verify-recording-parameters.mjs` 验证登录、跨脚本提取、敏感字段及可分享脚本。
+- `node scripts/verify-model-picker.mjs` 读取本机桥接插件目录，检查模型选择与重载。可设置 `DSH_BRIDGE_ROOT` 指定插件目录。
+- `node scripts/verify-fields-live.mjs` 只按需运行，会使用真实模型额度。需要本地 Docker、node:24-alpine 和 python:3.13-alpine 两个镜像、dsh-agent-bridge 及可用的 Claude Code。验证随机订单号、JavaScript 汇总、Python 计价、TypeScript 运费与模型 JSON 回执。预期数量 9、金额 117、复核通过。生成的工作流保留在 `.verification/fields/live-*.json`。
