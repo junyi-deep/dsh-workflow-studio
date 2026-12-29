@@ -19,7 +19,9 @@ jobs:
       - run: npm run verify
         env:
           DSH_TEST_LIVE_BROWSER: "1"
-      - run: npm run test:examples
+      # npm run verify executes all examples with deterministic DNS and HTTP responses.
+      # Keep npm run test:examples available as a live public-network smoke test.
+      - run: node scripts/validate-examples.mjs
       - run: npm run test:pipeline
       - run: npm run test:skill
       - run: docker pull node:24-alpine && docker pull python:3.13-alpine
