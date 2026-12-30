@@ -153,8 +153,9 @@ export class WorkflowEngine {
     return this.waitForRun(this.startRun(workflowId, input, options).id)
   }
 
-  startRun(workflowId: string, input: unknown = null, options: RunOptions = {}): WorkflowRun {
+  startRun(workflowId: string, input: unknown = null, options: RunOptions = {}, beforeSchedule?: (id: string) => void): WorkflowRun {
     const run = this.storage.createRun(workflowId, input, options)
+    if (run.state === 'QUEUED') beforeSchedule?.(run.id)
     if (run.state === 'QUEUED') this.schedule(run)
     return run
   }

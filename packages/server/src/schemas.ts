@@ -236,6 +236,7 @@ export const browserGenerateSchema = z
   .refine((value) => Boolean(value.sessionId || value.recording), '请选择录制会话或提供录制内容。')
 export const browserReplaySchema = z
   .object({
+    desktopTicket: z.string().uuid().optional(),
     sessionId: z.string().min(1).max(200).optional(),
     steps: z.unknown().optional(),
     input: z.unknown().optional(),

@@ -12,7 +12,7 @@ const {name,version}=JSON.parse(await readFile(resolve(root,'package.json'),'utf
 const tarball = resolve(root, 'artifacts', name+'-'+version+'.tgz')
 const installed = resolve(installDir, 'node_modules/dsh-workflow-studio')
 
-const install = spawnSync('npm', ['install', '--prefix', installDir, '--workspaces=false', tarball, '--no-audit', '--no-fund','--registry=https://registry.npmjs.org'], {
+const install = spawnSync(process.execPath, [process.env.npm_execpath, 'install', '--prefix', installDir, '--workspaces=false', tarball, '--no-audit', '--no-fund','--registry=https://registry.npmjs.org'], {
   cwd: installDir,
   encoding: 'utf8',
   timeout: 120_000,
@@ -91,7 +91,9 @@ assert.equal(main.options.key, registration.options.id)
 assert.equal(typeof main.component, 'function')
 main.options.inject().close()
 assert.equal(panelId, null)
-assert.deepEqual([...registrations.keys()].sort(), ['main', 'sidebar.panellist'])
+assert.equal(main.options.children['workflow-studio.conversation'].scope, 'session')
+assert.equal(typeof registrations.get('workflow-studio.conversation').component, 'function')
+assert.deepEqual([...registrations.keys()].sort(), ['main', 'sidebar.panellist', 'workflow-studio.conversation'])
 
 const guide = await readFile(resolve(installed, 'docs/USER_GUIDE.md'), 'utf8')
 assert.match(guide, /从此失败节点续跑/)

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
 import { verifyUi } from './ui-verification-server.mjs'
 
+// Exercise the opt-out guide. Normal installations have code nodes enabled.
+process.env.DSH_WORKFLOW_SANDBOX = 'off'
 await verifyUi(async ({ origin, service }) => {
   const out = '.verification/visual-polish'
   await mkdir(out, { recursive: true })
@@ -56,11 +58,11 @@ await verifyUi(async ({ origin, service }) => {
     await page.getByPlaceholder('搜索节点', { exact: true }).fill('JavaScript')
     const js = button('如何启用JavaScript 脚本')
     await js.focus()
-    await expect(tip).toContainText('Docker')
+    await expect(tip).toContainText('已关闭代码执行')
     await expect(tip).not.toContainText('Adapter')
     await js.press('Enter')
     const guide = page.getByRole('dialog', { name: '启用JavaScript 脚本' })
-    await expect(guide).toContainText('node:24-alpine')
+    await expect(guide).toContainText('WebAssembly')
     await page.mouse.move(2, 2)
     await shot('enable')
     await button('PowerShell', guide).click()
@@ -125,7 +127,7 @@ await verifyUi(async ({ origin, service }) => {
     await page.getByPlaceholder('搜索节点', { exact: true }).fill('Python')
     await button('如何启用Python 脚本').click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog).toContainText('python:3.13-alpine')
+    await expect(dialog).toContainText('WebAssembly')
     await shot('mobile')
     assert.ok(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth))
     await page.goto(origin + '/credentials')

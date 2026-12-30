@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { launchChromium } from './chromium.js'
 import { setTimeout as delay } from 'node:timers/promises'
 
 function problem(code, message) {
@@ -338,7 +339,7 @@ export async function openExploration({ url, signal, headless = true }) {
   const start = await assertSandbox(url, signal)
   signal?.throwIfAborted()
   const { chromium } = await import('playwright')
-  const browser = await chromium.launch({ headless, timeout: 15000 })
+  const browser = await launchChromium(chromium, { headless, timeout: 15000 })
   const startedAt = new Date().toISOString()
   const steps = []
   let closed,

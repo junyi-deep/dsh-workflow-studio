@@ -1,7 +1,9 @@
+import { recorderInitScript, SENSITIVE_FIELD, visibleUrl } from './recorder-script.js'
 import { randomUUID } from 'node:crypto'
+import { launchChromium } from './chromium.js'
 import { assertSandbox, guardContext, failureContext } from './exploration.js'
 import { once } from 'node:events'
-import { lstat, mkdir, realpath } from 'node:fs/promises'
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { get as getHttp } from 'node:http'
 import { get as getHttps } from 'node:https'
 import { basename, dirname, resolve, sep } from 'node:path'
@@ -36,9 +38,6 @@ const OPERATIONS = new Set([
 ])
 const LOCATOR_KINDS = new Set(['getByRole', 'getByText', 'getByLabel', 'locator', 'getByPlaceholder'])
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-const SENSITIVE_FIELD =
-  /(pass(word)?|secret|token|api[-_\s]?key|authorization|cookie|credential|private[-_\s]?key|one[-_\s]?time[-_\s]?code|密码|口令|密钥|验证码|令牌)/i
-
 export class BrowserSidecarError extends Error {
   constructor(message, code = 'BROWSER_ERROR', details) {
     super(message)
@@ -90,21 +89,6 @@ function httpUrl(value) {
     throw new BrowserSidecarError('Credentials in browser URLs are not allowed', 'BROWSER_URL_BLOCKED')
   }
   return parsed.href
-}
-
-function visibleUrl(value) {
-  if (!value) return value
-  try {
-    const url = new URL(value)
-    url.username = ''
-    url.password = ''
-    for (const name of [...url.searchParams.keys()])
-      if (SENSITIVE_FIELD.test(name)) url.searchParams.set(name, REDACTED)
-    if (SENSITIVE_FIELD.test(url.hash)) url.hash = ''
-    return url.href
-  } catch {
-    return undefined
-  }
 }
 
 // Restrict discovery and the actual debugger connection to the same local port.
@@ -382,168 +366,6 @@ async function confinedPath(baseDirectory, requested, forWrite) {
   return candidate
 }
 
-function recorderInitScript({ bindingName, sensitivePattern }) {
-  const privateField = new RegExp(sensitivePattern, 'i')
-  if (window !== window.top || window[bindingName + '_stop']) return
-  if (location.href !== 'about:blank' && !/^https?:$/.test(location.protocol)) return
-  const controller = new AbortController()
-  const listen = { capture: true, signal: controller.signal }
-  const send = (payload) => {
-    try {
-      const binding = window[bindingName]
-      if (typeof binding === 'function') return Promise.resolve(binding(payload)).catch(() => {})
-    } catch {
-      /* Page scripts must not break when recording is unavailable. */
-    }
-  }
-  const sensitive = (element) => {
-    const text = [
-      element.type,
-      element.name,
-      element.id,
-      element.autocomplete,
-      element.getAttribute('aria-label'),
-      element.getAttribute('placeholder'),
-      ...(element.getAttribute('aria-labelledby') ?? '')
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((id) => element.ownerDocument.getElementById(id)?.textContent),
-      ...Array.from(element.labels ?? [], (label) => label.textContent),
-    ].join(' ')
-    return element.type === 'password' || privateField.test(text)
-  }
-  const cssPath = (element) => {
-    const parts = []
-    let current = element
-    while (current && current.nodeType === 1 && parts.length < 6) {
-      const tag = current.tagName.toLowerCase()
-      if (current.id) {
-        parts.unshift(`#${CSS.escape(current.id)}`)
-        break
-      }
-      const siblings = Array.from(current.parentElement?.children ?? []).filter(
-        (item) => item.tagName === current.tagName,
-      )
-      parts.unshift(siblings.length > 1 ? `${tag}:nth-of-type(${siblings.indexOf(current) + 1})` : tag)
-      current = current.parentElement
-    }
-    return parts.join(' > ')
-  }
-  const locator = (element, operation) => {
-    const labels = Array.from(element.labels ?? [])
-      .map((label) => {
-        // The accessible label of a wrapped control excludes its options.
-        const copy = label.cloneNode(true)
-        for (const field of copy.querySelectorAll('select, textarea, input, [aria-hidden="true"]')) field.remove()
-        return copy.textContent?.trim().replace(/\s+/g, ' ')
-      })
-      .filter(Boolean)
-    if (labels[0]) return { kind: 'getByLabel', value: labels[0], options: { exact: true } }
-    if (element.getAttribute('placeholder'))
-      return { kind: 'getByPlaceholder', value: element.getAttribute('placeholder'), options: { exact: true } }
-    const explicitRole = element.getAttribute('role')
-    const implicitRole = element.tagName === 'BUTTON' ? 'button' : element.tagName === 'A' ? 'link' : undefined
-    const role = explicitRole || implicitRole
-    const text = element.innerText?.trim().replace(/\s+/g, ' ').slice(0, 500)
-    if (role && text) return { kind: 'getByRole', value: role, options: { name: text, exact: true } }
-    if (element.id) return { kind: 'locator', value: `#${CSS.escape(element.id)}` }
-    if (text && ['click', 'double-click'].includes(operation))
-      return { kind: 'getByText', value: text, options: { exact: true } }
-    return { kind: 'locator', value: cssPath(element) }
-  }
-  const emit = (event, operation) => {
-    if (!event.isTrusted || !(event.target instanceof Element)) return
-    let element = event.target
-    if (operation === 'click' || operation === 'double-click') {
-      element = element.closest('button, a, [role="button"], select') ?? element
-      // A native form control can fire both click (including one from its
-      // label) and change. Record only the resulting value for stable replay.
-      const field = element.closest('label')?.control ?? element
-      if (
-        field instanceof HTMLSelectElement ||
-        (field instanceof HTMLInputElement && ['checkbox', 'radio'].includes(field.type))
-      )
-        return
-    }
-    const isSensitive = operation === 'fill' && sensitive(element)
-    let value
-    if (element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type))
-      value = element.checked
-    else if (element instanceof HTMLSelectElement && element.multiple)
-      value = Array.from(element.selectedOptions).map((option) => option.value)
-    else if (operation === 'fill' && 'value' in element)
-      value = isSensitive ? '[REDACTED]' : String(element.value).slice(0, 10000)
-    else if (operation === 'select') value = String(element.value)
-    return send({
-      kind: 'interaction',
-      operation,
-      locator: locator(element, operation),
-      value,
-      sensitive: isSensitive,
-      url: location.href,
-    })
-  }
-  const pending = new Map()
-  document.addEventListener(
-    'click',
-    (event) => {
-      if (event.button === 0 && event.detail < 2) emit(event, 'click')
-    },
-    listen,
-  )
-  document.addEventListener('dblclick', (event) => emit(event, 'double-click'), listen)
-  const flush = (event) => {
-    if (!event.isTrusted || !(event.target instanceof Element)) return
-    clearTimeout(pending.get(event.target)?.timer)
-    pending.delete(event.target)
-    const operation =
-      event.target instanceof HTMLSelectElement
-        ? 'select'
-        : event.target instanceof HTMLInputElement && ['checkbox', 'radio'].includes(event.target.type)
-          ? 'check'
-          : 'fill'
-    return emit(event, operation)
-  }
-  document.addEventListener(
-    'input',
-    (event) => {
-      if (!event.isTrusted || !(event.target instanceof Element)) return
-      clearTimeout(pending.get(event.target)?.timer)
-      pending.set(event.target, { event, timer: setTimeout(() => flush(event), 250) })
-    },
-    listen,
-  )
-  document.addEventListener('change', flush, listen)
-  let lastUrl = ''
-  const navigation = () => {
-    if (location.href === lastUrl || !/^https?:$/.test(location.protocol)) return
-    lastUrl = location.href
-    send({ kind: 'navigation', operation: 'navigate', url: location.href })
-  }
-  navigation()
-  addEventListener('popstate', navigation, listen)
-  addEventListener('hashchange', navigation, listen)
-  const undo = []
-  for (const method of ['pushState', 'replaceState']) {
-    const original = history[method]
-    const wrapped = function (...args) {
-      const result = original.apply(this, args)
-      if (!controller.signal.aborted) navigation()
-      return result
-    }
-    history[method] = wrapped
-    undo.push(() => {
-      if (history[method] === wrapped) history[method] = original
-    })
-  }
-  window[bindingName + '_stop'] = async () => {
-    controller.abort()
-    for (const restore of undo) restore()
-    delete window[bindingName + '_stop']
-    await Promise.allSettled([...pending.values()].map(({ event }) => flush(event)))
-  }
-}
-
 /**
  * Independent Playwright sidecar. It does not register or emulate ctx.browserUse.
  *
@@ -575,6 +397,7 @@ export function createPlaywrightBrowserServices(options = {}) {
   }
 
   async function closeRun(runId) {
+    options.desktop?.closeRun(runId)
     const ids = Array.from(runSessions.get(runId)?.values() ?? [])
     runSessions.delete(runId)
     await Promise.allSettled(ids.map((id) => pendingSessions.get(id)))
@@ -764,7 +587,7 @@ export function createPlaywrightBrowserServices(options = {}) {
         context = browser.contexts()[0]
         if (!context) throw new BrowserSidecarError('No browser context available', 'CDP_UNAVAILABLE')
       } else {
-        const launch = driver.chromium.launch({
+        const launch = launchChromium(driver.chromium, {
           headless: recording ? (options.recorderHeadless ?? false) : (options.headless ?? true),
           ...objectOption(options.launchOptions, 'launchOptions'),
         })
@@ -773,6 +596,9 @@ export function createPlaywrightBrowserServices(options = {}) {
         } catch (error) {
           // A launch can finish after the caller is cancelled. Close that process too.
           void launch.then((late) => late.close()).catch(() => {})
+          if (error.code === 'BROWSER_NOT_INSTALLED') throw new BrowserSidecarError(error.message, error.code)
+          if (recording && !(error instanceof BrowserSidecarError))
+            throw new BrowserSidecarError('Browser launch failed', 'BROWSER_LAUNCH_FAILED')
           throw error
         }
         context = await controlled(
@@ -950,6 +776,37 @@ export function createPlaywrightBrowserServices(options = {}) {
     }
   }
 
+  async function performDesktop(request, timeoutMs) {
+    const { input, runId } = request
+    const { operation } = input
+    if (['evaluate', 'upload-file', 'download-file'].includes(operation))
+      throw new BrowserSidecarError(
+        '内置浏览器不支持页面脚本、上传或下载，请使用独立浏览器。',
+        'DESKTOP_UNSUPPORTED',
+      )
+    const command = { ...input, sessionId: checkedId(input.sessionId, 'default', 'sessionId') }
+    if (input.pageId !== undefined) checkedId(input.pageId, undefined, 'pageId')
+    if (operation === 'navigate' || (operation === 'open' && input.url !== undefined))
+      command.url = httpUrl(input.url ?? input.value)
+    if (input.locator && !LOCATOR_KINDS.has(input.locator.kind))
+      throw new BrowserSidecarError('无效的元素定位方式。', 'INVALID_BROWSER_COMMAND')
+    const result = await options.desktop.execute({ ...request, input: command }, timeoutMs)
+    const payload = { sessionId: result.sessionId, pageId: result.pageId, operation, url: visibleUrl(result.url) }
+    if (operation === 'screenshot') {
+      const data = Buffer.from(String(result.png ?? ''), 'base64')
+      if (!data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+        throw new BrowserSidecarError('内置浏览器未返回有效截图。')
+      const path = await confinedPath(dataDirectory, 'screenshots/' + randomUUID() + '.png', true)
+      await writeFile(path, data, { flag: 'wx' })
+      payload.path = path
+    } else
+      Object.assign(
+        payload,
+        pick(result, ['text', 'elements', 'checked', 'selected', 'state', 'milliseconds', 'x', 'y', 'status']),
+      )
+    return options.desktop.mask(runId, payload)
+  }
+
   async function perform(request) {
     const input = request?.input
     if (!plainObject(input) || !OPERATIONS.has(input.operation)) {
@@ -960,6 +817,7 @@ export function createPlaywrightBrowserServices(options = {}) {
     const timeoutMs = Math.min(timeoutFor(input, options), automatic ? 8500 : Infinity)
     const signal = request.signal
     throwIfAborted(signal)
+    if (options.desktop?.has(request.runId)) return performDesktop(request, timeoutMs)
     const sessionId = resolveRunSession(request.runId, checkedId(input.sessionId, 'default', 'sessionId'))
     if (input.pageId !== undefined) checkedId(input.pageId, undefined, 'pageId')
 
@@ -1456,8 +1314,10 @@ export function createPlaywrightBrowserServices(options = {}) {
     )
   }
 
-  async function replay({ sessionId, steps: source, input: replayInput } = {}) {
-    await getDriver()
+  async function replay({ sessionId, steps: source, input: replayInput, desktopTicket } = {}) {
+    if (desktopTicket && !options.desktop?.available(desktopTicket))
+      throw new BrowserSidecarError('请在桌面工作台重新连接内置浏览器。', 'DESKTOP_DISCONNECTED')
+    if (!desktopTicket) await getDriver()
     const existing = sessionId ? existingSession(checkedId(sessionId, undefined, 'sessionId')) : undefined
     const commands = replayCommands(source, existing)
     if (!commands.every((command) => plainObject(command) && OPERATIONS.has(command.operation))) {
@@ -1488,6 +1348,7 @@ export function createPlaywrightBrowserServices(options = {}) {
     })
     const replayId = randomUUID()
     const replaySessionId = `replay-${randomUUID()}`
+    if (desktopTicket) options.desktop.bind(desktopTicket, replayId)
     const results = []
     try {
       for (let index = 0; index < prepared.length; index += 1) {
@@ -1626,7 +1487,7 @@ export function createPlaywrightBrowserServices(options = {}) {
   }
 
   const adapter = { execute, closeRun, allowEvaluate: options.allowEvaluate === true }
-  const services = { status, start, stop, steps, generate, replay, observe }
+  const services = { status, start, stop, steps, generate, replay, observe, desktop: options.desktop }
   return {
     adapter,
     services,

@@ -145,7 +145,7 @@
   border-left: 1px solid var(--border);
 }
 .graph-properties.graph-assistant {
-  width: min(385px, 42cqw);
+  width: min(480px, 43cqw);
 }
 .panel-title {
   height: 46px;

@@ -48,8 +48,8 @@ mkdirSync(artifacts, { recursive: true })
 const staging = mkdtempSync(resolve(artifacts, '.pack-'))
 try {
   const command = spawnSync(
-    process.platform === 'win32' ? 'npm.cmd' : 'npm',
-    ['pack', '.', '--ignore-scripts', '--workspaces=false', '--pack-destination', staging, '--json'],
+    process.execPath,
+    [process.env.npm_execpath, 'pack', '.', '--ignore-scripts', '--workspaces=false', '--pack-destination', staging, '--json'],
     { cwd: root, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 },
   )
   if (command.status !== 0) throw Error(command.stderr || command.stdout || String(command.error))

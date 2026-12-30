@@ -153,9 +153,126 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function StudioPanel({ usePanelInfo, close }) {
+    function ChatViews({ renderSlot }) {
+      return renderSlot('conversation.session', { view: 'chat' })
+    }
+
+    function EmbeddedConversation({ renderFactorySlot, openWorkspace }) {
+      return renderFactorySlot(
+        'conversation.content',
+        {
+          variant: 'embedded',
+          phase: 'active',
+          hero: false,
+          onWorkspaceSelected: openWorkspace,
+        },
+        { slots: { views: ChatViews } },
+      )
+    }
+
+    // Only forward new, explicitly marked proposals for the active request.
+    // Conversation history and ordinary assistant messages stay in DSH.
+    function watchProposals(source, detail) {
+      if (!source?.subscribe || !source.getSnapshot) return
+      let last = -1
+      function read(initial) {
+        for (const entry of source.getSnapshot().entries) {
+          if (entry.type !== 'event') continue
+          const event = entry.event
+          if (event.seq <= last) continue
+          last = event.seq
+          if (initial || event.type !== 'assistant/message' || event.data.interrupted) continue
+          const requestId = detail.requestId()
+          if (!requestId) continue
+          const content = event.data.message?.content
+          if (!Array.isArray(content)) continue
+          const text = content
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n')
+          for (const match of text.matchAll(/^```(?:workflow-studio|json)\s*\n([\s\S]*?)^```/gim)) {
+            try {
+              const { requestId: id, actions, summary } = JSON.parse(match[1])
+              if (id === requestId && Array.isArray(actions)) detail.propose(id, { actions, summary })
+            } catch {
+              // A malformed code sample is not an edit.
+            }
+          }
+        }
+      }
+      read(true)
+      return source.subscribe(() => read(false))
+    }
+
+    function StudioPanel({ usePanelInfo, close, connectChat, SessionProvider, renderSlot }) {
       const active = usePanelInfo((state) => state.activePanelId === id)
       const [expanded, setExpanded] = useState(false)
+      const frame = useRef(null)
+      const [chat, setChat] = useState(null)
+      useEffect(() => {
+        const element = frame.current
+        if (!active || !element) return
+        let release
+        function attach(event) {
+          const { mount, signal, ready, fail } = event.detail
+          if (signal.aborted || !mount.isConnected || mount.ownerDocument !== document) return
+          event.preventDefault()
+          release?.()
+          const designer = event.type === 'workflow-designer-chat'
+          const owner = element.contentWindow
+          let reference
+          let unsubscribe
+          let disposed = false
+          const dispose = () => {
+            if (disposed) return
+            disposed = true
+            if (release === dispose) release = undefined
+            signal.removeEventListener('abort', dispose)
+            owner?.removeEventListener('pagehide', dispose)
+            unsubscribe?.()
+            setChat(null)
+            if (designer) mount.remove()
+            reference?.release()
+          }
+          release = dispose
+          signal.addEventListener('abort', dispose, { once: true })
+          // A full iframe navigation skips the editor's React cleanup. Its
+          // portal lives in the host document and would cover the next page.
+          owner?.addEventListener('pagehide', dispose, { once: true })
+          if (!SessionProvider || !renderSlot) {
+            fail()
+            return
+          }
+          if (designer && !event.detail.sessionId) return fail()
+          void connectChat(signal, designer ? event.detail.sessionId : undefined)
+            .then(async (handle) => {
+              if (!handle) return
+              if (disposed) {
+                handle.reference.release()
+                return
+              }
+              reference = handle.reference
+              await reference.ready
+              if (disposed) return
+              if (designer) unsubscribe = watchProposals(reference.binding.eventSource, event.detail)
+              setChat({ mount, reference })
+              ready(handle.quote)
+            })
+            .catch(() => {
+              if (!disposed) {
+                dispose()
+                fail()
+              }
+            })
+        }
+        element.addEventListener('workflow-recording-chat', attach)
+        element.addEventListener('workflow-designer-chat', attach)
+        return () => {
+          element.removeEventListener('workflow-recording-chat', attach)
+          element.removeEventListener('workflow-designer-chat', attach)
+          release?.()
+        }
+      }, [active, connectChat])
       if (!active) return null
       // The expanded panel covers the shell's macOS traffic-light gutter.
       const inset =
@@ -254,18 +371,60 @@ window.__ModuleLoader__.load({
             '关闭',
           ),
         ),
-        h('iframe', { title: 'DSH Workflow Studio', src: '/workflow-studio/', style: frameStyle }),
+        h('iframe', { ref: frame, title: 'DSH Workflow Studio', src: '/workflow-studio/', style: frameStyle }),
+        chat &&
+          createPortal(
+            h(
+              SessionProvider,
+              { session: chat.reference, empty: () => h('p', null, '正在打开 DSH 会话…') },
+              renderSlot('workflow-studio.conversation', {}),
+            ),
+            chat.mount,
+          ),
       )
     }
 
     return {
       inject: ['slots', 'layout'],
       apply(ctx) {
+        async function connectChat(signal, boundSessionId) {
+          const sessions = ctx.get?.('sessions', false) ?? ctx.sessions
+          const conversation = ctx.get?.('conversation', false) ?? ctx.conversation
+          if (!sessions?.create || !sessions.retain || !conversation?.input)
+            throw new Error('DSH session unavailable')
+          const sessionId = boundSessionId ?? (await sessions.create())
+          if (signal.aborted) return
+          const reference = sessions.retain(sessionId, {
+            source: 'workflowStudio',
+            facets: { conversation: true },
+            signal,
+          })
+          return {
+            reference,
+            quote: (text, summary) => conversation.input.for(reference.binding.ctx).insertQuote(text, summary),
+          }
+        }
         ctx.slots.inject('main', () =>
           ctx.slots.register(
-            { name: 'main', key: id, inject: () => ({ close: () => ctx.layout.selectPanel(null) }) },
+            {
+              name: 'main',
+              key: id,
+              inject: () => ({ close: () => ctx.layout.selectPanel(null), connectChat }),
+              children: {
+                'workflow-studio.conversation': {
+                  kind: 'single',
+                  scope: 'session',
+                  inject: {
+                    openWorkspace: (workspaceId, adopt) => ctx.uiWorkspace.openWorkspace(workspaceId, adopt),
+                  },
+                },
+              },
+            },
             StudioPanel,
           ),
+        )
+        ctx.slots.inject('workflow-studio.conversation', () =>
+          ctx.slots.register({ name: 'workflow-studio.conversation' }, EmbeddedConversation),
         )
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register({ name: 'sidebar.panellist', id, order: 14, label: () => label }, StudioIcon),

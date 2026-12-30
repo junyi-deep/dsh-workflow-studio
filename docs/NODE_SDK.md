@@ -73,6 +73,6 @@ try {
 
 - 用 `context.getCredential(id)` 读取凭据，日志通过 `context.logger` 写入，避免输出机密。HTTP 和文件节点可复用 `assertSafeUrl` 与 `resolveConfinedPath`，重定向目标也要校验。高风险节点应声明 `risk: 'high'`。
 - 浏览器接收 `BrowserCommand`，同一次执行按会话和页面标识复用上下文。录制转换使用 `recordingToBrowserCommands`。脱敏填充步骤以步骤 ID 匹配回放值，持久化时绑定凭据字段。内置适配器默认禁用 `evaluate`。
-- 代码适配器单独接收 `CodeExecutionRequest`，包含语言、代码、输入、超时、内存上限和取消信号。`createDockerSandbox()` 使用本地 `node:24-alpine` 或 `python:3.13-alpine` 镜像。JavaScript、TypeScript、Python 都填写函数体，从 `input` 取值并用 `return` 返回 JSON 可序列化结果。
+- 代码适配器单独接收 `CodeExecutionRequest`，包含语言、代码、输入、超时、内存设置和取消信号。`createWasmSandbox()` 是工作台默认实现。`createNativeExecutor(cwd?)` 使用本机 Node.js 或 Python 3，具有完整用户权限。`createDockerSandbox()` 使用本地 `node:24-alpine` 或 `python:3.13-alpine` 镜像。JavaScript、TypeScript、Python 都填写函数体，从 `input` 取值并用 `return` 返回 JSON 可序列化结果。
 
 在 `packages/core/test` 添加测试，覆盖输入类型、分支、取消、重试和敏感值处理。执行 `npm run test -w @dsh-workflow/core` 验证。涉及外部能力时另做真实适配器集成测试。

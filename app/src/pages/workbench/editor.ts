@@ -72,7 +72,8 @@ export function putDraft(key: string, definition: Definition, version: number, i
   localStorage.setItem(key, JSON.stringify({ definition: safe, version, incomplete: incomplete || redacted }))
 }
 
-export function useDocument(initial: Base | null, draftId: string) {
+export function useDocument(initial: Base | null, draftId: string, sessionOpen: boolean) {
+  const [draftSessionKey] = useState(() => crypto.randomUUID())
   const key = draftKey(initial?.id ?? draftId)
   const [draft, setDraft] = useState(() => readDraft(key))
   const [base, setBase] = useState(initial)
@@ -229,7 +230,10 @@ export function useDocument(initial: Base | null, draftId: string) {
               method: 'PATCH',
               ...jsonBody({ definition, expectedVersion }),
             })
-          : await api<Base>('/workflows', { method: 'POST', ...jsonBody({ definition }) })
+          : await api<Base>('/workflows', {
+              method: 'POST',
+              ...jsonBody({ definition, draftSessionKey: mode === 'copy' ? undefined : draftSessionKey }),
+            })
         if (!active.current) return null
         const changed = latest.current.revision !== local.revision
         if (changed) {
@@ -244,13 +248,14 @@ export function useDocument(initial: Base | null, draftId: string) {
         if (!changed || !existing) localStorage.removeItem(key)
         setDraft(undefined)
         setBase(saved)
+        if (saved.sessionPending) toast.warning('工作流已保存，DSH 会话暂未就绪。打开「DSH 会话」可重试绑定。')
         setSavedRevision(local.revision)
         setRecovered(false)
         setConflict(null)
         setLocalError(false)
         if (mode !== 'auto')
           toast.success('已保存为 v' + saved.version + (base?.enabled ? '，自动触发已停用' : ''))
-        if (!existing) navigate('/designer/' + saved.id, { replace: true })
+        if (!existing) navigate('/designer/' + saved.id + (sessionOpen ? '?assistant=1' : ''), { replace: true })
         if (changed) {
           toast.info('新的改动已保留，请确认后再运行')
           return null
@@ -265,13 +270,25 @@ export function useDocument(initial: Base | null, draftId: string) {
         setSaving(false)
       }
     },
-    [base, key, conflict, navigate, recovered, draft?.incomplete, checkConflict, dirty],
+    [
+      base,
+      key,
+      conflict,
+      navigate,
+      recovered,
+      draft?.incomplete,
+      checkConflict,
+      dirty,
+      draftSessionKey,
+      sessionOpen,
+    ],
   )
 
   return {
     state,
     update,
     save,
+    draftSessionKey,
     adopt,
     useRemote,
     base,

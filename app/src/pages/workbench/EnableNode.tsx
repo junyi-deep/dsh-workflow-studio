@@ -18,13 +18,9 @@ import { NodeIcon } from './GraphView'
 import { capability, RefreshCatalog } from './node-capability'
 import './enable-node.css'
 
-function SandboxCommands({ image }: { image: string }) {
+function SandboxCommands() {
   const [windows, setWindows] = useState(() => /Windows/i.test(navigator.userAgent))
-  const commands =
-    'docker pull ' +
-    image +
-    '\n' +
-    (windows ? '$env:DSH_WORKFLOW_SANDBOX = "docker"' : 'export DSH_WORKFLOW_SANDBOX=docker')
+  const commands = windows ? '$env:DSH_WORKFLOW_SANDBOX = "wasm"' : 'export DSH_WORKFLOW_SANDBOX=wasm'
   return (
     <div className="node-shell">
       <div className="flex items-center justify-between gap-1">
@@ -50,7 +46,7 @@ function SandboxCommands({ image }: { image: string }) {
           size="icon-sm"
           variant="ghost"
           label="复制沙箱命令"
-          tooltip="复制镜像下载和沙箱开关命令"
+          tooltip="复制沙箱开关命令"
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(commands)
@@ -153,7 +149,7 @@ export function EnableNode({ item, add, catalog }: Props) {
             </li>
           ))}
         </ol>
-        {guide.image && <SandboxCommands image={guide.image} />}
+        {guide.sandbox && <SandboxCommands />}
         {status && (
           <p className="text-sm text-(--yi-warning)" role="status">
             {status}

@@ -159,6 +159,14 @@ const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
     name: 'workflow-folders',
     sql: 'CREATE TABLE workflow_folders (path TEXT PRIMARY KEY)',
   },
+  {
+    version: 7,
+    name: 'code-execution-mode',
+    sql: `CREATE TABLE workflow_code_settings (
+      singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+      mode TEXT NOT NULL CHECK(mode IN ('wasm','docker','native','off'))
+    )`,
+  },
 ]
 
 export class Storage {

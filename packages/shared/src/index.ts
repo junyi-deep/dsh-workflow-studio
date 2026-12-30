@@ -187,6 +187,14 @@ export const credentialSchema = z.object({
   updatedAt: z.string().datetime(),
 })
 
+export const codeModeSchema = z.enum(['wasm', 'docker', 'native', 'off'])
+export type CodeMode = z.infer<typeof codeModeSchema>
+export const codeSettingsSchema = z.object({
+  mode: z.union([codeModeSchema, z.literal('custom')]),
+  locked: z.enum(['environment', 'host', 'remote']).optional(),
+})
+export type CodeSettings = z.infer<typeof codeSettingsSchema>
+
 export const capabilitySchema = z.object({
   dsh: z.object({ available: z.boolean(), version: z.string().nullable(), reason: z.string().nullable() }),
   models: z.boolean(),
@@ -194,6 +202,8 @@ export const capabilitySchema = z.object({
   skills: z.boolean(),
   browser: z.boolean(),
   recorder: z.boolean(),
+  sandbox: z.boolean().optional(),
+  codeSettings: codeSettingsSchema.optional(),
   persistence: z.literal('sqlite'),
 })
 
@@ -225,7 +235,10 @@ export interface ApiErrorBody {
   error: { code: string; message: string; details?: unknown }
 }
 
-export const createWorkflowInputSchema = z.object({ definition: workflowDefinitionSchema })
+export const createWorkflowInputSchema = z.object({
+  definition: workflowDefinitionSchema,
+  draftSessionKey: z.string().uuid().optional(),
+})
 export const updateWorkflowInputSchema = z.object({ definition: workflowDefinitionSchema, expectedVersion: z.number().int().positive().optional() })
 export const copilotInputSchema = z.object({ prompt: z.string().min(1).max(20_000), workflow: workflowDefinitionSchema.optional() })
 

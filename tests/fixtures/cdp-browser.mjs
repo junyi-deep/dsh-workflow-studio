@@ -8,7 +8,7 @@ import { chromium } from 'playwright'
 // tests only connect to the browser they started.
 export async function launchCdpFixture(profile) {
   const context = await chromium.launchPersistentContext(profile, {
-    channel: 'chromium',
+    channel: process.env.DSH_TEST_CDP_CHANNEL || 'chromium',
     headless: true,
     args: ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'],
   })

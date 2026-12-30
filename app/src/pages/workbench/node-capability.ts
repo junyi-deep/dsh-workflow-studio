@@ -6,15 +6,14 @@ export const RefreshCatalog = createContext<() => Promise<NodeDefinition[] | nul
 
 export function capability(item: NodeDefinition) {
   if (item.type.startsWith('code-')) {
-    const image = item.type === 'code-python' ? 'python:3.13-alpine' : 'node:24-alpine'
     return {
-      reason: '当前服务未启用 Docker 代码沙箱。',
+      reason: '当前服务已关闭代码执行。',
       steps: [
-        '在运行工作台的电脑上启动 Docker，拉取此脚本使用的镜像。',
-        '在启动 DSH 或工作流服务的环境中设置沙箱开关，再重启服务。',
+        '打开「设置 → 代码执行」，选择 WebAssembly 内置沙箱或其他执行模式。',
+        '如果环境变量锁定了执行模式，请在宿主启动环境中调整后重启。',
         '回到此工作流重新检测。执行脚本前请确认来源可信。',
       ],
-      image,
+      sandbox: true,
       alternative: 'data-transform',
     }
   }
@@ -46,7 +45,7 @@ export function capability(item: NodeDefinition) {
     return {
       reason: '浏览器执行服务不可用。',
       steps: [
-        '确认工作台已加载浏览器服务，并且服务所在的电脑已安装 Playwright Chromium。',
+        '确认工作台已加载浏览器服务，并且服务所在的电脑已安装 Playwright Chromium、Edge 或 Chrome。',
         '重新启动工作台，打开浏览器录制页检查连接状态，再返回此处检测。',
       ],
     }

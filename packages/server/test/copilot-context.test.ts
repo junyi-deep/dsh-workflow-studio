@@ -49,6 +49,34 @@ const selected = { kind: 'node', nodeId: 'wait' }
 const catalogItem = { kind: 'type', nodeType: 'delay' }
 const edit = { actions: [{ tool: 'configure_node', nodeId: 'wait', config: { ms: 22 } }] }
 
+it('prepares masked DSH quotes and validates draft proposals without calling a direct model', async () => {
+  const { services, model } = fixture()
+  await withApp(services, async (app) => {
+    const post = (path: string, payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: '/api/' + path, headers: csrf, payload })
+    const workflow = structuredClone(current)
+    workflow.settings.sessionId = 'private-session'
+    workflow.settings.workspaceId = 'private-workspace'
+    const requestId = crypto.randomUUID()
+    const quote = await post('designer/context', { workflow, references: [selected], generate: false, requestId })
+    expect(quote.json().text).toContain(requestId)
+    expect(quote.json().text).toContain('neighbors')
+    expect(quote.json().text).not.toContain('private-')
+    const preview = await post('designer/preview', { workflow, generate: false, proposal: edit })
+    expect(preview.statusCode, preview.body).toBe(200)
+    const applied = await post('copilot/apply', { confirmToken: preview.json().confirmToken, draftOnly: true })
+    expect(applied.json().definition.settings.sessionId).toBe('private-session')
+    expect(applied.json().definition.nodes[1].config.ms).toBe(22)
+    const invalid = await post('designer/preview', {
+      workflow,
+      generate: false,
+      proposal: { actions: [{ tool: 'run_workflow' }] },
+    })
+    expect(invalid.statusCode).toBeGreaterThanOrEqual(400)
+    expect(model).not.toHaveBeenCalled()
+  })
+})
+
 function fixture() {
   const model = vi.fn<(request: CopilotGenerateInput | CopilotExplainInput) => unknown>(() => ({
     answer: '比较完成',

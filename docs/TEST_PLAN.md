@@ -14,7 +14,7 @@
 
 ```bash
 npm run test:package
-archive="$PWD/artifacts/dsh-workflow-studio-0.2.1.tgz"
+archive="$PWD/artifacts/dsh-workflow-studio-0.2.2.tgz"
 DSH_TEST_CLI="$CLI03" node scripts/verify-distribution.mjs "$archive"
 DSH_TEST_CLI="$CLI04" node scripts/verify-distribution.mjs "$archive"
 npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
@@ -53,8 +53,8 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 | E2E-11 | 失败节点续跑 | 让 Browser 节点失败后恢复目标服务，再从该节点续跑 | 固定原工作流版本并创建新 Run；上游不重复执行；失败节点与下游成功；旧 Run 不变 |
 | E2E-12 | 端口类型 | 尝试连接 File Read `string` 到 Map `array`，并测试动态端口实际值 | 明确不兼容连线被设计器拒绝；运行时错误值以 `PORT_VALUE_MISMATCH` 失败 |
 | E2E-13 | AI 解释与诊断 | 调用工作流解释和带 Run／日志证据的执行诊断 | 使用真实模型适配器；解释与建议通过结构校验；无模型时明确 503，不生成伪诊断 |
-| E2E-14 | Copilot 跨工作流引用 | 在草稿中修改筛选条件，用 `@` 引用当前节点和另一已保存工作流中的同名节点，先比较再请求修改 | 可区分来源、节点标识和工作流版本。只读分析与取消均不写入，应用后只改当前草稿且可撤销 |
-| E2E-15 | Copilot 编辑目标 | 用旧链接打开 A 的设计器，引用工作流 B | 能在引用接口缺失时回退。隔离试跑不写入工作流库。应用后只更新 A 的画布，B 保持不变 |
+| E2E-14 | 原生会话跨工作流引用 | 在草稿中修改筛选条件，用「引用」选择当前节点和另一已保存工作流中的同名节点，先比较再请求修改 | 可区分来源、节点标识和工作流版本。只读分析与取消均不写入，应用后只改当前草稿且可撤销 |
+| E2E-15 | 原生会话编辑目标 | 用旧链接打开 A 的设计器，引用工作流 B | 确认会话绑定到 A。隔离试跑不写入工作流库。应用后只更新 A 的画布，B 保持不变 |
 | E2E-16 | Skill 跨工作台迁移 | 在 A 导出含浏览器脚本的工作流，解压、离线预览并导入 B，核对后在 B 手动运行 | 新工作流初始停用，执行次数为 0。节点引用 B 的脚本 ID 和版本，真实 Chromium 完成操作并返回预期结果。A 的内容保持不变 |
 | E2E-17 | 单独分享录制 | 从录制页导出第 3 步含敏感输入的录制。先导入脚本库，再设置 `DSH_STEP_3` 并单独运行 Playwright 脚本 | 导入只新建录制。单独脚本打开独立 Chromium，按顺序执行测试站点操作，完成后浏览器保留 |
 
@@ -74,7 +74,7 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 - API：非 loopback、错误 Origin、缺失 CSRF header、超大 body 均被拒绝。
 - 截图：未认证请求 401；跨 Run／跨节点 404；目录穿越与 symlink 越界 403；伪造图片 415；非法 UUID 400；正常 PNG／JPEG／WebP 在 20 MB 内才可读取。
 - 在 Windows Tauri 模拟标题栏高 44px、通用间距为 0 的窗口，及 Electron 40px 窗口中验证展开、还原和直接关闭。还原保留同一个工作台，原生全屏无额外空白。
-- 验证客户端只注册 `main` 和 `sidebar.panellist`。Copilot 通过 DSH 模型服务完成请求。另测 Agent 和 Skill 节点按父会话解析资源的能力。
+- 验证客户端注册 `main`、`sidebar.panellist` 和 `workflow-studio.conversation`。设计器通过 DSH 原生会话请求编排，离开页面时移除会话浮层。另测 Agent 和 Skill 节点按父会话解析资源的能力。
 - 检查模型收到的 `@` 引用上下文。引用的工作流及其节点需带有正确的来源与版本，敏感配置应脱敏，不能因引用其他工作流而改变写入目标。测试超过 8 项、内容过长、节点不存在和引用版本已变更的情况。只读分析请求遇到写操作时应拒绝生成提案。
 - 提案必须经 `/api/copilot/apply` 消费一次性 `confirmToken`。令牌不能复用，取消和过期的令牌不能保存。只读分析不返回令牌。目标版本冲突时不得覆盖已有修改。
 
@@ -88,7 +88,7 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 - 在设计器检查 `@` 引用、键盘过滤、旧链接及引用目录 404 回退。验证错误示例输入时试跑失败、修复一次并重试。
 - 在录制助手中检查独立网页和录制中的页面。故意提供失效定位器，验证修复、拒绝任意网页脚本、确认前零点击、应用、撤销、回放和保存。
 - 对绑定、目录和计划运行 `scripts/verify-workspace-ui.mjs`、`scripts/verify-folders-ui.mjs` 和 `scripts/verify-schedules-ui.mjs`。
-- 检查 Copilot 的生成、解释、诊断、差异预览、取消、确认与撤销。预览期间若画布发生变化，旧提案不得覆盖新内容。未配置可直接调用的模型时应显示不可用。
+- 检查原生会话的生成、解释、差异预览、取消、确认与撤销。预览期间若画布发生变化，旧提案不得覆盖新内容。独立模式应提示从 DSH 打开工作台。
 - 所有按钮、菜单、对话框、下拉、批量操作均有真实反馈；键盘可完成操作。
 - 浏览器控制台零未处理错误，资源零 404。
 
@@ -115,7 +115,7 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 | 六个示例，包括外网请求 | `npm run test:examples` |
 | 三种语言的 Docker 隔离 | `npm run test:sandbox` |
 | 仓库地址到真实侧栏 | `node scripts/verify-distribution.mjs` |
-| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.2.1.tgz"` |
+| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.2.2.tgz"` |
 | 侧栏和面板注册、Windows 模拟标题栏与还原 | `npm run test:slots` |
 | 宿主资源与离线模型 | `npm run test:host` |
 | 真实 Claude Code 出库验证 | `node scripts/verify-autonomous-live.mjs --inspect` |
@@ -124,7 +124,7 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 
 通过真实 dsh-agent-bridge 在 DSH Web 中运行，使用已登录的独立测试配置。经纬仓配服务监听本机 31879 端口，DSH Web 监听本机 31878 端口。可用 `DSH_TEST_STORAGE_STATE` 指向私有的 Playwright 登录状态文件。请勿提交或分享此文件。
 
-先按 [Copilot 指南](COPILOT.md#用一句话完成浏览器任务)手动完成一个有易碎品复核差异的批次，或显式使用 `--start` 发送新任务。后者会调用实际模型并消耗模型额度。脚本会打开独立测试页，验证初次失败的原因、修复版本、节点结果、脚本引用及仓库回执的库存和备注。用 `--inspect` 只核对上一次任务。加 `--repeat` 会运行保存的工作流，并校验新批次的回执号及模型请求次数。退出检查后，宿主、仓库服务及业务数据均保留。
+先按 [录制助手指南](COPILOT.md#用一句话完成浏览器任务)手动完成一个有易碎品复核差异的批次，或显式使用 `--start` 发送新任务。后者会调用实际模型并消耗模型额度。脚本会打开独立测试页，验证初次失败的原因、修复版本、节点结果、脚本引用及仓库回执的库存和备注。用 `--inspect` 只核对上一次任务。加 `--repeat` 会运行保存的工作流，并校验新批次的回执号及模型请求次数。退出检查后，宿主、仓库服务及业务数据均保留。
 
 真实宿主脚本需要已安装的 DSH CLI、Git 和 pnpm。设 `DSH_TEST_CLI` 为 CLI 可执行文件的绝对路径。模型脚本还需 `DSH_TEST_LLM_MODULE` 指向该宿主安装中 `@deepseek-ai/dsh-llm/lib/index.js` 的绝对路径。脚本在独立配置内加载测试提供方，测试目录随用例清理。离线输出只验证接入逻辑，商业模型质量应由接入方在获准使用的环境中独立评估。
 

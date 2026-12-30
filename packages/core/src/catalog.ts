@@ -214,7 +214,7 @@ const entries: Record<string, [string, Fields?, string[]?]> = {
 export function nodeCatalog(type: string, name: string) {
   let [description, properties = {}, required = []] = entries[type] ?? [name]
   if (type.startsWith('code-')) {
-    description = '在隔离的 Docker 容器中运行代码'
+    description = '按工作台设置运行代码，通过 input 读取输入并用 return 返回结果'
     properties = {
       code: str('代码', '通过 input 读取输入，使用 return 返回结果', 'return input'),
       memoryMb: num('内存（MB）', 128, 64, 512),

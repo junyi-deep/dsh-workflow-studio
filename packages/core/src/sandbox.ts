@@ -1,8 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { CodeExecutionAdapter, CodeExecutionRequest } from './adapters.js'
 import { CancellationError, TimeoutError, WorkflowError } from './errors.js'
 
@@ -10,16 +12,15 @@ const MAX_PAYLOAD = 1_048_576
 const MAX_DIAGNOSTICS = 65_536
 const MAX_TIMEOUT_MS = 3_600_000
 
-// These are constant container entrypoints. Neither user source nor runtime input
-// is ever passed as a shell argument, written to a host file or evaluated in DSH.
+// Constant child process entrypoints. User code and input are sent via stdin.
 const nodeRunner = `
 import { readFileSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
+import { createRequire, stripTypeScriptTypes } from 'node:module'
 const { language, code, input } = JSON.parse(readFileSync(0, 'utf8'))
 console.log = console.info = console.debug = console.error
 const body = 'async function main(input) {\\n' + code + '\\n}'
 const source = language === 'typescript' ? stripTypeScriptTypes(body, {mode:'transform'}) : body
-const fn = new Function('"use strict";\\n' + source + '\\nreturn main')()
+const fn = new Function('require', '"use strict";\\n' + source + '\\nreturn main')(createRequire(import.meta.url))
 const value = await fn(input)
 process.stdout.write(JSON.stringify({ output: value === undefined ? null : value }))
 `
@@ -70,16 +71,10 @@ function removeContainer(name: string, env: Environment): Promise<void> {
   })
 }
 
-async function run(
-  request: CodeExecutionRequest,
-  payload: string,
-  env: Environment,
-  name: string,
-): Promise<unknown> {
-  if (request.signal.aborted) throw new CancellationError()
+function dockerArgs(request: CodeExecutionRequest, name: string) {
   const memory = request.memoryMb + 'm'
   const python = request.language === 'python'
-  const args = [
+  return [
     'run',
     '--pull=never',
     '--rm',
@@ -111,8 +106,26 @@ async function run(
       ? ['python3', '-I', '-B', '-c', pythonRunner]
       : ['node', '--no-warnings', '--input-type=module', '-e', nodeRunner]),
   ]
+}
+
+async function run(
+  request: CodeExecutionRequest,
+  payload: string,
+  executable: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  native?: { cwd: string; runtime: string },
+): Promise<unknown> {
+  if (request.signal.aborted) throw new CancellationError()
+  const docker = executable === 'docker'
   return new Promise((resolve, reject) => {
-    const child = spawn('docker', args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(executable, args, {
+      env,
+      cwd: native?.cwd,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: !!native && process.platform !== 'win32',
+    })
     const chunks: Buffer[] = []
     let outputBytes = 0
     let diagnosticBytes = 0
@@ -120,12 +133,41 @@ async function run(
     const stop = (error: Error) => {
       if (failure) return
       failure = error
+      // Native scripts can launch subprocesses that inherit the result pipes.
+      if (native && child.pid) {
+        if (process.platform === 'win32') {
+          spawnSync(
+            join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
+            ['/PID', String(child.pid), '/T', '/F'],
+            { windowsHide: true, stdio: 'ignore', timeout: 2000 },
+          )
+        } else {
+          try {
+            process.kill(-child.pid, 'SIGKILL')
+          } catch {
+            /* Already exited. */
+          }
+        }
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }
       child.kill('SIGKILL')
     }
     const aborted = () => stop(new CancellationError())
     request.signal.addEventListener('abort', aborted, { once: true })
     const timer = setTimeout(() => stop(new TimeoutError(request.timeoutMs)), request.timeoutMs)
-    child.once('error', () => stop(new WorkflowError('Docker CLI is unavailable', 'SANDBOX_UNAVAILABLE')))
+    child.once('error', () =>
+      stop(
+        new WorkflowError(
+          native
+            ? '无法启动本机 ' + native.runtime + '，请检查运行时和工作目录。'
+            : docker
+              ? 'Docker CLI is unavailable'
+              : 'WebAssembly runner is unavailable',
+          native ? 'NATIVE_UNAVAILABLE' : 'SANDBOX_UNAVAILABLE',
+        ),
+      ),
+    )
     child.stdin.on('error', () => {
       /* A container may exit before reading stdin. Use its exit code. */
     })
@@ -148,7 +190,7 @@ async function run(
         reject(failure)
         return
       }
-      if (status === 125 || status === 126 || status === 127) {
+      if (docker && (status === 125 || status === 126 || status === 127)) {
         reject(
           new WorkflowError(
             'Docker runtime or the requested local sandbox image is unavailable',
@@ -157,11 +199,13 @@ async function run(
         )
         return
       }
-      if (status !== 0) {
+      if (status !== 0 || !outputBytes) {
         reject(
           new WorkflowError(
-            'Code execution failed in the isolated container (exit ' + status + ')',
-            'SANDBOX_EXECUTION_FAILED',
+            native
+              ? '本机 ' + native.runtime + ' 执行失败，退出码 ' + status
+              : 'Code execution failed in the sandbox (exit ' + status + ')',
+            native ? 'NATIVE_EXECUTION_FAILED' : 'SANDBOX_EXECUTION_FAILED',
           ),
         )
         return
@@ -176,6 +220,46 @@ async function run(
     })
     child.stdin.end(payload)
   })
+}
+
+function nativePython(): [string, string[]] {
+  if (process.env.DSH_WORKFLOW_PYTHON) return [process.env.DSH_WORKFLOW_PYTHON, []]
+  if (process.platform !== 'win32') return ['python3', []]
+  // The WindowsApps python.exe alias can open the Microsoft Store.
+  const launcher = join(process.env.SystemRoot || 'C:\\Windows', 'py.exe')
+  return !process.env.VIRTUAL_ENV && existsSync(launcher) ? [launcher, ['-3']] : ['python', []]
+}
+
+/** Unrestricted user privileges. The process boundary supports cancellation,
+ * not isolation. Never use this as a fallback when a sandbox fails. */
+export function createNativeExecutor(
+  cwd = process.env.DSH_WORKFLOW_NATIVE_CWD || process.cwd(),
+): CodeExecutionAdapter {
+  return {
+    async execute(request) {
+      if (request.signal.aborted) throw new CancellationError()
+      const payload = validate(request)
+      const env = { ...process.env }
+      delete env.DSH_WORKFLOW_MASTER_KEY
+      delete env.DSH_WORKFLOW_AUTH_TOKEN
+      if (request.language === 'python') {
+        const [python, args] = nativePython()
+        return run(request, payload, python, [...args, '-X', 'utf8', '-c', pythonRunner], env, {
+          cwd,
+          runtime: 'Python 3',
+        })
+      }
+      if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
+      return run(
+        request,
+        payload,
+        process.execPath,
+        ['--no-warnings', '--max-old-space-size=' + request.memoryMb, '--input-type=module', '-e', nodeRunner],
+        env,
+        { cwd, runtime: 'Node.js' },
+      )
+    },
+  }
 }
 
 /** Opt-in local Docker execution. Images must already exist. The client reads
@@ -196,7 +280,7 @@ export function createDockerSandbox(): CodeExecutionAdapter {
       if (!running.size) process.once('exit', cleanOnExit)
       running.set(name, env)
       try {
-        return await run(request, payload, env, name)
+        return await run(request, payload, 'docker', dockerArgs(request, name), env)
       } catch (error) {
         await removeContainer(name, env)
         throw error
@@ -205,6 +289,33 @@ export function createDockerSandbox(): CodeExecutionAdapter {
         if (!running.size) process.removeListener('exit', cleanOnExit)
         await rm(profile, { recursive: true, force: true })
       }
+    },
+  }
+}
+
+declare const __STUDIO_PACKAGED__: boolean
+
+/** WASI supplies only virtual files. The separate process bounds time, guest
+ * linear memory (64 KiB pages) and host JS heap, including the TS transform. */
+export function createWasmSandbox(): CodeExecutionAdapter {
+  const packaged = typeof __STUDIO_PACKAGED__ !== 'undefined' && __STUDIO_PACKAGED__
+  const runner = fileURLToPath(
+    new URL(packaged ? '../packages/core/wasm-runner.mjs' : '../wasm-runner.mjs', import.meta.url),
+  )
+  return {
+    async execute(request) {
+      if (request.signal.aborted) throw new CancellationError()
+      const payload = validate(request)
+      return run(
+        request,
+        payload,
+        process.execPath,
+        ['--no-warnings', '--max-old-space-size=128', '--wasm-max-mem-pages=' + request.memoryMb * 16, runner],
+        {
+          ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+          ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
+        },
+      )
     },
   }
 }

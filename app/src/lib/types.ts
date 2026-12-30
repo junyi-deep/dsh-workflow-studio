@@ -52,6 +52,7 @@ export interface WorkflowDefinition {
 }
 
 export interface WorkflowRecord {
+  sessionPending?: boolean
   enabled?: boolean
   risks?: string[]
   id: string
@@ -154,6 +155,7 @@ export interface Capabilities {
   dsh: { available: boolean; version: string | null; reason: string | null }
   credentials?: boolean
   sandbox?: boolean
+  codeSettings?: import('@dsh-workflow/shared').CodeSettings
   copilot?: boolean
   models: boolean
   agents: boolean

@@ -89,7 +89,7 @@ export interface CodeExecutionRequest {
   signal: AbortSignal
 }
 
-/** A real OS-sandbox implementation. Core never evaluates workflow code in-process. */
+/** Core never evaluates workflow code in-process. Native execution is unrestricted. */
 export interface CodeExecutionAdapter {
   execute(request: CodeExecutionRequest): Promise<unknown>
 }

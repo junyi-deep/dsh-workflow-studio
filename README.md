@@ -20,14 +20,14 @@ https://github.com/junyi-deep/dsh-workflow-studio
 
 工作台跟随 DSH 的配色和字体。双击画布快速添加节点，拖线到空白处可续接下一步，双击连线可插入节点。底部工具栏提供自动布局、小地图和流光开关。
 
-在设计器打开「AI 助手」，输入 `@` 搜索草稿节点、工作流及节点类型。助手可以编排流程、检查连接、用示例输入隔离试跑并尝试一次修复。预览满意后再应用。浏览器录制页也可直接描述目标，点「自动探索」让助手读取当前页面的控件并检查定位器。详见 [Copilot 引用与预览](docs/COPILOT.md)。
+工作流创建时会自动绑定 DSH 原生会话。在设计器打开「DSH 会话」，点「AI 编排」加入画布，或引用选中的节点。在原生输入框描述需求并发送，检查预览和试跑结果后再应用。详见 [DSH 会话与编排预览](docs/COPILOT.md)。
 
 工作流库支持多级目录、批量移动、导入与导出。工作流包包含依赖的子工作流和固定版本的录制。可在[设置中指定默认工作区](docs/USER_GUIDE.md#选择工作区和绑定会话)，或为单条工作流指定工作区、绑定主会话。计划与定时触发器可用时间选择器或五段 Cron 配置。
 
-使用命令行安装到 DSH Tauri 时，选择桌面应用实际使用的 `tauri` 配置。
+使用命令行安装到 DSH Tauri 时，选择桌面应用实际使用的配置。下例使用 `desktop`，使用旧版 `tauri` 配置时请替换名称。
 
 ```bash
-dsh plugin --profile tauri add https://github.com/junyi-deep/dsh-workflow-studio
+dsh plugin --profile desktop add https://github.com/junyi-deep/dsh-workflow-studio
 ```
 
 独立 Web 实例使用以下命令。图形界面和命令行均已在 DSH Web `0.3.0-rc.5` 和 `0.4.0-rc.1` 验收。
@@ -69,13 +69,15 @@ dsh --profile web
 | 分支、循环、汇合、批次队列、重试、信号、人工审批与子工作流 | 内置执行引擎和 SQLite |
 | 手动、Cron、间隔、文件、事件与 Webhook 触发 | 保存后按版本显式启用，手动运行无需启用 |
 | HTTP、数据转换、文件与 SQLite 节点 | 本机服务，文件访问限制在数据目录下的 `triggers` |
-| 浏览器录制、脚本库、回放与步骤截图 | 录制可连接本机 CDP 或启动 Chromium。回放与执行使用独立 Playwright Chromium |
+| 浏览器录制、脚本库、回放与步骤截图 | [DSH 内置浏览器](docs/USER_GUIDE.md#浏览器录制) 支持原生会话、框选标注、回放和手动运行时复用登录。另支持 CDP 录制及独立 Playwright 执行 |
 | 模型、AI 判断 | DSH 配置支持直接调用的模型提供方 |
 | 普通助手 | DSH 直连模型或本机 dsh-agent-bridge 的 Claude Code |
 | [Claude Code 自主执行](docs/COPILOT.md#用一句话完成浏览器任务) | 已登录的本机 Claude Code、dsh-agent-bridge、Playwright Chromium 和允许重复试跑的本机页面 |
 | Agent 与 Skill 节点 | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
 | 加密凭据与跨进程恢复敏感输入 | 启动前提供稳定的 `DSH_WORKFLOW_MASTER_KEY` |
-| JavaScript、TypeScript、Python | 显式开启 Docker 沙箱并准备两张本地镜像 |
+| JavaScript、TypeScript、Python | 在「设置 → 代码执行」切换内置 WebAssembly 沙箱、Docker、Native 本机执行或关闭。默认使用 WebAssembly |
+
+**Native 模式没有沙箱。** 代码使用当前用户权限访问文件、网络和系统命令。切换前请检查所有工作流及自动触发器。详见[代码执行模式](docs/INSTALLATION.md#代码执行模式)。
 
 模型适配测试使用真实 DSH 宿主和离线测试提供方。外部模型的质量、费用及授权由配置的提供方决定。工作流可能访问网络、写入文件或执行外部操作，请先审阅导入内容、凭据引用和风险清单。
 
@@ -109,6 +111,6 @@ npm run test:sandbox
 - `test:examples` 包含一次真实 GitHub API 请求，需要网络。`test:sandbox` 需要 Docker 和预拉取的镜像。
 - 修改源码后，重新执行 `npm run build && npm run schema` 并同时提交生成的 `plugin/` 和 `schemas/`。发布前用干净的 DSH 配置重复安装检查。
 
-[安装与升级](docs/INSTALLATION.md) · [用户指南](docs/USER_GUIDE.md) · [Copilot 工具](docs/COPILOT.md) · [架构](docs/ARCHITECTURE.md) · [节点 SDK](docs/NODE_SDK.md) · [验收计划](docs/TEST_PLAN.md) · [验证范围](DEVELOPMENT_PROGRESS.md)
+[安装与升级](docs/INSTALLATION.md) · [用户指南](docs/USER_GUIDE.md) · [会话与编排](docs/COPILOT.md) · [架构](docs/ARCHITECTURE.md) · [节点 SDK](docs/NODE_SDK.md) · [验收计划](docs/TEST_PLAN.md) · [验证范围](DEVELOPMENT_PROGRESS.md)
 
 [MIT License](LICENSE) · [第三方致谢](CREDITS.md)

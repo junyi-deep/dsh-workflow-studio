@@ -5,8 +5,9 @@ import { registerSkillRoutes } from './skill-export.js'
 import { nextCronDate } from './schedules.js'
 import { responseSignal } from './cancellation.js'
 import { randomUUID } from 'node:crypto'
-import type { FastifyInstance } from 'fastify'
-import { batchRunInputSchema, credentialSchema, type Credential } from '@dsh-workflow/shared'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { batchRunInputSchema, codeModeSchema, credentialSchema, type Credential } from '@dsh-workflow/shared'
+import { isLoopbackHostname } from './security.js'
 import { errorBody, StudioError, unavailable } from './errors.js'
 import {
   activationSchema,
@@ -41,6 +42,13 @@ import {
 import type { BrowserServices, StudioServices } from './types.js'
 import { invalidAdapterResponse, parseInput } from './validation.js'
 
+function localSettings(request: FastifyRequest) {
+  const site = request.headers['sec-fetch-site']
+  return isLoopbackHostname(request.ip.replace(/^::ffff:/, '')) &&
+    request.headers['x-studio-remote'] !== '1' &&
+    (!site || site === 'same-origin' || site === 'none')
+}
+
 function credentialMetadata(input: Credential): Credential {
   const result = credentialSchema.safeParse(input)
   if (!result.success) throw invalidAdapterResponse('Credential service')
@@ -71,7 +79,22 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
     return automation.cancel(parseInput(z.strictObject({ id: z.string().uuid() }), request.body).id)
   })
   app.get('/api/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }))
-  app.get('/api/capabilities', async () => services.capabilities())
+  app.get('/api/capabilities', async (request, reply) => {
+    reply.header('cache-control', 'no-store')
+    const caps = await services.capabilities()
+    if (caps.codeSettings && !localSettings(request))
+      return { ...caps, codeSettings: { ...caps.codeSettings, locked: 'remote' } }
+    return caps
+  })
+  app.patch('/api/settings/code', async (request) => {
+    if (!localSettings(request)) throw new StudioError(403, 'LOCAL_ONLY', '只能在本机切换代码执行模式。')
+    if (!services.setCodeMode) throw unavailable('Code execution settings')
+    const input = parseInput(
+      z.strictObject({ mode: codeModeSchema, confirmNative: z.boolean().default(false) }),
+      request.body,
+    )
+    return services.setCodeMode(input.mode, input.confirmNative)
+  })
   app.get('/api/stats', async (request) => services.stats(parseInput(statsQuerySchema, request.query).timezone))
   app.get('/api/nodes', async () => services.nodes())
 
@@ -91,8 +114,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
   })
 
   app.post('/api/workflows', async (request, reply) => {
-    const { definition } = parseInput(createWorkflowInputSchema, request.body)
-    const workflow = await services.workflows.create(definition)
+    const { definition, draftSessionKey } = parseInput(createWorkflowInputSchema, request.body)
+    const workflow = await services.workflows.create(definition, draftSessionKey)
     return reply.code(201).send(workflow)
   })
 
@@ -141,7 +164,9 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.post('/api/workflows/:id/run', async (request, reply) => {
     const { id } = parseInput(idParamsSchema, request.params)
-    const input = parseInput(runWorkflowInputSchema, request.body ?? {})
+    const input = parseInput(runWorkflowInputSchema.extend({ desktopTicket: z.string().uuid().optional() }), request.body ?? {})
+    if (input.desktopTicket && !localSettings(request))
+      throw new StudioError(403, 'LOCAL_ONLY', '内置浏览器仅支持本机桌面工作台。')
     const run = await services.workflows.run(id, input)
     return reply.code(202).send(run)
   })
@@ -297,6 +322,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
       return await operation()
     } catch (error) {
       if (error instanceof StudioError) throw error
+      if (error instanceof Error && 'code' in error && error.code === 'DESKTOP_DISCONNECTED')
+        throw new StudioError(409, error.code, '内置浏览器已断开，请在桌面工作台重新启动。')
       if(error instanceof Error && error.name==='RecordingInputError') throw new StudioError(400,'INVALID_RECORDING_INPUT',error.message)
       if (
         error instanceof Error &&
@@ -320,7 +347,13 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
         if (code === 'INVALID_CDP_ENDPOINT')
           throw new StudioError(400, code, '请使用本机 CDP 地址，例如 http://127.0.0.1:9222。')
         if (code === 'CDP_UNAVAILABLE')
-          throw new StudioError(503, code, '无法连接本机浏览器，请检查 Chromium 的远程调试端口和 CDP 地址。')
+          throw new StudioError(503, code, '无法连接本机浏览器。请用独立用户目录开启远程调试，核对 CDP 端口，或切换到「独立浏览器」。')
+        if (code === 'BROWSER_NOT_INSTALLED')
+          throw new StudioError(503, code, '未找到浏览器。请安装 Edge、Chrome 或运行 npx playwright@1.66.1 install chromium。')
+        if (code === 'BROWSER_LAUNCH_FAILED')
+          throw new StudioError(503, code, '无法启动浏览器，请检查桌面环境、浏览器权限和系统策略。')
+        if (code === 'BROWSER_UNAVAILABLE')
+          throw new StudioError(503, code, '无法加载 Playwright，请检查工作台插件依赖是否安装完整。')
         if (code.startsWith('INVALID_') || code === 'BROWSER_URL_BLOCKED')
           throw new StudioError(400, code, '浏览器输入无效，请检查网址、定位器和步骤。')
       }
@@ -425,6 +458,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.post('/api/browser/recorder/replay', async (request, reply) => {
     const input = parseInput(browserReplaySchema, request.body)
+    if (input.desktopTicket && !localSettings(request))
+      throw new StudioError(403, 'LOCAL_ONLY', '内置浏览器仅支持本机桌面工作台。')
     const result = await browserResult(() => browserMethod('replay')(input))
     return reply.code(202).send(result)
   })

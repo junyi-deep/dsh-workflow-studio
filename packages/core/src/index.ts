@@ -45,4 +45,4 @@ export type {
   CodeExecutionRequest,
 } from './adapters.js'
 
-export { createDockerSandbox } from './sandbox.js'
+export { createDockerSandbox, createWasmSandbox, createNativeExecutor } from './sandbox.js'

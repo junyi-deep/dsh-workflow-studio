@@ -19,15 +19,15 @@
 
 ## 用命令行安装到 DSH Tauri
 
-先启动一次 DSH Tauri，让它初始化自己的配置。使用桌面应用提供的命令行，确认 `dsh --version` 显示 0.3 或 0.4 系列，再安装到 `tauri` 配置。单独的 `web` 和 `desktop` 配置不会改变 Tauri 的插件列表。
+先启动一次 DSH Tauri，让它初始化自己的配置。使用桌面应用提供的命令行，确认 `dsh --version` 显示 0.3 或 0.4 系列。检查桌面宿主进程的 `--profile` 参数，按实际值选择 `desktop` 或 `tauri`。下例使用 `desktop`。
 
 ```bash
 dsh --version
-dsh plugin --profile tauri add https://github.com/junyi-deep/dsh-workflow-studio
-dsh plugin --profile tauri list
+dsh plugin --profile desktop add https://github.com/junyi-deep/dsh-workflow-studio
+dsh plugin --profile desktop list
 ```
 
-等待宿主重新加载，检查侧栏和插件开关。如未刷新，请在当前任务结束后重新打开 DSH Tauri。卸载时使用 `dsh plugin --profile tauri remove dsh-workflow-studio`。
+等待宿主重新加载，检查侧栏和插件开关。如未刷新，请在当前任务结束后重新打开 DSH Tauri。卸载时使用相同的配置名执行 `dsh plugin --profile desktop remove dsh-workflow-studio`。
 
 ## 用命令行安装到独立 Web 实例
 
@@ -44,13 +44,13 @@ dsh --profile web
 
 ## 安装指定版本
 
-从 [v0.2.1 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.2.1) 下载 `dsh-workflow-studio-0.2.1.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
+从 [v0.2.2 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.2.2) 下载 `dsh-workflow-studio-0.2.2.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
 
 ```bash
-shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.2.1.tgz"
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile desktop add "$PWD/dsh-workflow-studio-0.2.2.tgz"
 ```
 
-独立的 DSH Web 实例将 `tauri` 换成 `web`。在插件列表中确认版本和启用状态。
+旧版桌面配置可将 `desktop` 换成 `tauri`，独立的 DSH Web 实例使用 `web`。在插件列表中确认版本和启用状态。
 
 ## 本地构建包
 
@@ -61,7 +61,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.2.1.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.2.2.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。
@@ -88,7 +88,7 @@ dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.2.1.tgz"
 
 ## 浏览器和代码执行
 
-录制支持连接本机已经开启 CDP 的 Chromium。新建独立录制、回放和工作流执行使用单独的 Playwright Chromium。请在启动宿主的同一操作系统账号下安装匹配版本。
+独立录制、回放和工作流执行优先使用 Playwright Chromium。缺少该浏览器时，Windows 会尝试已安装的 Edge、Chrome。每次使用临时用户目录。也可在启动宿主的同一操作系统账号下安装匹配版本。
 
 ```bash
 npx playwright@1.66.1 install chromium
@@ -96,7 +96,30 @@ npx playwright@1.66.1 install chromium
 
 Linux 服务器可按 Playwright 提示安装系统依赖。手动录制需要可交互的图形桌面。`DSH_WORKFLOW_BROWSER_HEADLESS=true` 可供自动运行，`DSH_WORKFLOW_RECORDER_HEADLESS=true` 仅用于自动化验收。页面内任意 JavaScript 求值默认关闭，按操作录制的脚本可正常使用。
 
-代码节点默认关闭。先准备 Docker，再在启动服务的环境中显式启用。
+连接 CDP 需要浏览器主动开启调试端口。Windows 下可在 PowerShell 中启动独立的 Edge 调试窗口，再连接 `http://127.0.0.1:9222`。调试端口允许本机进程控制此窗口，请勿使用日常浏览器的用户目录。录制结束后关闭调试窗口。
+
+```powershell
+Start-Process msedge.exe ('--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir="' + $env:TEMP + '\dsh-cdp"')
+```
+
+### 代码执行模式
+
+在本机工作台打开「设置 → 代码执行 → 执行模式」。选择后自动保存到当前工作台的 SQLite 数据库。切换为 Native 需要确认，取消会保留原模式。切换从下一个代码节点开始生效，已启动的脚本继续使用原模式。脚本通过 `input` 读取输入，用 `return` 返回 JSON 结果。
+
+| 模式 | 运行环境 |
+| --- | --- |
+| WebAssembly（默认） | QuickJS 和 CPython 3.11 使用虚拟文件系统，无法访问本机文件、网络或系统环境变量。内存设置限制 WebAssembly 线性内存 |
+| Native | 以当前用户权限运行本机 Node.js 和 Python 3 子进程，无沙箱。可以访问文件、环境变量和网络，加载第三方模块，执行系统命令 |
+| Docker | 使用本机预装的镜像，在隔离容器中执行 |
+| 关闭 | 禁用三种语言的代码节点 |
+
+**Native 影响整个工作台**，包括节点测试、导入的代码、已启用的触发器和计划任务。请先审查脚本及工作台访问权限。只有本机可以切换模式，能修改或执行工作流的其他用户仍可使用已启用的 Native 权限。超时和取消无法撤销脚本已经产生的外部操作。Node.js 的内存设置只控制 V8 老生代堆，Python 没有硬内存上限。
+
+Native 以宿主进程的当前目录为工作目录。需要切换到项目目录时，可在宿主启动环境设置 `DSH_WORKFLOW_NATIVE_CWD`，该目录必须已存在。JavaScript 和 TypeScript 支持 `require()` 和 `await import()`，使用宿主的 Node.js 运行时，TypeScript 先去除类型。Python 支持 `import` 和 `await`。Windows 优先使用系统的 `py -3`，激活虚拟环境时使用 `python`，其他平台使用 `python3`。可通过 `DSH_WORKFLOW_PYTHON` 指定解释器可执行文件路径。
+
+显式设置 `DSH_WORKFLOW_SANDBOX`（`wasm`、`docker`、`native`、`off`）会固定模式，未识别值会关闭代码节点。移除该环境变量并重启后恢复界面保存的模式。宿主注入自定义代码执行器时优先使用该执行器。
+
+如需 Docker 模式，先准备镜像，再在启动服务的环境中显式启用。
 
 ```bash
 docker pull node:24-alpine

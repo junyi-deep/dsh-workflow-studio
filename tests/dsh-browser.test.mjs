@@ -2,9 +2,29 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { access, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import test from 'node:test'
 import { createPlaywrightBrowserServices } from '../dsh/browser.js'
+import { launchChromium } from '../dsh/chromium.js'
+
+test('missing bundled Chromium falls back to installed channels without overriding explicit options', async () => {
+  const launches = []
+  const chromium = {
+    async launch(options) {
+      launches.push(options)
+      if (!options.channel) throw new Error("Executable doesn't exist")
+      if (launches.length === 2) throw new Error('distribution is not found')
+      return 'launched'
+    },
+  }
+  assert.equal(await launchChromium(chromium, { headless: false }), 'launched')
+  assert.deepEqual(launches.map((o) => o.channel).slice(1).sort(), ['chrome', 'msedge'])
+  assert.ok(launches.every((o) => o.headless === false))
+  await assert.rejects(launchChromium(chromium, { executablePath: 'custom' }), /doesn't exist/)
+  assert.equal(launches.length, 4)
+  const missing = { launch: async () => { throw new Error("Executable doesn't exist") } }
+  await assert.rejects(launchChromium(missing, {}), { code: 'BROWSER_NOT_INSTALLED' })
+})
 
 class FakeLocator {
   constructor(page, kind, value, options) {
@@ -348,7 +368,7 @@ test('confines screenshots, uploads and downloads, including symlink traversal',
     code: 'PATH_TRAVERSAL_BLOCKED',
   })
   const screenshot = await execute(sidecar, 'screenshot', { value: { fullPage: true } })
-  assert.ok(screenshot.path.startsWith(`${resolve(dataDirectory)}/`))
+  assert.ok(screenshot.path.startsWith(resolve(dataDirectory) + sep))
   assert.ok(!screenshot.path.includes(screenshot.sessionId))
   assert.equal(await readFile(screenshot.path, 'utf8'), 'fake screenshot')
 
@@ -373,7 +393,7 @@ test('confines screenshots, uploads and downloads, including symlink traversal',
   const download = await execute(sidecar, 'download-file', {
     locator: { kind: 'getByRole', value: 'link', options: { name: 'Download' } },
   })
-  assert.ok(download.path.startsWith(resolve(dataDirectory)))
+  assert.ok(download.path.startsWith(resolve(dataDirectory) + sep))
   assert.ok(!download.path.includes(download.sessionId))
   assert.equal(download.path.endsWith('report_final.txt'), true)
   assert.equal(download.path.includes('..'), false)

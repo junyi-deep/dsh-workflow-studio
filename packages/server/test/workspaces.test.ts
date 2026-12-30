@@ -56,6 +56,40 @@ function workflow() {
   })
 }
 describe('Workflow workspace bindings', () => {
+  it('binds a native conversation before returning a create response and adopts concurrent draft requests once', async () => {
+    const { host, spaces } = directory()
+    spaces.set('', new Map())
+    const { services } = createStandaloneServices({
+      database: ':memory:',
+      recover: false,
+      dsh: { workspaces: host, listModels: () => [], listAgents: () => [], listSkills: () => [] },
+    })
+    await withApp(services, async (app) => {
+      const post = async (url: string, payload: Record<string, unknown>) => {
+        const result = await app.inject({ url: '/api/' + url, method: 'POST', payload, headers: csrf })
+        expect(result.statusCode, result.body).toBeLessThan(300)
+        return result.json()
+      }
+      const open = (payload: Record<string, unknown>) => post('dsh/designer-session', payload)
+      const definition = workflow()
+      const first = await post('workflows', { definition })
+      expect(host.create).toHaveBeenCalledTimes(1)
+      expect(spaces.get('')?.get('auto-1')).toBe(definition.name)
+      expect(await open({ workflowId: first.id })).toEqual({ sessionId: 'auto-1' })
+      expect(first.definition.settings.sessionId).toBeUndefined()
+      const draftSessionKey = crypto.randomUUID()
+      const drafts = await Promise.all([open({ draftSessionKey }), open({ draftSessionKey })])
+      expect(drafts[0]).toEqual(drafts[1])
+      const second = await post('workflows', { definition, draftSessionKey })
+      expect(await open({ workflowId: second.id })).toEqual({ sessionId: 'auto-2' })
+      definition.settings.workspaceId = 'north'
+      definition.settings.sessionId = 'manual'
+      const pinned = await post('workflows', { definition })
+      expect(await open({ workflowId: pinned.id })).toEqual({ sessionId: 'manual' })
+      expect(host.create).toHaveBeenCalledTimes(2)
+      expect(host.activate).not.toHaveBeenCalled()
+    })
+  })
   it('holds one automatic identity across concurrent branches and storage restarts, isolates identical names and recovers a failed rename', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'studio-workspace-'))
     const filename = join(tmp, 'state.db')

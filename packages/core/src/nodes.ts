@@ -849,25 +849,18 @@ function integrationExecutors(options: RegistryOptions): NodeExecutor[] {
       ),
     )
   }
-  const codeLanguages = [
-    ['javascript', adapters.code],
-    ['typescript', adapters.code],
-    ['python', adapters.code],
-  ] as const
-  for (const [language, code] of codeLanguages) {
+  for (const language of ['javascript', 'typescript', 'python'] as const) {
     result.push(
       executor(
         definition(`code-${language}`, `${language} Code`, 'code', {
           risk: 'high',
-          available: !!code,
-          unavailableReason: code
-            ? undefined
-            : 'Inject an OS-sandboxed CodeExecutionAdapter; core does not pretend process spawning alone is a security boundary',
+          available: !!adapters.code,
+          unavailableReason: adapters.code ? undefined : 'A CodeExecutionAdapter is required',
         }),
         async (context) => {
-          if (!code)
-            throw new NodeUnavailableError(`code-${language}`, 'A sandboxed CodeExecutionAdapter is required')
-          return { output: await executeIsolatedCode(code, language, context) }
+          const code = adapters.code
+          if (!code) throw new NodeUnavailableError(`code-${language}`, '代码节点已关闭')
+          return { output: await executeCode(code, language, context) }
         },
       ),
     )
@@ -899,7 +892,7 @@ async function browserConfig(context: NodeContext) {
   return config
 }
 
-async function executeIsolatedCode(
+async function executeCode(
   adapter: CodeExecutionAdapter,
   language: 'javascript' | 'typescript' | 'python',
   context: NodeContext,

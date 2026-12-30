@@ -3,14 +3,21 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { WebSocket } from 'ws'
+import { once } from 'node:events'
 import { apply } from '../dsh/index.js'
 
-const definition = JSON.parse(await readFile(new URL('../examples/04-parallel-join.json', import.meta.url), 'utf8'))
+const definition = JSON.parse(
+  await readFile(new URL('../examples/04-parallel-join.json', import.meta.url), 'utf8'),
+)
 
 async function request(origin, path, init = {}) {
   const response = await fetch(`${origin}${path}`, {
     ...init,
-    headers: { 'x-studio-csrf': '1', ...(init.body ? { 'content-type': 'application/json' } : {}), ...init.headers },
+    headers: {
+      'x-studio-csrf': '1',
+      ...(init.body ? { 'content-type': 'application/json' } : {}),
+      ...init.headers,
+    },
   })
   const body = await response.json().catch(() => null)
   assert.ok(response.ok, `${response.status}: ${JSON.stringify(body)}`)
@@ -101,6 +108,7 @@ test('Host routes real API and WebSocket traffic and releases resources', { time
       ),
     )
 
+    await verifyDesktopBrowser(origin, events)
     const eventDefinition = {
       ...definition,
       name: 'Host event trigger',
@@ -146,3 +154,65 @@ test('Host routes real API and WebSocket traffic and releases resources', { time
   }
   await assert.rejects(fetch(`${origin}/workflow-studio/api/health`))
 })
+
+async function verifyDesktopBrowser(origin, events) {
+  const url = origin.replace('http:', 'ws:') + '/workflow-studio/api/events?desktop=browser'
+  const post = (path, body) =>
+    request(origin, '/workflow-studio/api/' + path, { method: 'POST', body: JSON.stringify(body) })
+  const connect = async () => {
+    const client = new WebSocket(url, { origin })
+    const [hello] = await once(client, 'message')
+    const messages = []
+    client.on('message', (data) => {
+      const message = JSON.parse(String(data))
+      if (!message.input) return
+      messages.push(message.input)
+      client.send(
+        JSON.stringify({
+          id: message.id,
+          result: { pageId: 'guest', url: 'https://studio.test/', text: 'active' },
+        }),
+      )
+    })
+    return { client, ticket: JSON.parse(String(hello)).ticket, messages }
+  }
+  const first = await connect()
+  const other = await connect()
+  try {
+    const replay = {
+      desktopTicket: first.ticket,
+      steps: [{ operation: 'navigate', url: 'https://studio.test/' }, { operation: 'extract-text' }],
+    }
+    assert.equal((await post('browser/recorder/replay', replay)).stepsExecuted, 2)
+    assert.equal(other.messages.length, 0)
+    assert.equal(first.messages.length, 2)
+    await assert.rejects(post('browser/recorder/replay', replay), /DESKTOP_DISCONNECTED/)
+    const workflow = await post('workflows', {
+      definition: {
+        ...definition,
+        name: 'Desktop execution test',
+        nodes: [
+          definition.nodes[0],
+          { ...definition.nodes[1], type: 'browser-navigate', config: { url: 'https://studio.test/' } },
+          definition.nodes.at(-1),
+        ],
+        edges: [definition.edges[0], { id: 'finish', source: 'parallel', target: 'end' }],
+      },
+    })
+    const path = 'workflows/' + workflow.id + '/run'
+    const launch = { desktopTicket: other.ticket, confirmRisk: true }
+    await assert.rejects(post(path, { ...launch, confirmRisk: false }), /RISK_CONFIRMATION_REQUIRED/)
+    const closed = once(other.client, 'close')
+    const run = await post(path, launch)
+    await closed
+    const completed = await request(origin, '/workflow-studio/api/runs/' + run.id)
+    assert.equal(completed.state, 'SUCCESS')
+    assert.equal(other.messages.length, 1)
+    assert.equal(other.messages[0].operation, 'navigate')
+    assert.equal(JSON.stringify([completed, events]).includes(other.ticket), false)
+    await assert.rejects(post(path, launch), /DESKTOP_DISCONNECTED/)
+  } finally {
+    first.client.terminate()
+    other.client.terminate()
+  }
+}

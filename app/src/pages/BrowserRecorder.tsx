@@ -1,4 +1,6 @@
 import { ChoiceSelect } from '@/components/choice-select'
+import { withDesktopBrowser } from '@/lib/dsh-execution'
+import { desktopBrowser, startDesktopRecording, type DesktopRecording } from '@/lib/dsh-browser'
 import { recordingInputPaths } from '@dsh-workflow/shared'
 import { HelpTip } from '@/components/context-help'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -36,7 +38,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useApiData } from '@/hooks/use-api'
-import { api, downloadText, jsonBody, post } from '@/lib/api'
+import { api, ApiError, downloadText, jsonBody, post } from '@/lib/api'
 import {
   emptyList,
   makeStep,
@@ -77,7 +79,10 @@ function buildReplayInput(names: string[], values: Record<string, string>) {
   }
   return data
 }
-type Capture = { sessionId: string; replacing?: string; polling: AbortController }
+type Source =
+  | { sessionId: string; desktop?: undefined; initialUrl?: string | null }
+  | { desktop: DesktopRecording; sessionId?: undefined; initialUrl?: string }
+type Capture = Source & { replacing?: string; polling: AbortController }
 type Draft = { list: StepList; url: string; name: string; startedAt: string; dirty: boolean }
 type Modal = 'replace' | 'replay' | 'insert' | 'clear' | 'new' | 'switch' | 'source' | null
 const endpoint = '/browser/recorder/'
@@ -105,12 +110,14 @@ function fromScript(script: BrowserScript): Draft {
 // Keep each recorder route's unsaved edits in this tab only. Replay secrets
 // and CDP connection details live outside Draft and never enter this map.
 const drafts = new Map<string, { draft: Draft; baseVersion?: number }>()
-function release(sessionId: string) {
-  return api<{ recording: Recording }>(endpoint + 'stop', {
+async function release(source: Source) {
+  if (source.desktop) return source.desktop.stop()
+  const { recording } = await api<{ recording: Recording }>(endpoint + 'stop', {
     method: 'POST',
     keepalive: true,
-    ...jsonBody({ sessionId }),
+    ...jsonBody({ sessionId: source.sessionId }),
   })
+  return recording.steps
 }
 export default function BrowserRecorder() {
   const [params] = useSearchParams()
@@ -138,8 +145,13 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   const nodeId = params.get('nodeId') ?? ''
   const fromDesigner = /^\/designer\/[\w-]+(?:\?[^#]*)?$/.test(back) && !!nodeId
   const [destination, setDestination] = useState('')
-  const [cdp, setCdp] = useState(false)
+  const [mode, setMode] = useState('local')
+  const [withChat, setWithChat] = useState(false)
+  const cdp = mode === 'cdp'
+  const builtin = mode === 'builtin'
+  const supported = !!desktopBrowser()
   const [cdpEndpoint, setCdpEndpoint] = useState('http://127.0.0.1:9222')
+  const [cdpFailed, setCdpFailed] = useState(false)
   const [selected, select] = useState('')
   const [draft, setDraft] = useState<Draft>(
     () => drafts.get(key)?.draft ?? (script ? fromScript(script) : blank()),
@@ -213,8 +225,9 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     generationError ||
     scripts.error?.message ||
     statusError?.message ||
-    (status && !status.available ? status.reason : '')
-  const runnable = !plan && !!result && !!steps.length && !capture && !busy && status?.available
+    (status && !status.available && !builtin ? status.reason : '')
+  const runnable =
+    !plan && !!result && !!steps.length && !capture && !busy && (builtin ? supported : status?.available)
 
   useEffect(() => {
     if (draft.dirty) drafts.set(key, { draft, baseVersion: script?.version })
@@ -225,7 +238,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       const current = session.current
       session.current = null
       current?.polling.abort()
-      if (current) void release(current.sessionId).catch(() => {})
+      if (current) void release(current).catch(() => {})
     }
     window.addEventListener('pagehide', closeSession)
     return () => {
@@ -247,6 +260,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     if (!capture) return
     const {
       sessionId,
+      desktop,
       replacing,
       polling: { signal },
     } = capture
@@ -255,9 +269,11 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     async function poll() {
       if (!active || signal.aborted || session.current !== capture) return
       try {
-        const next = await api<RecorderStep[]>(endpoint + 'steps?sessionId=' + encodeURIComponent(sessionId), {
-          signal,
-        })
+        const next = desktop
+          ? desktop.steps.slice()
+          : await api<RecorderStep[]>(endpoint + 'steps?sessionId=' + encodeURIComponent(sessionId), {
+              signal,
+            })
         if (!active || signal.aborted || session.current !== capture) return
         setPollError('')
         if (replacing) setCandidates(next.map(protectStep))
@@ -328,21 +344,27 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     setError('')
     setPollError('')
     setBusy('start')
+    setCdpFailed(false)
     setModal(null)
     try {
       if (url && !validAddress(url)) throw new Error('请填写有效的 HTTP 或 HTTPS 网址，或者留空。')
       if (url.includes('{{'))
         throw new Error('开始录制请填写实际网址或留空。参数化网址可通过「回放」提供本次输入。')
       if (cdp && !cdpEndpoint.trim()) throw new Error('请填写本机 CDP 调试地址。')
-      const info = await post<{ sessionId: string; initialUrl?: string | null }>(endpoint + 'start', {
-        ...(url ? { url } : {}),
-        ...(cdp ? { cdpEndpoint: cdpEndpoint.trim() } : {}),
-      })
+      let info: Source
+      if (builtin) {
+        const desktop = await startDesktopRecording(url, () => void stop(), !!step, withChat && !step)
+        info = { desktop, initialUrl: desktop.initialUrl }
+      } else
+        info = await post<{ sessionId: string; initialUrl?: string | null }>(endpoint + 'start', {
+          ...(url ? { url } : {}),
+          ...(cdp ? { cdpEndpoint: cdpEndpoint.trim() } : {}),
+        })
       if (!mounted.current) {
-        await release(info.sessionId)
+        await release(info)
         return
       }
-      const next = { sessionId: info.sessionId, replacing: step?.id, polling: new AbortController() }
+      const next = { ...info, replacing: step?.id, polling: new AbortController() }
       session.current = next
       if (!step) {
         select('')
@@ -355,6 +377,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       setCapture(next)
       await refresh(true)
     } catch (cause) {
+      setCdpFailed(cause instanceof ApiError && cause.code === 'CDP_UNAVAILABLE')
       setError(message(cause))
     } finally {
       setBusy('')
@@ -370,7 +393,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     setBusy('stop')
     setError('')
     try {
-      const { recording: final } = await release(current.sessionId).catch((error) => {
+      const final = await release(current).catch((error) => {
         if (mounted.current) {
           session.current = { ...current, polling: new AbortController() }
           setCapture(session.current)
@@ -381,9 +404,9 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       setPollError('')
       setModal(null)
       if (!current.replacing) {
-        setDraft((old) => ({ ...old, list: reconcile(old.list, final.steps), dirty: true }))
+        setDraft((old) => ({ ...old, list: reconcile(old.list, final), dirty: true }))
       } else if (replace) {
-        const step = final.steps.find((item) => item.id === candidateId)
+        const step = final.find((item) => item.id === candidateId)
         if (!step) throw new Error('所选步骤已更新，请重新录制。原步骤仍保留。')
         const target = current.replacing
         edit(target, (items) =>
@@ -406,10 +429,13 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     setReplayFailure(undefined)
     setModal(null)
     try {
-      const replay = await post<Replay>(endpoint + 'replay', {
-        steps: result.recording,
-        input: { values: secrets, scriptInput: buildReplayInput(inputPaths, parameters) },
-      })
+      const replay = await withDesktopBrowser(builtin, 'DSH 内置浏览器 · 回放', (desktopTicket) =>
+        post<Replay>(endpoint + 'replay', {
+          desktopTicket,
+          steps: result.recording,
+          input: { values: secrets, scriptInput: buildReplayInput(inputPaths, parameters) },
+        }),
+      )
       setReplayed({ source: recording, result: replay })
       toast.success('已回放 ' + replay.stepsExecuted + ' 个步骤')
     } catch (cause) {
@@ -444,7 +470,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   const selectedIndex = steps.findIndex((s) => s.id === selected)
   const current = steps[selectedIndex]
   const locked = !!capture || !!busy || !!plan
-  const canRecord = !!status?.available || (cdp && !!status)
+  const canRecord = builtin ? supported : !!status?.available || (cdp && !!status)
   const ready = !!result && !!draft.name.trim() && !!steps.length && !locked
   const saveLabel = fromDesigner ? '保存并返回画布' : '保存脚本'
   const latest = scripts.data?.find((s) => s.id === script?.id)
@@ -598,17 +624,31 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
           </span>
         </div>
         <div className="graph-actions">
-          <ActionButton
-            size="sm"
-            variant={assistant ? 'secondary' : 'ghost'}
-            label="AI 录制助手"
-            aria-pressed={assistant}
-            tooltip="用自然语言生成操作，探索页面或修复回放步骤"
-            onClick={() => (assistant ? closeAssistant() : showAssistant(true))}
-          >
-            <Sparkles />
-            <span className="graph-word">AI 助手</span>
-          </ActionButton>
+          {builtin ? (
+            <ActionButton
+              size="sm"
+              variant={withChat ? 'secondary' : 'ghost'}
+              label="DSH 会话录制"
+              aria-pressed={withChat}
+              tooltip="开启后，开始录制时同步创建 DSH 会话，在左侧对话和标注网页"
+              onClick={() => (capture?.desktop ? capture.desktop.openChat() : setWithChat(!withChat))}
+            >
+              <Sparkles />
+              <span className="graph-word">{withChat ? '会话录制已开启' : '会话录制'}</span>
+            </ActionButton>
+          ) : (
+            <ActionButton
+              size="sm"
+              variant={assistant ? 'secondary' : 'ghost'}
+              label="AI 录制助手"
+              aria-pressed={assistant}
+              tooltip="用自然语言生成操作，探索页面或修复回放步骤"
+              onClick={() => (assistant ? closeAssistant() : showAssistant(true))}
+            >
+              <Sparkles />
+              <span className="graph-word">AI 助手</span>
+            </ActionButton>
+          )}
           <ActionButton
             label="预览与下载"
             tooltip="查看并下载 Playwright 脚本或步骤 JSON"
@@ -649,8 +689,14 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             }
           />
           <ActionButton
-            label="在独立浏览器回放"
-            tooltip={recording.initialUrl ? '在独立浏览器中回放当前步骤' : '独立回放需要先添加「打开网页」步骤'}
+            label={builtin ? '在 DSH 内置浏览器回放' : '在独立浏览器回放'}
+            tooltip={
+              recording.initialUrl
+                ? builtin
+                  ? '使用录制时的 DSH 登录状态回放'
+                  : '在独立浏览器中回放当前步骤'
+                : '回放需要先添加「打开网页」步骤'
+            }
             variant="ghost"
             size="sm"
             disabled={!runnable || !recording.initialUrl}
@@ -709,12 +755,20 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       <section className="rec-controls" aria-label="录制控制">
         <ChoiceSelect
           aria-label="录制方式"
-          data-tip="选择独立浏览器或连接本地 Chromium 调试端口"
-          value={cdp ? 'cdp' : 'local'}
+          data-tip={
+            supported ? '选择 DSH 内置浏览器、独立浏览器或本机 CDP' : '选择独立浏览器或连接本地 Chromium 调试端口'
+          }
+          value={mode}
           disabled={locked}
-          onValueChange={(nextValue) => setCdp(nextValue === 'cdp')}
+          onValueChange={(nextValue) => {
+            setMode(nextValue)
+            if (nextValue === 'builtin') showAssistant(false)
+            setError('')
+            setCdpFailed(false)
+          }}
         >
           <option value="local">独立浏览器</option>
+          {supported && <option value="builtin">DSH 内置浏览器</option>}
           <option value="cdp">连接 CDP</option>
         </ChoiceSelect>
         {cdp && (
@@ -747,11 +801,22 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             }}
           />
         </label>
+        {capture?.desktop && (
+          <Button variant="outline" size="sm" disabled={!!busy} onClick={capture.desktop.show}>
+            查看浏览器
+          </Button>
+        )}
         {!capture ? (
           <ActionButton
             label="开始录制"
             size="sm"
-            tooltip={cdp ? '连接本地 CDP 并采集当前页面操作' : '打开独立浏览器并采集网页操作'}
+            tooltip={
+              builtin
+                ? '在 DSH 内置浏览器中新开专用录制页，无需调试端口'
+                : cdp
+                  ? '连接本地 CDP 并采集当前页面操作'
+                  : '打开独立浏览器并采集网页操作'
+            }
             disabled={locked || !canRecord}
             loading={busy === 'start'}
             onClick={() => (steps.length ? setModal('new') : void start())}
@@ -777,7 +842,28 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       {warning && (
         <div role="alert" className="graph-notice">
           {warning}
-          {replayFailure?.source === recording && !assistant && (
+          {cdp &&
+            cdpFailed &&
+            /Windows/i.test(navigator.userAgent) &&
+            /^http:\/\/(127\.0\.0\.1|localhost):9222\/?$/i.test(cdpEndpoint.trim()) && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(
+                      String.raw`Start-Process msedge.exe ('--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir="' + $env:TEMP + '\dsh-cdp"')`,
+                    )
+                    toast.success('在 PowerShell 执行后重新连接。录制结束后请关闭调试窗口。')
+                  } catch {
+                    toast.error('无法复制命令，请参阅安装指南。')
+                  }
+                }}
+              >
+                复制 Edge 调试命令
+              </Button>
+            )}
+          {replayFailure?.source === recording && !assistant && !builtin && (
             <ActionButton
               size="sm"
               variant="outline"
@@ -877,14 +963,19 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
         )}
       </div>
       <footer className="rec-footer">
-        <span role="status" className="rec-state" data-live={!!capture} data-ok={!!status?.available}>
+        <span
+          role="status"
+          className="rec-state"
+          data-live={!!capture}
+          data-ok={builtin ? supported : !!status?.available}
+        >
           {capture
             ? replacing
               ? '正在重录单步'
               : '正在录制'
             : loading
               ? '正在检查浏览器'
-              : !status?.available
+              : !status?.available && !builtin
                 ? '浏览器不可用'
                 : replayResult
                   ? '回放 ' + replayResult.status + ' · ' + replayResult.stepsExecuted + ' 步'
@@ -907,11 +998,13 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
           text={
             capture
               ? '在浏览器中操作，步骤会自动加入流程图。'
-              : !steps.length && cdp
-                ? '只连接本机调试端口，停止录制后保留外部浏览器。'
-                : steps.length && !recording.initialUrl
-                  ? '此脚本需要前序页面。独立回放请先加「打开网页」。'
-                  : '选择连线插入操作，点击节点编辑，拖动节点排序。'
+              : builtin
+                ? '内置回放会复用录制时的登录状态。运行工作流时也可选择 DSH 内置浏览器。'
+                : !steps.length && cdp
+                  ? '只连接本机调试端口，停止录制后保留外部浏览器。'
+                  : steps.length && !recording.initialUrl
+                    ? '此脚本需要前序页面。独立回放请先加「打开网页」。'
+                    : '选择连线插入操作，点击节点编辑，拖动节点排序。'
           }
         />
         <ActionButton
@@ -1033,6 +1126,11 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
               </div>
               {error && <p role="alert">{error}</p>}
               <DialogFooter>
+                {capture?.desktop && (
+                  <Button variant="outline" disabled={!!busy} onClick={capture.desktop.show}>
+                    查看浏览器
+                  </Button>
+                )}
                 <Button variant="outline" disabled={!!busy} onClick={close}>
                   保留原步骤
                 </Button>
@@ -1049,6 +1147,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
               <DialogHeader>
                 <DialogTitle>回放 {steps.length} 个步骤</DialogTitle>
                 <DialogDescription>
+                  {builtin && '将使用 DSH 内置浏览器，复用录制时的登录状态。'}
                   操作将作用于真实网页。请确认目标地址和操作内容。输入值只用于本次回放。
                 </DialogDescription>
               </DialogHeader>

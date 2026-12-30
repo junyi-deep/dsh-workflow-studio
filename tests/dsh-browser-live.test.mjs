@@ -6,6 +6,85 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchCdpFixture } from './fixtures/cdp-browser.mjs'
 import { createPlaywrightBrowserServices } from '../dsh/browser.js'
+import { chromium } from 'playwright'
+import { installGuestRecorder, recorderInitScript, SENSITIVE_FIELD, visibleUrl } from '../dsh/recorder-script.js'
+import { guestAction } from '../dsh/guest-action.js'
+import { describeSelection } from '../app/src/lib/recording-chat.ts'
+
+test(
+  'desktop actions address recorded controls and annotations omit form data',
+  {
+    skip: process.env.DSH_TEST_LIVE_BROWSER !== '1',
+    timeout: 30_000,
+  },
+  async () => {
+    const browser = await chromium.launch({ channel: process.env.DSH_TEST_CDP_CHANNEL || 'chromium' })
+    try {
+      const page = await browser.newPage()
+      await page.setContent(`<label>Order <input></label><input type="password" placeholder="private hint">
+      <button onclick="document.querySelector('output').innerText='done'">Submit order</button><output></output>`)
+      const action = (operation, locator, value) => page.evaluate(guestAction, { operation, locator, value })
+      const order = { kind: 'getByLabel', value: 'Order', options: { exact: true } }
+      await action('fill', order, 'test-reference')
+      await action('type', order, '-2')
+      await action('fill', { kind: 'getByPlaceholder', value: 'private hint' }, 'dummy-password')
+      assert.equal(await page.getByLabel('Order').inputValue(), 'test-reference-2')
+      const hints = await page.evaluate(describeSelection, { x: 0, y: 0, w: 1, h: 1 })
+      assert.match(hints.join(' '), /Submit order/)
+      assert.doesNotMatch(hints.join(' '), /dummy-password|test-reference|private hint/)
+      assert.equal(await page.locator('output').innerText(), '')
+      await action('click', { kind: 'getByRole', value: 'button', options: { name: 'Submit order', exact: true } })
+      assert.deepEqual(await action('extract-text', { kind: 'locator', value: 'output' }), { text: 'done' })
+      assert.equal((await action('wait', { kind: 'getByText', value: 'later' })).pending, true)
+    } finally {
+      await browser.close()
+    }
+  },
+)
+
+test(
+  'desktop guest returns interactions without logging input and flushes pending masked fields',
+  { skip: process.env.DSH_TEST_LIVE_BROWSER !== '1', timeout: 30_000 },
+  async () => {
+    const browser = await chromium.launch({ channel: process.env.DSH_TEST_CDP_CHANNEL || 'chromium' })
+    try {
+      const page = await browser.newPage()
+      const logs = []
+      page.on('console', (event) => logs.push(event.text()))
+      await page.route('https://studio.test/**', (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body: '<label>Ref<input></label><input type="password"><button onclick="history.pushState({}, \'\', \'/next\')">Next</button>',
+        }),
+      )
+      const options = { bindingName: '__guest', sensitivePattern: SENSITIVE_FIELD.source }
+      const install = '(' + installGuestRecorder + ')(' + recorderInitScript + ',' + JSON.stringify(options) + ')'
+      await page.goto('https://studio.test/?token=private')
+      await page.evaluate(install)
+      const [opened] = await page.evaluate('window.__guest_read(false)')
+      assert.equal(visibleUrl(opened.url), 'https://studio.test/?token=%5BREDACTED%5D')
+      const interaction = page.evaluate('window.__guest_read(false)')
+      await page.getByLabel('Ref').fill('test-reference')
+      await page.getByRole('button').click()
+      const batch = await interaction
+      if (batch.at(-1)?.operation !== 'navigate')
+        batch.push(...(await page.evaluate('window.__guest_read(false)')))
+      assert.equal(batch.find((event) => event.operation === 'fill').value, 'test-reference')
+      assert.equal(batch.at(-2).operation, 'click')
+      assert.equal(batch.at(-1).url, 'https://studio.test/next')
+      await page.locator('[type=password]').fill('dummy-test-value')
+      const waiting = page.evaluate('window.__guest_read(false)')
+      const last = await page.evaluate('window.__guest_read(true)')
+      const all = [...(await waiting), ...last]
+      assert.equal(all.at(-1).value, '[REDACTED]')
+      assert.equal(all.at(-1).sensitive, true)
+      assert.doesNotMatch(logs.join('\n'), /test-reference|dummy-test-value|token=private/)
+      assert.equal(await page.evaluate('typeof window.__guest_stop'), 'undefined')
+    } finally {
+      await browser.close()
+    }
+  },
+)
 
 // Opt-in because it launches the actual locally installed Chromium binary.
 test(

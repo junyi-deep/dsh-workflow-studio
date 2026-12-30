@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow-studio",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "icon": "./icon.svg",
   "private": true,
   "type": "module",
@@ -27,6 +27,7 @@
     "icon.svg",
     "dsh/client.js",
     "plugin/index.js",
+    "packages/core/wasm-runner.mjs",
     "plugin/ui/index.html",
     "plugin/ui/THIRD-PARTY-NOTICES.md",
     "plugin/ui/assets/*.js",
@@ -91,6 +92,8 @@
     "test:matrix": "node --test scripts/order-portal/warehouse.test.mjs && node scripts/verify-node-matrix.mjs && node scripts/verify-browser-node-matrix.mjs && node scripts/verify-trigger-matrix.mjs"
   },
   "dependencies": {
+    "@runno/sandbox": "0.10.3",
+    "@runno/wasi": "0.10.3",
     "playwright": "1.66.1",
     "jsep": "^1.4.0",
     "zod": "^4.3.5",

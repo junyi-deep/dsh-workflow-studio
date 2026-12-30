@@ -87,7 +87,7 @@ import {
 } from './workbench/insert'
 import { draftKey, problem, putDraft, useDocument } from './workbench/editor'
 
-const CopilotPanel = lazy(() => import('./Copilot').then((module) => ({ default: module.CopilotPanel })))
+const DesignerSession = lazy(() => import('./DesignerSession'))
 
 const clearSelection = <T extends { selected?: boolean }>(item: T) =>
   item.selected ? { ...item, selected: false } : item
@@ -110,16 +110,16 @@ function Editor({
     () => catalog.filter((item) => item.category !== 'browser' || item.type === 'browser-script'),
     [catalog],
   )
-  const editor = useDocument(initial, draftId)
+  const [panel, showPanel] = useState<'settings' | 'session' | null>(() =>
+    new URLSearchParams(route.search).has('assistant') ? 'session' : null,
+  )
+  const editor = useDocument(initial, draftId, panel === 'session')
   const { state, update, save, saving, dirty, base, conflict, recovered, error } = editor
   const { present: doc, revision } = state
   const { nodes, edges, meta } = doc
   const [compact, setCompact] = useState(window.innerWidth < 1060)
   const [palette, showPalette] = useState(
     window.innerWidth >= 1060 && !(window.innerWidth < 1280 && new URLSearchParams(route.search).has('assistant')),
-  )
-  const [panel, showPanel] = useState<'settings' | 'copilot' | null>(() =>
-    new URLSearchParams(route.search).has('assistant') ? 'copilot' : null,
   )
   const [fit, refit] = useState(0)
   const [locked, lock] = useState(false)
@@ -280,7 +280,7 @@ function Editor({
     !saving &&
     !dragging.length &&
     !preview &&
-    panel !== 'copilot' &&
+    panel !== 'session' &&
     !issues.length &&
     !editor.localError &&
     !editor.incomplete
@@ -802,17 +802,17 @@ function Editor({
           <ActionButton
             variant="ghost"
             size="sm"
-            label="AI 助手"
-            tooltip="在画布旁打开 Copilot"
-            aria-pressed={panel === 'copilot'}
+            label="DSH 会话"
+            tooltip="打开 DSH 原生会话，引用节点或进行 AI 编排"
+            aria-pressed={panel === 'session'}
             onClick={() => {
               if (compact) showPalette(false)
-              else if (panel !== 'copilot') refit((v) => v + 1)
-              showPanel(panel === 'copilot' ? null : 'copilot')
+              else if (panel !== 'session') refit((v) => v + 1)
+              showPanel(panel === 'session' ? null : 'session')
             }}
           >
             <Sparkles aria-hidden />
-            <span className="graph-word">AI 助手</span>
+            <span className="graph-word">DSH 会话</span>
           </ActionButton>
           <ActionButton
             variant="outline"
@@ -999,7 +999,7 @@ function Editor({
             onNodeClick={(event, node) => {
               if (selectMode) toggleItem('node', node.id)
               else if (!event.metaKey && !event.ctrlKey && !event.shiftKey) {
-                if (!runId) openProperties()
+                if (!runId && panel !== 'session') openProperties()
                 if (selection.length > 1)
                   update(
                     (current) => ({
@@ -1031,7 +1031,7 @@ function Editor({
               }, 'view')
             }}
             onPaneClick={() => {
-              if (panel !== 'copilot') showPanel(null)
+              if (panel !== 'session') showPanel(null)
             }}
             onDrop={(event) => {
               event.preventDefault()
@@ -1227,12 +1227,12 @@ function Editor({
         </section>
         {panel && (
           <aside
-            className={'graph-properties ' + (panel === 'copilot' ? 'graph-assistant' : '')}
-            aria-label={panel === 'copilot' ? 'AI 助手' : '配置面板'}
+            className={'graph-properties ' + (panel === 'session' ? 'graph-assistant' : '')}
+            aria-label={panel === 'session' ? 'DSH 会话' : '配置面板'}
           >
             <div className="panel-title">
-              <h2>{panel === 'copilot' ? 'AI 编排' : selected ? '节点配置' : edge ? '连线配置' : '工作流设置'}</h2>
-              {panel !== 'copilot' && (selected || edge) && (
+              <h2>{panel === 'session' ? 'DSH 会话' : selected ? '节点配置' : edge ? '连线配置' : '工作流设置'}</h2>
+              {panel !== 'session' && (selected || edge) && (
                 <ActionButton
                   label="工作流设置"
                   tooltip="配置分类、说明和并发等选项"
@@ -1264,12 +1264,14 @@ function Editor({
               </ActionButton>
             </div>
             <div className="pretty-scroll min-h-0 flex-1 overflow-auto">
-              {panel === 'copilot' ? (
+              {panel === 'session' ? (
                 <Suspense fallback={<PageLoading />}>
-                  <CopilotPanel
+                  <DesignerSession
+                    key={JSON.stringify([base?.id, definition.settings.workspaceId, definition.settings.sessionId])}
+                    draftSessionKey={editor.draftSessionKey}
                     canvas={definition}
                     focusedId={selected?.id}
-                    definition={fresh || !nodes.length ? undefined : definition}
+                    generate={!base && (fresh || !nodes.length)}
                     workflowId={base?.id}
                     version={base?.version}
                     onApply={(next: Definition) => {

@@ -191,9 +191,9 @@ await verifyUi(async ({ origin }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     assert.deepEqual(errors, [])
     console.log('Canvas drag, undo, compatible insert, flow pulses, split, keyboard, lock passed.')
-    await button('AI 助手').click()
-    await expect(page.getByLabel('描述工作流需求')).toBeVisible()
-    await expect(button('DSH 会话')).toHaveCount(0)
+    await button('DSH 会话').click()
+    await expect(page.getByText(/请从 DSH 打开工作台/)).toBeVisible()
+    await expect(page.getByLabel('描述工作流需求')).toHaveCount(0)
     await expect(button('粘贴提案')).toHaveCount(0)
   } finally {
     await browser.close()

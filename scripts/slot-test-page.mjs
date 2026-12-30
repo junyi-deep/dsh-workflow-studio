@@ -1,15 +1,15 @@
 import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 
-export async function createSlotPage(browser) {
+export async function createSlotPage(browser, origin = 'http://studio.test') {
   const page = await browser.newPage()
   const errors = []
   page.setDefaultTimeout(4000)
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.route('http://studio.test/**', (route) =>
+  await page.route(origin === 'http://studio.test' ? origin + '/**' : origin + '/fixture-shell', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<main></main><textarea></textarea>' }),
   )
-  await page.goto('http://studio.test/')
+  await page.goto(origin + (origin === 'http://studio.test' ? '/' : '/fixture-shell'))
   const { outputFiles } = await build({
     stdin: {
       contents: `import * as React from 'react'

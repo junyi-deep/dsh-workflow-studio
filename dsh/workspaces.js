@@ -74,6 +74,8 @@ export function createDshWorkspaces(ctx) {
     })
   }
   function has(workspaceId, sessionId) {
+    // An empty key delegates workspace selection to DSH for designer sessions.
+    if (!workspaceId) return !sessionId || !registry().archivedSessionIds?.includes(sessionId)
     const space = registry()?.get?.(workspaceId)
     return !!space && (!sessionId || members(space).includes(sessionId))
   }
@@ -97,7 +99,7 @@ export function createDshWorkspaces(ctx) {
     has,
     activate,
     async create(workspaceId) {
-      const result = await sessions().create({ workspaceId })
+      const result = await sessions().create(workspaceId ? { workspaceId } : {})
       if (!result?.sessionId) throw Error('未获取到 DSH 会话。')
       return result.sessionId
     },

@@ -22,8 +22,11 @@ import { AdvancedEditor } from './AdvancedEditor'
 import { HelpTip } from '@/components/context-help'
 import { withVariables } from './variables'
 import { RunVariables } from './NodeData'
+import { desktopBrowser } from '@/lib/dsh-browser'
+import { withDesktopBrowser } from '@/lib/dsh-execution'
 
 export type RunInput = {
+  desktopTicket?: string
   input: unknown
   triggerNodeId?: string
   priority: number
@@ -59,6 +62,9 @@ export function RunDialog({
   const [priority, setPriority] = useState(0)
   const [timeout, setTimeoutValue] = useState(definition.settings.maxExecutionMs)
   const [confirmed, confirm] = useState(false)
+  const [browser, setBrowser] = useState('local')
+  const canChooseBrowser =
+    !!desktopBrowser() && definition.nodes.some((node) => /^browser(?:-|$)|^subworkflow$/.test(node.type))
   const [values, changeValues] = useState<Record<string, string>>({})
   const variables = definition.settings.variables ?? []
   const [busy, setBusy] = useState(false)
@@ -94,13 +100,16 @@ export function RunDialog({
     setBusy(true)
     setError('')
     try {
-      await run({
-        input: payload,
-        triggerNodeId: entry,
-        priority,
-        timeoutMs: timeout,
-        confirmRisk: confirmed,
-      })
+      await withDesktopBrowser(browser === 'builtin', 'DSH 内置浏览器 · 工作流', (desktopTicket) =>
+        run({
+          desktopTicket,
+          input: payload,
+          triggerNodeId: entry,
+          priority,
+          timeoutMs: timeout,
+          confirmRisk: confirmed,
+        }),
+      )
     } catch (cause) {
       submitting.current = false
       setBusy(false)
@@ -122,6 +131,24 @@ export function RunDialog({
           </DialogDescription>
         </DialogHeader>
         <fieldset className="contents" disabled={busy}>
+          {canChooseBrowser && (
+            <div className="space-y-2">
+              <Choice
+                title="执行浏览器"
+                value={browser}
+                set={setBrowser}
+                options={[
+                  ['local', '独立浏览器'],
+                  ['builtin', 'DSH 内置浏览器'],
+                ]}
+              />
+              {browser === 'builtin' && (
+                <p className="text-xs text-muted-foreground">
+                  复用本次 DSH 桌面会话中录制页的登录状态。请保持工作台打开，仅运行可信工作流。
+                </p>
+              )}
+            </div>
+          )}
           {triggers.length > 1 && (
             <Choice
               title="触发入口"

@@ -27,6 +27,7 @@ export interface WorkspaceProvider {
 
 export class WorkspaceBindings {
   private readonly queue = new Map<string, Promise<void>>()
+  private readonly drafts = new Map<string, { workspace: string; created: number; session: Promise<string> }>()
   constructor(
     private storage: Storage,
     private provider?: WorkspaceProvider,
@@ -63,13 +64,45 @@ export class WorkspaceBindings {
     } else this.storage.db.prepare('DELETE FROM workflow_workspace_defaults WHERE singleton=1').run()
     return { defaultId: id }
   }
-  async parent(id: string, workflow: WorkflowDefinition, signal: AbortSignal) {
+  async draft(key: string, workspaceId?: string, pin?: string) {
+    const host = this.provider
+    const workspace = workspaceId || this.current() || ''
+    if (!host?.available()) throw unavailable('DSH')
+    if (!host.has(workspace, pin) || (pin && !workspace))
+      throw new StudioError(409, 'SESSION_UNAVAILABLE', '请重新选择工作区或绑定会话。')
+    if (pin) return pin
+    for (const [id, entry] of this.drafts) if (entry.created < Date.now() - 86400000) this.drafts.delete(id)
+    const existing = this.drafts.get(key)
+    if (existing?.workspace === workspace) return existing.session
+    const entry = { workspace, created: Date.now(), session: host.create(workspace) }
+    this.drafts.set(key, entry)
+    try {
+      return await entry.session
+    } catch {
+      if (this.drafts.get(key) === entry) this.drafts.delete(key)
+      throw new StudioError(503, 'SESSION_UNAVAILABLE', 'DSH 会话创建失败，请重试。')
+    }
+  }
+  async designer(id: string, workflow: WorkflowDefinition, draftKey?: string) {
+    if (!this.provider?.available()) throw unavailable('DSH')
+    const draft = draftKey && this.drafts.get(draftKey)
+    if (draftKey) this.drafts.delete(draftKey)
+    return this.parent(id, workflow, new AbortController().signal, {
+      draft: draft || undefined,
+    })
+  }
+  async parent(
+    id: string,
+    workflow: WorkflowDefinition,
+    signal: AbortSignal,
+    designer?: { draft?: { workspace: string; session: Promise<string> } },
+  ) {
     signal.throwIfAborted()
-    const workspaceId = workflow.settings.workspaceId || this.current()
+    const workspaceId = workflow.settings.workspaceId || this.current() || ''
     const pin = workflow.settings.sessionId
     if (!workspaceId) {
       if (pin) throw new WorkflowError('绑定会话需要指定工作区。', 'WORKSPACE_REQUIRED')
-      return
+      if (!designer) return
     }
     const host = this.provider
     if (!host?.available() || !host.has(workspaceId))
@@ -92,7 +125,7 @@ export class WorkspaceBindings {
       await previous
       signal.throwIfAborted()
       if (pin) {
-        await host.activate(workspaceId, pin)
+        if (!designer) await host.activate(workspaceId, pin)
         signal.throwIfAborted()
         return pin
       }
@@ -105,7 +138,11 @@ export class WorkspaceBindings {
       if (row && !host.has(workspaceId, String(row.session_id))) row = undefined
       if (!row) {
         if (!host.has(workspaceId)) throw new Error('Workspace unavailable')
-        const sessionId = await host.create(workspaceId)
+        const draft = designer?.draft
+        const previousId =
+          draft?.workspace === workspaceId ? await draft.session.catch(() => undefined) : undefined
+        const sessionId =
+          previousId && host.has(workspaceId, previousId) ? previousId : await host.create(workspaceId)
         // Persist before naming so an interrupted rename is retried, not a create.
         db.prepare(
           'INSERT OR REPLACE INTO workflow_workspace_sessions(workflow_id,workspace_id,session_id) VALUES (?,?,?)',
@@ -113,7 +150,7 @@ export class WorkspaceBindings {
         row = { session_id: sessionId, applied_title: null }
       }
       const sessionId = String(row.session_id)
-      await host.activate(workspaceId, sessionId)
+      if (!designer) await host.activate(workspaceId, sessionId)
       const title = workflow.name.trim() || '未命名工作流'
       if (row.applied_title !== title) {
         await host.rename(sessionId, title)
@@ -137,6 +174,29 @@ export class WorkspaceBindings {
 }
 
 export function registerWorkspaceRoutes(app: FastifyInstance, services: StudioServices) {
+  app.post('/api/dsh/designer-session', async (request, reply) => {
+    if (!services.workspaces) throw unavailable('DSH')
+    const input = parseInput(
+      z.union([
+        z.strictObject({ workflowId: z.string().uuid() }),
+        z.strictObject({
+          draftSessionKey: z.string().uuid(),
+          workspaceId: z.string().min(1).max(256).optional(),
+          sessionId: z.string().min(1).max(256).optional(),
+        }),
+      ]),
+      request.body,
+    )
+    reply.header('cache-control', 'no-store')
+    const sessionId =
+      'workflowId' in input
+        ? await services.workspaces.designer(
+            input.workflowId,
+            (await services.workflows.get(input.workflowId)).definition,
+          )
+        : await services.workspaces.draft(input.draftSessionKey, input.workspaceId, input.sessionId)
+    return { sessionId }
+  })
   app.get('/api/dsh/workspaces', async (request, reply) => {
     const { workflowId } = parseInput(z.object({ workflowId: z.string().uuid().optional() }), request.query)
     reply.header('cache-control', 'no-store')

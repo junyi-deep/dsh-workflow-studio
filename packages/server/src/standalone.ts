@@ -3,6 +3,9 @@ import { mkdirSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, extname, resolve, sep } from 'node:path'
 import {
+  codeModeSchema,
+  type CodeMode,
+  type CodeSettings,
   workflowDefinitionSchema,
   type Credential,
   type ExecutionEvent,
@@ -14,6 +17,8 @@ import {
   WorkflowEngine,
   WorkflowError,
   createDockerSandbox,
+  createNativeExecutor,
+  createWasmSandbox,
   createDefaultRegistry,
   type AdapterPorts,
 } from '@dsh-workflow/core'
@@ -152,7 +157,23 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
   const adapters = { ...options.adapters }
   const workspaces = new WorkspaceBindings(storage, options.dsh?.workspaces)
   adapters.workspaceParent ??= (id, workflow, signal) => workspaces.parent(id, workflow, signal)
-  if (!adapters.code && process.env.DSH_WORKFLOW_SANDBOX === 'docker') adapters.code = createDockerSandbox()
+  const override = process.env.DSH_WORKFLOW_SANDBOX
+  const saved = storage.db.prepare('SELECT mode FROM workflow_code_settings WHERE singleton=1').get()
+  let codeSettings: CodeSettings = adapters.code
+    ? { mode: 'custom', locked: 'host' }
+    : {
+        mode: codeModeSchema.catch('off').parse(override || saved?.mode || 'wasm'),
+        ...(override ? { locked: 'environment' as const } : {}),
+      }
+  function executor(mode: CodeMode) {
+    switch (mode) {
+      case 'native': return createNativeExecutor()
+      case 'docker': return createDockerSandbox()
+      case 'wasm': return createWasmSandbox()
+      case 'off': return undefined
+    }
+  }
+  if (codeSettings.mode !== 'custom') adapters.code = executor(codeSettings.mode)
   const registry = createDefaultRegistry({ adapters, dataDirectory })
   const engine = new WorkflowEngine(storage, registry, { adapters })
   const triggerManager = new TriggerManager(storage, engine, dataDirectory)
@@ -190,7 +211,23 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
     return current
   }
   const releasing = new Set<Promise<void>>()
+  // Only the choice of browser survives a restart, never a socket ticket or login data.
+  const desktop = options.browser?.desktop
+  if (desktop) storage.db.exec('CREATE TABLE IF NOT EXISTS studio_desktop_runs (id TEXT PRIMARY KEY REFERENCES workflow_runs(id) ON DELETE CASCADE)')
+  const isDesktop = (id: string) => !!desktop && !!storage.db.prepare('SELECT 1 FROM studio_desktop_runs WHERE id=?').get(id)
+  const rememberDesktop = (id: string) => storage.db.prepare('INSERT OR IGNORE INTO studio_desktop_runs(id) VALUES (?)').run(id)
+  function checkRetry(id: string) {
+    if (isDesktop(id))
+      throw new StudioError(409, 'DESKTOP_DISCONNECTED', '请从工作流的运行对话框重新选择 DSH 内置浏览器。')
+  }
   engine.events.on('run.updated', (event: ExecutionEvent) => {
+    const run = event.payload as WorkflowRun
+    if (desktop && run.state === 'RUNNING' && !desktop.has(event.runId)) {
+      if (run.parentRunId && desktop.has(run.parentRunId)) {
+        rememberDesktop(event.runId)
+        desktop.inherit(event.runId, run.parentRunId)
+      } else if (isDesktop(event.runId)) desktop.inherit(event.runId)
+    }
     if (browser?.closeRun && ['SUCCESS', 'FAILED', 'CANCELLED'].includes((event.payload as WorkflowRun).state)) {
       const cleanup = browser.closeRun(event.runId).finally(() => releasing.delete(cleanup))
       releasing.add(cleanup)
@@ -269,9 +306,26 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       browser: Boolean(adapters.browser),
       recorder: Boolean(options.browser),
       persistence: 'sqlite',
-      sandbox: Boolean(adapters.code),
+      sandbox: codeSettings.mode === 'wasm' || codeSettings.mode === 'docker',
+      codeSettings,
       credentials: Boolean(options.masterKey),
     }),
+    setCodeMode(mode, confirmNative) {
+      if (codeSettings.locked)
+        throw new StudioError(409, 'CODE_MODE_LOCKED', '代码执行模式已由宿主或环境变量指定。')
+      if (mode === 'native' && !confirmNative)
+        throw new StudioError(409, 'NATIVE_CONFIRMATION_REQUIRED', '请确认所有代码节点都可使用当前用户的本机权限。')
+      const next = executor(mode)
+      storage.db.prepare('INSERT OR REPLACE INTO workflow_code_settings(singleton, mode) VALUES (1, ?)').run(mode)
+      adapters.code = next
+      for (const language of ['javascript', 'typescript', 'python']) {
+        const definition = registry.get('code-' + language).definition
+        definition.available = !!next
+        definition.unavailableReason = next ? undefined : '代码节点已关闭'
+      }
+      codeSettings = { mode }
+      return codeSettings
+    },
     stats: (timezone) => stats(storage, timezone),
     nodes: async () => {
       await availability()
@@ -300,10 +354,20 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
           })),
       list: (query) => listWorkflows(storage, query, (id) => enrich(requireWorkflow(storage, id))),
       get: (id) => enrich(requireWorkflow(storage, id)),
-      create: (definition) => {
+      create: async (definition, draftSessionKey) => {
         checkForSave(definition, registry, storage)
         // Activation is deliberately separate. Importing or autosaving never arms a trigger.
-        return enrich(engine.saveWorkflow(definition))
+        const record = engine.saveWorkflow(definition)
+        // The workflow is already durable. Retry host failures on opening the
+        // panel rather than making clients retry a successful POST.
+        if (options.dsh?.workspaces?.available()) {
+          try {
+            await workspaces.designer(record.id, definition, draftSessionKey)
+          } catch {
+            return { ...enrich(record), sessionPending: true }
+          }
+        }
+        return enrich(record)
       },
       update,
       activate: async (id, version, enabled, confirmed) => {
@@ -362,7 +426,10 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       run: (id, input) => {
         const workflow = requireWorkflow(storage, id)
         checkVersion(workflow, input.expectedVersion ?? input.version)
-        assertRunnable(workflow.definition, registry, storage, true)
+        const ticket = input.desktopTicket
+        if (ticket && (!desktop?.available(ticket) || input.idempotencyKey))
+          throw new StudioError(409, 'DESKTOP_DISCONNECTED', '请在 DSH 桌面工作台重新启动内置浏览器。')
+        assertRunnable(workflow.definition, registry, storage, !!input.confirmRisk, !!ticket)
         return engine.startRun(id, input.input ?? null, {
           version: workflow.version,
           triggerNodeId: selectEntry(workflow, input.triggerNodeId),
@@ -371,7 +438,10 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
           timeoutMs: input.timeoutMs,
           batchId: input.batchId,
           batchConcurrency: input.batchConcurrency,
-        })
+        }, ticket && desktop ? (runId) => {
+          desktop.bind(ticket, runId)
+          rememberDesktop(runId)
+        } : undefined)
       },
       restore: (id, version, expectedVersion) => update(id, historical(id, version).definition, expectedVersion),
     },
@@ -396,6 +466,7 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       },
       retry: (id) => {
         const previous = requireRun(storage, id)
+        checkRetry(id)
         if (!['FAILED', 'CANCELLED'].includes(previous.state))
           throw new StudioError(409, 'RUN_NOT_RETRYABLE', '只有失败或取消的执行才能重试。')
         return engine.startRun(previous.workflowId, storage.getExecutionValue('workflow_runs', id, 'input'), {
@@ -409,6 +480,7 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       },
       retryFrom: (id, nodeId) => {
         requireRun(storage, id)
+        checkRetry(id)
         return engine.retryFrom(id, nodeId)
       },
     },

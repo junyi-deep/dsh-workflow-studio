@@ -1,5 +1,7 @@
 import type {
   Capabilities,
+  CodeMode,
+  CodeSettings,
   Credential,
   DashboardStats,
   ExecutionEvent,
@@ -176,6 +178,7 @@ export interface BrowserGenerateInput {
 }
 
 export interface BrowserReplayInput {
+  desktopTicket?: string
   sessionId?: string
   steps?: unknown
   input?: unknown
@@ -188,6 +191,12 @@ export type ObservedPage = {
   ) => Promise<{ checked: number; missing: number[]; deferred: number }>
 }
 export interface BrowserServices {
+  desktop?: {
+    available(ticket: string): boolean
+    bind(ticket: string, runId: string): void
+    inherit(runId: string, parentId?: string): void
+    has(runId: string): boolean
+  }
   observe?<T>(
     input: { sessionId?: string; url?: string; signal: AbortSignal },
     consume: (page: ObservedPage) => Promise<T>,
@@ -206,6 +215,7 @@ export interface WorkflowReference {
 }
 
 export interface LaunchInput {
+  desktopTicket?: string
   input?: unknown
   idempotencyKey?: string
   priority?: number
@@ -240,6 +250,7 @@ export interface StudioServices {
     'listBrowserScripts' | 'getBrowserScript' | 'saveBrowserScript'
   >
   capabilities(): MaybePromise<Capabilities>
+  setCodeMode?(mode: CodeMode, confirmNative: boolean): CodeSettings
   stats(timezone?: string): MaybePromise<DashboardStats>
   nodes(): MaybePromise<NodeDefinition[]>
   testNode?(node: WorkflowNode, input: unknown, confirmRisk: boolean,variables?:WorkflowDefinition['settings']['variables']): MaybePromise<unknown>
@@ -248,7 +259,7 @@ export interface StudioServices {
     outlines?(): MaybePromise<WorkflowOutline[]>
     list(query: WorkflowListQuery): MaybePromise<Page<WorkflowRecord>>
     get(id: string): MaybePromise<WorkflowRecord>
-    create(definition: WorkflowDefinition): MaybePromise<WorkflowRecord>
+    create(definition: WorkflowDefinition, draftSessionKey?: string): MaybePromise<WorkflowRecord>
     update(id: string, definition: WorkflowDefinition, expectedVersion?: number): MaybePromise<WorkflowRecord>
     delete(id: string, options?: { expectedVersion?: number; unused?: boolean }): MaybePromise<void>
     activate?(

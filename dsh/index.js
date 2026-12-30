@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { startStandalone } from '@dsh-workflow/server'
 import { createDshCatalogServices, createDshCopilotServices, createDshModelAdapter } from './adapters.js'
 import { createPlaywrightBrowserServices } from './browser.js'
+import { createDesktopBrowser } from './desktop-browser.js'
 import { createDshAgentAdapters, createDshAgentDirectory } from './agents.js'
 import { createDshWorkspaces } from './workspaces.js'
 import { createClaudeBridge } from './claude-bridge.js'
@@ -173,7 +174,9 @@ export function apply(ctx, config = {}) {
         database === ':memory:' ? resolve(process.cwd(), '.dsh-workflow') : resolve(database, '..'),
         'browser-artifacts',
       )
+    const desktop = createDesktopBrowser()
     const browser = createPlaywrightBrowserServices({
+      desktop,
       dataDirectory: browserDataDirectory,
       allowEvaluate: config.allowBrowserEvaluate === true,
       headless: process.env.DSH_WORKFLOW_BROWSER_HEADLESS === 'true',
@@ -216,7 +219,10 @@ export function apply(ctx, config = {}) {
     })
     const removeUpgrade = ctx.webServer.registerUpgrade({
       path: `${PREFIX}/api/events`,
-      handler: (req, socket, head) => proxyUpgrade(req, socket, head, port, token),
+      handler: (req, socket, head) =>
+        new URL(req.url, 'http://local').searchParams.get('desktop') === 'browser'
+          ? desktop.upgrade(req, socket, head)
+          : proxyUpgrade(req, socket, head, port, token),
     })
     const removeEntry = ctx.on('webserver/entry-url', (baseUrl, entries) => {
       entries.push({ label: 'workflow-studio', url: `${baseUrl}${PREFIX}/`, open: false })
@@ -241,6 +247,7 @@ export function apply(ctx, config = {}) {
       removeUpgrade()
       removeUi()
       removeApi()
+      desktop.close()
       await app.close()
       await browser.close()
     }

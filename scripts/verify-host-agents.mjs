@@ -43,7 +43,7 @@ const options = { cwd: runDir, env }
 
 // This runs only after the disposable profile reports a single studio-fixture
 // provider. The Studio panel makes its own requests to that provider.
-async function verifyDirectCopilot(page) {
+async function verifyNativeDesigner(page) {
   page.setDefaultTimeout(10000)
   await page.setViewportSize({ width: 1590, height: 1030 })
   const notice = page.getByRole('button', { name: /^(Continue|继续)$/ }).first()
@@ -72,70 +72,13 @@ async function verifyDirectCopilot(page) {
   const frame = page.locator('iframe[title="DSH Workflow Studio"]')
   const studio = frame.contentFrame()
   await studio.getByRole('link', { name: '设计器', exact: true }).click()
-  await studio.getByRole('button', { name: 'AI 助手', exact: true }).click()
-  const input = studio.getByLabel('描述工作流需求')
+  await studio.getByRole('button', { name: 'DSH 会话', exact: true }).click()
+  const input = page.locator('.workflow-native-chat [contenteditable=true]').first()
   await expect(input).toBeVisible()
-  await expect(studio.getByRole('group', { name: '选择助手来源' })).toHaveCount(0)
-  await expect(studio.getByRole('button', { name: 'DSH 会话', exact: true })).toHaveCount(0)
-  const calls = []
-  page.on('request', (req) => {
-    if (req.method() === 'POST' && req.url().includes('/api/copilot/'))
-      calls.push(new URL(req.url()).pathname.split('/').pop())
-  })
-  const submit = async (prompt) => {
-    await input.fill(prompt)
-    await studio.getByRole('button', { name: '发送', exact: true }).click()
-  }
-  await submit('生成每日汇总，先手动触发，再等待一秒。')
-  const preview = studio.getByRole('heading', { name: '每日汇总 · 3 个节点' })
-  await expect(preview).toBeVisible({ timeout: 10000 })
-  await expect(studio.locator('.proposal-canvas .react-flow__node')).toHaveCount(3)
-  await expect(studio.locator('.proposal-canvas .react-flow__edge')).toHaveCount(2)
-  const capture = async (name) => {
-    if (process.env.DSH_TEST_PREVIEWS) {
-      await page.waitForTimeout(500)
-      await frame.screenshot({ path: resolve(work, name + '.png') })
-    }
-  }
-  await capture('copilot-proposal')
-  await studio.getByRole('button', { name: '展开提案预览' }).click()
-  await expect(studio.getByRole('dialog')).toBeVisible()
-  await studio.getByRole('button', { name: '关闭提案预览' }).click()
-  assert.deepEqual(calls, ['generate', 'test'])
-  await studio.getByRole('button', { name: '取消提案' }).click()
-  await expect(preview).toHaveCount(0)
-  await submit('重新生成每日汇总。')
-  await expect(preview).toBeVisible()
-  assert.deepEqual(calls, ['generate', 'test', 'cancel', 'generate', 'test'])
-  await studio.getByRole('button', { name: '应用到画布' }).click()
-  const nodes = studio.locator('.graph-stage:not(.proposal-stage) .react-flow__node')
-  await expect(nodes).toHaveCount(3)
-  assert.deepEqual(calls, ['generate', 'test', 'cancel', 'generate', 'test', 'apply'])
-  await input.fill('在 @等待一秒')
-  const waitNode = studio.getByRole('option').filter({ hasText: /当前画布.*delay/ })
-  await expect(waitNode).toBeVisible()
-  await capture('copilot-mentions')
-  await waitNode.click()
-  await input.press('End')
-  await input.pressSequentially('之后增加一次延时')
-  await expect(input).toHaveValue('在 @等待一秒 [delay] 之后增加一次延时')
-  const edit = page.waitForRequest((r) => r.url().endsWith('/api/copilot/modify'))
-  await studio.getByRole('button', { name: '发送', exact: true }).click()
-  assert.deepEqual((await edit).postDataJSON().references, [{ kind: 'node', nodeId: 'delay' }])
-  await expect(studio.getByRole('heading', { name: '每日汇总 · 4 个节点' })).toBeVisible({ timeout: 10000 })
-  await expect(nodes).toHaveCount(3)
-  await expect(studio.locator('.proposal-canvas .react-flow__node')).toHaveCount(4)
-  await capture('copilot-designer')
-  await studio.getByRole('button', { name: '展开提案预览' }).click()
-  await expect(studio.getByRole('dialog')).toBeVisible()
-  await capture('copilot-expanded')
-  await studio.getByRole('button', { name: '关闭提案预览' }).click()
-  await studio.getByRole('button', { name: '应用到画布' }).click()
-  await expect(nodes).toHaveCount(4)
-  await studio.getByRole('button', { name: '撤销', exact: true }).click()
-  await expect(nodes).toHaveCount(3)
-  assert.deepEqual(calls, ['generate', 'test', 'cancel', 'generate', 'test', 'apply', 'modify', 'test', 'apply'])
-  console.log('Direct sidebar Copilot preview, cancellation, confirmation, draft-only update and undo passed.')
+  await studio.getByRole('button', { name: 'AI 编排', exact: true }).click()
+  await expect(input).toContainText('工作流')
+  await expect(studio.getByLabel('描述工作流需求')).toHaveCount(0)
+  console.log('DSH native composer and canvas quote passed.')
 }
 
 async function verify(browser, offlineModel) {
@@ -223,7 +166,7 @@ async function verify(browser, offlineModel) {
     const explanation = await post('copilot/explain', { workflow: applied.definition })
     assert.equal(explanation.explanation, 'OFFLINE_MODEL_OK')
     console.log('Copilot generate, apply and explain passed with the isolated provider.')
-    await verifyDirectCopilot(page)
+    await verifyNativeDesigner(page)
   } catch (error) {
     await page.screenshot({ path: resolve(work, 'host-test-failure.png') }).catch(() => {})
     throw error
