@@ -2,16 +2,24 @@
 
 ## 使用 GitHub 地址
 
-插件声明支持 DeepSeek Harness 核心 `0.3.*`。范围 `>=0.3.0-0 <0.4.0-0` 覆盖 0.3 系列的预发布版和正式版，排除 0.4 系列的预发布版。版本检查以 DSH 核心为准，桌面应用另有版本号。
+插件声明支持 DeepSeek Harness 核心 `0.3.*` 和 `0.4.*`。范围 `>=0.3.0-0 <0.5.0-0` 覆盖两个系列的预发布版和正式版，排除 0.5 及其预发布版。版本检查以 DSH 核心为准，桌面应用另有版本号。
 
 1. 在 DSH Tauri 或 DSH Web 打开「插件」，点击「添加插件」。
 2. 粘贴 `https://github.com/junyi-deep/dsh-workflow-studio`。确认来源后点击「安装」，等待出现「已安装」及版本号。
 3. 点击「立即启用」。如果已经关闭弹窗，找到「已安装插件」下的 `dsh-workflow-studio` 并打开开关。
 4. 点击左侧栏的 **Workflow Studio**。进入工作区后检查左下角是否显示「DSH 已连接」和「实时更新已连接」。
 
+## 从 DSH 0.3 升级到 0.4
+
+只更新 Workflow Studio 时，可以继续使用原有内核。已有插件重新安装会保留启用状态。如果之前禁用了它，请在「已安装插件」中重新启用。
+
+升级内核前，结束运行中的任务，关闭使用同一数据目录的宿主，备份完整的 `DSH_HOME`（默认 `~/.dsh`）和另行配置的工作流数据、浏览器产物及 Skill 目录。DSH 0.4 首次打开旧工作区时会迁移宿主存储格式。旧内核无法直接读取升级后的工作区。需要降级时，请使用升级前的备份。仅切换 profile 仍可能共用工作区和会话，测试不同内核应使用独立的 `DSH_HOME`。
+
+启动 0.4 后，在「设置」检查 DSH 宿主版本和默认工作区，在工作流设置中核对会话绑定。项目级 Skill 使用工作区默认环境的主目录。路径不可用时请先在 DSH 中确认环境和项目目录。0.4 默认的子代理不再提供 `skillOutputSchema` 结构化返回，曾显式设置此项的宿主需移除该配置。普通 Skill 调用不受影响。
+
 ## 用命令行安装到 DSH Tauri
 
-先启动一次 DSH Tauri，让它初始化自己的配置。使用桌面应用提供的命令行，确认 `dsh --version` 显示 0.3 系列，再安装到 `tauri` 配置。单独的 `web` 和 `desktop` 配置不会改变 Tauri 的插件列表。
+先启动一次 DSH Tauri，让它初始化自己的配置。使用桌面应用提供的命令行，确认 `dsh --version` 显示 0.3 或 0.4 系列，再安装到 `tauri` 配置。单独的 `web` 和 `desktop` 配置不会改变 Tauri 的插件列表。
 
 ```bash
 dsh --version
@@ -23,7 +31,7 @@ dsh plugin --profile tauri list
 
 ## 用命令行安装到独立 Web 实例
 
-Web 验收环境为 DSH `0.3.0-rc.5`、Node.js 26.13.1、pnpm 12.6 和 Git。该版本要求 Node.js `^24.22.3 || >=26.13.1`。请确认 DSH 进程可以从 PATH 执行 `git` 和 `pnpm`。若已有运行中的 Web 宿主，请在最后一步前退出该进程。
+Web 验收环境为 DSH `0.3.0-rc.5` 和 `0.4.0-rc.1`、Node.js 26.13.1、pnpm 12.6 和 Git。两个内核均要求 Node.js `^24.22.3 || >=26.13.1`。请确认 DSH 进程可以从 PATH 执行 `git` 和 `pnpm`。若已有运行中的 Web 宿主，请在最后一步前退出该进程。
 
 ```bash
 dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio
@@ -36,10 +44,10 @@ dsh --profile web
 
 ## 安装指定版本
 
-从 [v0.2.0 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.2.0) 下载 `dsh-workflow-studio-0.2.0.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
+从 [v0.2.1 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.2.1) 下载 `dsh-workflow-studio-0.2.1.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
 
 ```bash
-shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.2.0.tgz"
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile tauri add "$PWD/dsh-workflow-studio-0.2.1.tgz"
 ```
 
 独立的 DSH Web 实例将 `tauri` 换成 `web`。在插件列表中确认版本和启用状态。
@@ -53,7 +61,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.2.0.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.2.1.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。

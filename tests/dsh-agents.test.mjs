@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createDshAgentAdapters, createDshAgentDirectory } from '../dsh/agents.js'
 
 // These are fake-ctx contract tests, not live DSH/model integration tests.
-// They pin the official 0.3.0-rc.5 request/result and cleanup shapes without
+// They pin the official 0.3.0-rc.5 and 0.4.0-rc.1 request/result and cleanup shapes without
 // claiming provider behavior, model quality, side effects, or real token usage.
 
 function deferred() {
@@ -203,7 +203,9 @@ test('maxTurns cancels only queued continuation and removes its listener', async
 test('Skill verifies list/get and delegates name plus parameters to an Agent', async () => {
   const f = fakeContext(completed('non-deterministic skill answer'))
   const { skill } = createDshAgentAdapters(f.ctx, { parent: f.parent, agentPreset: 'skilled' })
-  const response = await skill.execute(adapterRequest({ skill: 'research', parameters: { query: 'DSH', limit: 2 } }))
+  const response = await skill.execute(
+    adapterRequest({ skill: 'research', parameters: { query: 'DSH', limit: 2 } }),
+  )
   assert.equal(f.skillCalls.list.length, 1)
   assert.equal(f.skillCalls.get[0].name, 'research')
   assert.equal(f.skillCalls.get[0].options.scope, f.parent)
@@ -241,12 +243,73 @@ test('Skill requests structured output and rejects a completed result that lacks
   assert.equal(missing.activation.disposeCalls, 1)
 
   const present = fakeContext(completed('', { structured: { answer: 'verified' } }))
+  present.ctx.subagents.getProvider = () => ({ capabilities: { outputSchema: true } })
   const presentAdapter = createDshAgentAdapters(present.ctx, {
     parent: present.parent,
     skillOutputSchema: outputSchema,
   })
   const response = await presentAdapter.skill.execute(adapterRequest({ skill: 'research', parameters: {} }))
   assert.deepEqual(response.output, { answer: 'verified' })
+})
+
+test('DSH 0.4 refuses unsupported structured skill output before starting a child', async () => {
+  const f = fakeContext()
+  f.ctx.subagents.getProvider = (name) => {
+    assert.equal(name, 'spawn')
+    return { capabilities: { agentOptions: true, agentPreset: true, depthLimit: true } }
+  }
+  const { skill } = createDshAgentAdapters(f.ctx, { parent: f.parent, skillOutputSchema: { type: 'object' } })
+  await assert.rejects(skill.execute(adapterRequest({ skill: 'research' })), {
+    code: 'DSH_SKILL_STRUCTURED_OUTPUT_UNAVAILABLE',
+  })
+  assert.equal(f.specs.length, 0)
+  const plain = createDshAgentAdapters(f.ctx, { parent: f.parent })
+  await plain.skill.execute(adapterRequest({ skill: 'research' }))
+  assert.equal('outputSchema' in f.specs[0], false)
+})
+
+test('remote-only skill discovery and execution follow the DSH 0.4 host policy', async () => {
+  const f = fakeContext()
+  const remote = { kind: 'directory', path: '/project', host: 'alpha' }
+  const local = { kind: 'directory', path: '/local' }
+  const entries = [
+    { ...f.skillDefinition, resourceBase: remote },
+    { name: 'local', resourceBase: local },
+    { name: 'other', resourceBase: { ...remote, host: 'beta' } },
+    { name: 'online', resourceBase: { kind: 'url', url: 'https://example.org/' } },
+    { name: 'runtime' },
+  ]
+  f.ctx.workingDirectory = { host: () => ({ id: 'alpha', cwd: '/project' }) }
+  f.ctx.execHostPolicy = {
+    canSwitchHosts: (session) => {
+      assert.equal(session, f.parent.session)
+      return false
+    },
+  }
+  f.ctx.skills.list = async (lookup) => {
+    f.skillCalls.list.push(lookup)
+    return entries
+  }
+  const directory = createDshAgentDirectory(f.ctx, { parent: f.parent })
+  assert.deepEqual(
+    (await directory.listSkills()).map((s) => s.name),
+    ['research', 'online', 'runtime'],
+  )
+  assert.equal(f.skillCalls.list[0].hostIsOnlyMachine, true)
+  const { skill } = createDshAgentAdapters(f.ctx, { parent: f.parent })
+  await assert.rejects(skill.execute(adapterRequest({ skill: 'local' })), { code: 'DSH_SKILL_UNAVAILABLE' })
+  assert.equal(f.skillCalls.get.length, 0)
+  // Resource location can change between discovery and load.
+  f.skillDefinition.resourceBase = local
+  await assert.rejects(skill.execute(adapterRequest({ skill: 'research' })), { code: 'DSH_SKILL_UNAVAILABLE' })
+  assert.equal(f.specs.length, 0)
+  f.skillDefinition.resourceBase = remote
+  await skill.execute(adapterRequest({ skill: 'research' }))
+  assert.equal(f.skillCalls.get.at(-1).options.hostIsOnlyMachine, true)
+  assert.equal(f.specs.length, 1)
+  delete f.ctx.execHostPolicy
+  assert.equal((await directory.listSkills()).length, entries.length)
+  assert.equal('hostIsOnlyMachine' in f.skillCalls.list.at(-1), false)
 })
 
 test('Skill rejects unknown or model-disabled skills before starting an Agent', async () => {
@@ -309,7 +372,10 @@ test('resolves only live top-level parents, rejects ambiguity and never substitu
   const f = fakeContext()
   const second = { id: 'second', session: { header: { agentPreset: 'standard' } } }
   const entries = new Map(
-    [f.parent, second, { id: 'child', session: { header: { origin: 'subagent' } } }].map((agent) => [agent.id, agent]),
+    [f.parent, second, { id: 'child', session: { header: { origin: 'subagent' } } }].map((agent) => [
+      agent.id,
+      agent,
+    ]),
   )
   f.ctx.agents = { list: () => [...entries.values()], get: (id) => entries.get(id) }
   const directory = createDshAgentDirectory(f.ctx)

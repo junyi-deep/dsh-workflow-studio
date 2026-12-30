@@ -9,6 +9,17 @@ function ordinary(header) {
   return !['subagent', 'side'].includes(header?.origin) && !(header?.delegationDepth > 0)
 }
 
+function mainDirectory(registry, workspace) {
+  // 0.3 exposes path on Workspace. In 0.4 only the environment owns its directories.
+  if (!workspace.defaultEnvironmentId) return workspace.path
+  try {
+    return registry.environments?.mainDirectory?.(workspace.defaultEnvironmentId)
+  } catch {
+    // A removed environment must not hide the other workspaces or yield a stale path.
+    return undefined
+  }
+}
+
 export function createDshWorkspaces(ctx) {
   const registry = () => service(ctx, 'workspaceRegistry')
   const sessions = () => service(ctx, 'sessionController')
@@ -46,19 +57,21 @@ export function createDshWorkspaces(ctx) {
         // Hosts without a projection cache can still provide registry metadata.
       }
     }
-    return registry()
-      .list()
-      .map((workspace) => ({
+    const host = registry()
+    return host.list().map((workspace) => {
+      const path = mainDirectory(host, workspace)
+      return {
         id: workspace.id,
-        title: workspace.title || workspace.path || workspace.id,
-        path: workspace.path,
+        title: workspace.title || path || workspace.id,
+        path,
         sessions: members(workspace).map((id) => {
           const agent = service(ctx, 'agents')?.get?.(id)
           const live = agent?.session && service(ctx, 'sessionTitle')?.get?.(agent.session)?.title
           const provider = agent?.model?.current?.()?.provider || providers.get(id)
           return { id, title: live || names.get(id) || id, engine: routeLabel(ctx, provider) }
         }),
-      }))
+      }
+    })
   }
   function has(workspaceId, sessionId) {
     const space = registry()?.get?.(workspaceId)

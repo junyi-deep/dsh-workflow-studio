@@ -8,6 +8,20 @@
 - 每个测试记录输入、工作流版本、运行 ID、节点状态、日志和实际结果。
 - 失败恢复与重启恢复测试需要第二次启动新的 Runtime 进程。
 
+## 宿主兼容与升级
+
+准备两套可执行的 DSH CLI，本次基线为 `0.3.0-rc.5` 和 `0.4.0-rc.1`。用 `CLI03` 和 `CLI04` 分别指定绝对路径。CLI 必须尊重传入的 `DSH_HOME`，不使用指向个人配置的启动器。先构建并安装 Playwright Chromium，再运行以下命令。
+
+```bash
+npm run test:package
+archive="$PWD/artifacts/dsh-workflow-studio-0.2.1.tgz"
+DSH_TEST_CLI="$CLI03" node scripts/verify-distribution.mjs "$archive"
+DSH_TEST_CLI="$CLI04" node scripts/verify-distribution.mjs "$archive"
+npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
+```
+
+前两次安装分别使用全新临时目录，检查插件注册、侧栏、主题同步、保存和执行工作流。升级测试在独立的临时 `DSH_HOME` 下只安装一次插件，先用 0.3 创建仓库用例、设置默认工作区、安装项目级 Skill 并执行，再用 0.4 打开相同数据，逐项核对项目路径、会话 ID、历史结果、工作流版本和 Skill 命令，并重跑订单、卸载及重装 Skill。测试结束后清理临时目录。Windows 标题栏由浏览器模拟，桌面应用原生窗口另行验收。
+
 ## 节点联测
 
 先运行 `npm run build`。以下验证独立于用户的工作流库和生产账号。
@@ -101,7 +115,7 @@
 | 六个示例，包括外网请求 | `npm run test:examples` |
 | 三种语言的 Docker 隔离 | `npm run test:sandbox` |
 | 仓库地址到真实侧栏 | `node scripts/verify-distribution.mjs` |
-| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.2.0.tgz"` |
+| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.2.1.tgz"` |
 | 侧栏和面板注册、Windows 模拟标题栏与还原 | `npm run test:slots` |
 | 宿主资源与离线模型 | `npm run test:host` |
 | 真实 Claude Code 出库验证 | `node scripts/verify-autonomous-live.mjs --inspect` |

@@ -5,14 +5,26 @@ import test from 'node:test'
 import semver from 'semver'
 import { workflowDatabase } from '../dsh/paths.js'
 
-test('DSH accepts the 0.3 line including prereleases and excludes adjacent lines', async () => {
+test('DSH accepts the 0.3 and 0.4 lines including prereleases and excludes adjacent lines', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   // DSH app-boot includes prereleases when evaluating engines.dsh.
   const supports = (version) => semver.satisfies(version, manifest.engines.dsh, { includePrerelease: true })
-  for (const version of ['0.3.0-alpha.1', '0.3.0-rc.4', '0.3.0-rc.5', '0.3.0', '0.3.1-beta.1', '0.3.42']) {
+  for (const version of [
+    '0.3.0-alpha.1',
+    '0.3.0-rc.4',
+    '0.3.0-rc.5',
+    '0.3.0',
+    '0.3.1-beta.1',
+    '0.3.42',
+    '0.4.0-0',
+    '0.4.0-rc.1',
+    '0.4.0',
+    '0.4.1-beta.1',
+    '0.4.99',
+  ]) {
     assert.equal(supports(version), true, version)
   }
-  for (const version of ['0.2.99', '0.4.0-0', '0.4.0-rc.1', '0.4.0', '1.0.0']) {
+  for (const version of ['0.2.99', '0.5.0-0', '0.5.0-rc.1', '0.5.0', '1.0.0']) {
     assert.equal(supports(version), false, version)
   }
 })

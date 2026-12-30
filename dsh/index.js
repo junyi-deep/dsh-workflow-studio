@@ -164,7 +164,8 @@ export function apply(ctx, config = {}) {
     const catalog = createDshCatalogServices(ctx, { directory, bridge, forceClaude })
     const copilot = createDshCopilotServices(ctx, model, { bridge, forceClaude })
     const agents = createDshAgentAdapters(ctx, { ...agentOptions, parent: directory.parent })
-    const database = workflowDatabase(config, ctx.get?.('profileContext'))
+    const profile = ctx.get?.('profileContext', false)
+    const database = workflowDatabase(config, profile)
     const automation = createAutomation(bridge, database)
     const browserDataDirectory =
       config.browserDataDirectory ??
@@ -190,7 +191,15 @@ export function apply(ctx, config = {}) {
       adapters: { model, ...agents, browser: browser.adapter },
       browser: browser.services,
       browserDataDirectory,
-      dsh: { ...catalog, workspaces, copilot, automation, available: true, version: null, reason: null },
+      dsh: {
+        ...catalog,
+        workspaces,
+        copilot,
+        automation,
+        available: true,
+        version: profile?.runtimeVersion ?? null,
+        reason: null,
+      },
     })
     const address = app.server.address()
     if (!address || typeof address === 'string') throw new Error('Workflow service did not bind a TCP port')

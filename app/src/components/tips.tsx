@@ -57,7 +57,13 @@ export function Tips() {
     let timer = 0
     let frame = 0
     let touch = 0
+    // Opening a side panel moves the React Flow viewport underneath a
+    // stationary pointer. Keep a keyboard hint attached to its focused control.
+    const viewportObserver = new MutationObserver(reposition)
+    const focusedInFlow = () =>
+      active && active === document.activeElement && active.closest('.react-flow__viewport')
     function clear() {
+      viewportObserver.disconnect()
       clearTimeout(timer)
       cancelAnimationFrame(frame)
       if (active) {
@@ -81,6 +87,14 @@ export function Tips() {
       bubble.style.left = left + 'px'
       bubble.style.top = Math.max(top, 6) + 'px'
     }
+    function reposition() {
+      if (!active || active !== document.activeElement) return clear()
+      if (!bubble.isConnected) return
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (active && bubble.isConnected) position(active.getBoundingClientRect())
+      })
+    }
     function show(el: HTMLElement | null, immediate = false) {
       if (!el || Date.now() < touch) {
         clear()
@@ -103,14 +117,20 @@ export function Tips() {
             [el.getAttribute('aria-describedby'), bubble.id].filter(Boolean).join(' '),
           )
           position(rect)
+          const viewport = el.closest('.react-flow__viewport')
+          if (viewport && el === active) viewportObserver.observe(viewport, { attributeFilter: ['style'] })
         },
         immediate ? 30 : 180,
       )
     }
     function over(e: PointerEvent) {
-      if (e.pointerType !== 'touch') show(control(e.target))
+      if (e.pointerType === 'touch') return
+      const target = control(e.target)
+      if (focusedInFlow() && (!target || target === active)) return
+      show(target)
     }
     function out(e: PointerEvent) {
+      if (focusedInFlow()) return
       if (active && active.contains(e.target as Node) && !active.contains(e.relatedTarget as Node | null)) clear()
     }
     function down(e: PointerEvent) {
@@ -143,18 +163,7 @@ export function Tips() {
     window.addEventListener('resize', clear, opts)
     // A dialog can finish scrolling a focused button into view after the
     // tooltip is already painted. Follow focus instead of losing the hint.
-    document.addEventListener(
-      'scroll',
-      () => {
-        if (!active || active !== document.activeElement) return clear()
-        if (!bubble.isConnected) return
-        cancelAnimationFrame(frame)
-        frame = requestAnimationFrame(() => {
-          if (active && bubble.isConnected) position(active.getBoundingClientRect())
-        })
-      },
-      opts,
-    )
+    document.addEventListener('scroll', reposition, opts)
     const observer = new MutationObserver(() => {
       if (active && !active.isConnected) clear()
     })

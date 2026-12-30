@@ -110,7 +110,19 @@ await verifyUi(async ({ origin }) => {
     await page.mouse.click(...(await middle()))
     await expect(insert).toBeVisible()
     await insert.focus()
-    await page.getByRole('tooltip').filter({ hasText: '选择节点插入连线，保留原有条件' }).waitFor()
+    const insertTip = page.getByRole('tooltip').filter({ hasText: '选择节点插入连线，保留原有条件' })
+    await insertTip.waitFor()
+    // A canvas transform can change the element under the pointer without
+    // moving keyboard focus. The hint must follow the actual insertion button.
+    await insert.hover()
+    await page.mouse.move(600, 260)
+    await expect(insert).toBeFocused()
+    await expect
+      .poll(async () => {
+        const [control, tip] = await Promise.all([insert.boundingBox(), insertTip.boundingBox()])
+        return !!control && !!tip && Math.abs(control.x + control.width / 2 - tip.x - tip.width / 2) < 2
+      })
+      .toBe(true)
     await page.getByLabel('连线条件').fill('input.ok == true')
     await insert.hover()
     await insert.click()

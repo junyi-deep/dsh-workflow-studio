@@ -97,6 +97,34 @@ test('Agent Bridge labels live and persisted sessions and allows host delegation
   )
 })
 
+test('workspace listings resolve the 0.4 default environment and retain 0.3 paths', async () => {
+  const { ctx, workspaces, request } = fixture()
+  const current = { id: 'w', defaultEnvironmentId: 'e', sessionIds: [sid] }
+  const stale = { id: 'deleted', defaultEnvironmentId: 'gone', path: '/stale', sessionIds: [] }
+  const legacy = { id: 'old', title: 'Older', path: '/legacy', sessionIds: [] }
+  let directory = '/project'
+  ctx.workspaceRegistry.environments = {
+    mainDirectory(id) {
+      if (id !== 'e') throw Error('Environment missing')
+      return directory
+    },
+  }
+  ctx.workspaceRegistry.list = () => [stale, current, legacy]
+  const [missing, active, previous] = await workspaces.list(request.signal)
+  assert.equal(missing.path, undefined)
+  assert.equal(missing.title, 'deleted')
+  assert.equal(active.path, '/project')
+  assert.equal(active.title, '/project')
+  assert.deepEqual(
+    active.sessions.map((s) => s.id),
+    [sid],
+  )
+  assert.equal(previous.path, '/legacy')
+  assert.equal(previous.title, 'Older')
+  directory = '/replacement'
+  assert.equal((await workspaces.list(request.signal))[1].path, directory)
+})
+
 test('Agent and Skill recheck Bridge connectivity when the node executes', async () => {
   const { ctx, catalog, adapters, activations, request } = fixture()
   assert.equal((await catalog.availability()).agents, true)

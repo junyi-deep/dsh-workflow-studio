@@ -4,7 +4,7 @@
 
 在设计器或浏览器录制打开「AI 助手」，切换到「Claude Code · 自主执行」。输入目标和本机起始网址，核对显示的地址，点「同意并开始自主执行」。浏览器录制页面也可沿用已填写的起始网址。
 
-可用仓库内的[经纬仓配](https://github.com/junyi-deep/dsh-workflow-studio/blob/v0.2.0/scripts/order-portal/README.md)练习。先在项目根目录运行 `node scripts/order-portal/server.mjs`，已启动时无需再运行。然后试试这句话。
+可用仓库内的[经纬仓配](https://github.com/junyi-deep/dsh-workflow-studio/blob/v0.2.1/scripts/order-portal/README.md)练习。先在项目根目录运行 `node scripts/order-portal/server.mjs`，已启动时无需再运行。然后试试这句话。
 
 > 请在 http://127.0.0.1:31879/practice 筛选上海仓已付款的加急订单，用顺丰特快发货，备注“签收前电话联系”，完成全部出库复核并提交，返回回执编号和各商品剩余库存。
 

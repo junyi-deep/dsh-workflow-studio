@@ -332,26 +332,22 @@ export function CanvasTools({
       const selected = nodes.find((n) => n.selected)
       const bounds = getNodesBounds(nodes)
       const current = getViewport()
-      // Keep short flows in view when opening the inspector or inserting a first step.
-      // Stop following the bounds as soon as the user pans or zooms.
+      // Refit an automatically framed graph when a panel resizes it. During
+      // edits only follow short flows, and always respect a manual pan or zoom.
+      const resized = !!last && (last.width !== width || last.height !== height)
       const auto = last?.auto
       const following =
-        count <= 3 &&
+        (resized || count <= 3) &&
         auto &&
         Math.abs(auto.x - current.x) < 1 &&
         Math.abs(auto.y - current.y) < 1 &&
         Math.abs(auto.zoom - current.zoom) < 0.001
       const arrange = !last || last.fitToken !== fitToken || following
       const available = Math.min((width - 96) / bounds.width, (height - 138) / bounds.height)
-      const scale = arrange
-        ? Math.min(
-            1.12,
-            Math.max(
-              last && last.fitToken !== fitToken ? 0.1 : count <= 3 ? 0.32 : count <= 6 ? 0.56 : 0.8,
-              available,
-            ),
-          )
-        : current.zoom
+      const minimum = count <= 3 ? 0.32 : count <= 6 ? 0.56 : 0.8
+      const floor =
+        last && last.fitToken !== fitToken ? 0.1 : following ? Math.min(minimum, current.zoom) : minimum
+      const scale = arrange ? Math.min(1.12, Math.max(floor, available)) : current.zoom
       let x = arrange
         ? (width - bounds.width * scale) / 2 - bounds.x * scale
         : current.x + (width - last.width) / 2
@@ -369,8 +365,10 @@ export function CanvasTools({
       }
       const viewport = { x, y, zoom: scale }
       previous.current = { width, height, fitToken, auto: arrange ? viewport : undefined }
+      // A second resize must never mix the last target dimensions with an
+      // intermediate camera position from a still running transition.
       if (x !== current.x || y !== current.y || scale !== current.zoom)
-        void setViewport(viewport, { duration: last ? duration : 0 })
+        void setViewport(viewport, { duration: last && !resized ? duration : 0 })
     }, 55)
     return () => clearTimeout(timer)
   }, [initialized, width, height, count, fitToken, getNodes, getNodesBounds, getViewport, setViewport, duration])

@@ -1,4 +1,4 @@
-/* DeepSeek Harness 0.3.x client, shared by Web and Tauri. */
+/* DeepSeek Harness 0.3.x and 0.4.x client, shared by Web and Tauri. */
 window.__ModuleLoader__.load({
   id: 'dsh-workflow-studio',
   factory(require) {
@@ -52,15 +52,19 @@ window.__ModuleLoader__.load({
       }, [target, sidebar])
       useEffect(() => {
         if (!anchor) return
-        const button = target.current.closest('button')
-        const previous = button.getAttribute('aria-describedby')
-        button.setAttribute('aria-describedby', [previous, tipId].filter(Boolean).join(' '))
+        const button = target.current?.closest('button')
+        if (!button) return
+        // DSH owns the trailing description of a panel row and can update it
+        // while a tooltip is open. Remove only our token on dismissal.
+        const descriptions = () => (button.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)
+        button.setAttribute('aria-describedby', [...descriptions(), tipId].join(' '))
         const hide = () => setAnchor(null)
         window.addEventListener('scroll', hide, true)
         window.addEventListener('resize', hide)
         return () => {
-          if (previous === null) button.removeAttribute('aria-describedby')
-          else button.setAttribute('aria-describedby', previous)
+          const remaining = descriptions().filter((id) => id !== tipId)
+          if (remaining.length) button.setAttribute('aria-describedby', remaining.join(' '))
+          else button.removeAttribute('aria-describedby')
           window.removeEventListener('scroll', hide, true)
           window.removeEventListener('resize', hide)
         }
@@ -144,7 +148,7 @@ window.__ModuleLoader__.load({
           },
           h('path', { d: icon }),
         ),
-        children,
+        h('span', null, children),
         tip,
       )
     }
@@ -199,6 +203,11 @@ window.__ModuleLoader__.load({
               display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; min-height: 32px;
               border: 0; border-radius: var(--dsw-radius-sm, 6px); padding: 4px 9px; cursor: pointer;
               font: inherit; font-size: 13px; color: var(--dsw-alias-label-secondary, inherit); background: transparent;
+            }
+            /* Narrow drawers reserve room for the host's window and sidebar controls. */
+            @media (max-width: 460px) {
+              .dsh-workflow-studio-tools > button { min-width: 36px; min-height: 36px; justify-content: center }
+              .dsh-workflow-studio-tools > button > span { display: none }
             }
             .dsh-workflow-studio-tools > button:is(:hover, :focus-visible) {
               color: var(--dsw-alias-label-primary, inherit);

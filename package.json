@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow-studio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "icon": "./icon.svg",
   "private": true,
   "type": "module",
@@ -65,7 +65,7 @@
   ],
   "engines": {
     "node": ">=22.5.0",
-    "dsh": ">=0.3.0-0 <0.4.0-0"
+    "dsh": ">=0.3.0-0 <0.5.0-0"
   },
   "scripts": {
     "dev": "npm run build:runtime && node scripts/dev.mjs",
@@ -85,6 +85,7 @@
     "test:sandbox": "node scripts/verify-sandbox.mjs",
     "test:skill": "node scripts/verify-skill-transfer.mjs",
     "test:pipeline": "node scripts/verify-browser-pipeline.mjs",
+    "test:upgrade": "node scripts/verify-dsh-upgrade.mjs",
     "test:host": "node scripts/verify-host-agents.mjs",
     "verify": "npm run build && npm run schema && npm run typecheck && npm run lint && npm test && npm run test:ui && npm run test:matrix && npm run test:package",
     "test:matrix": "node --test scripts/order-portal/warehouse.test.mjs && node scripts/verify-node-matrix.mjs && node scripts/verify-browser-node-matrix.mjs && node scripts/verify-trigger-matrix.mjs"

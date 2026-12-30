@@ -64,11 +64,28 @@ await verifyUi(async ({ origin }) => {
     await expect.poll(geometry).toBe(before + 80)
     await grip.press('ArrowDown')
     await expect.poll(geometry).toBe(before + 60)
+    const upper = page.locator('.react-flow__node[data-id="template"]')
+    const upperY = async () => (await upper.boundingBox()).y
+    const beforeCollapse = await upperY()
     await button('收起运行面板').click()
     await expect(tab('执行 I/O')).toHaveCount(0)
     assert.ok((await geometry()) < 80)
+    // Reopen as soon as the first viewport adjustment starts. The next
+    // calculation must not inherit a half-finished translation.
+    await expect.poll(upperY, { intervals: [16] }).toBeGreaterThan(beforeCollapse + 10)
     await button('展开运行面板').click()
     await expect.poll(geometry).toBe(before + 60)
+    await expect
+      .poll(() =>
+        page.locator('.graph-stage').evaluate((stage) => {
+          const bounds = stage.getBoundingClientRect()
+          return [...stage.querySelectorAll('.react-flow__node')].every((node) => {
+            const box = node.getBoundingClientRect()
+            return box.top >= bounds.top && box.bottom <= bounds.bottom
+          })
+        }),
+      )
+      .toBe(true)
     const clickNode = async (id) => page.locator('.react-flow__node[data-id="' + id + '"]').click()
     await clickNode('template')
     await expect(tab('节点 I/O')).toBeVisible()

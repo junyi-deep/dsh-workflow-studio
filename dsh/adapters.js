@@ -1,5 +1,5 @@
 /**
- * Adapters for DeepSeek Harness 0.3.x.
+ * Adapters for DeepSeek Harness 0.3.x and 0.4.x.
  *
  * This module intentionally has no compile-time dependency on Harness packages.
  * The Host owns these services; standalone mode leaves the adapters unavailable.

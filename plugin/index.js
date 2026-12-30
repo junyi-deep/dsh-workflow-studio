@@ -11763,10 +11763,25 @@ async function resolveLookup(ctx, options2, parent2, request, signal) {
   const workingDirectory = service3(ctx, "workingDirectory");
   if (workingDirectory && parent2.session) {
     const host = workingDirectory.host(parent2.session);
-    if (host !== void 0) return { cwd: host.cwd, host: host.id, signal, scope: parent2 };
+    if (host !== void 0) {
+      const remoteOnly = service3(ctx, "execHostPolicy")?.canSwitchHosts?.(parent2.session) === false;
+      return {
+        cwd: host.cwd,
+        host: host.id,
+        ...remoteOnly ? { hostIsOnlyMachine: true } : {},
+        signal,
+        scope: parent2
+      };
+    }
     return { cwd: await workingDirectory.ensure(parent2, signal), signal, scope: parent2 };
   }
   return { signal, scope: parent2 };
+}
+function usableSkill(skill, lookup2) {
+  if (!skill || skill.invocation?.modelInvocable === false) return false;
+  if (lookup2.host === void 0 || lookup2.hostIsOnlyMachine !== true) return true;
+  const base = skill.resourceBase;
+  return base === void 0 || base?.kind === "url" || base?.kind === "directory" && base.host === lookup2.host;
 }
 function createDshAgentAdapters(ctx, options2 = {}) {
   const provider2 = options2.provider ?? "spawn";
@@ -11801,6 +11816,12 @@ function createDshAgentAdapters(ctx, options2 = {}) {
       const subagents = service3(ctx, "subagents");
       if (typeof subagents?.startActivation !== "function") {
         throw unavailable2(kind.toLowerCase(), "ctx.subagents.startActivation is required");
+      }
+      if (task.outputSchema !== void 0 && typeof subagents.getProvider === "function" && subagents.getProvider(provider2)?.capabilities?.outputSchema !== true) {
+        throw codedError(
+          "DSH_SKILL_STRUCTURED_OUTPUT_UNAVAILABLE",
+          "\u5F53\u524D DSH \u5B50\u4EE3\u7406\u4E0D\u652F\u6301\u6280\u80FD\u7ED3\u6784\u5316\u8F93\u51FA\uFF0C\u8BF7\u79FB\u9664 skillOutputSchema \u914D\u7F6E\u3002"
+        );
       }
       validateMaxTurns(task.maxTurns);
       if (task.maxTurns !== void 0 && (typeof ctx.on !== "function" || typeof service3(ctx, "agents")?.get !== "function")) {
@@ -11937,7 +11958,7 @@ function createDshAgentAdapters(ctx, options2 = {}) {
             "Skill"
           );
           const summary = catalog.find((entry) => entry.name === name2);
-          if (!summary || summary.invocation?.modelInvocable === false) {
+          if (!usableSkill(summary, lookup2)) {
             throw unavailable2("skill", `skill "${name2}" is unknown or not model-invocable`);
           }
           const definition4 = await abortable(
@@ -11945,7 +11966,7 @@ function createDshAgentAdapters(ctx, options2 = {}) {
             signal,
             "Skill"
           );
-          if (!definition4 || definition4.invocation?.modelInvocable === false) {
+          if (!usableSkill(definition4, lookup2)) {
             throw unavailable2("skill", `skill "${name2}" disappeared or is not model-invocable`);
           }
           return definition4;
@@ -12057,7 +12078,7 @@ function createDshAgentDirectory(ctx, options2 = {}) {
       lookup2 = await resolveLookup(ctx, options2, selected, request, signal);
     }
     const entries2 = await skills.list(lookup2);
-    return entries2.filter((item) => item.invocation?.modelInvocable !== false).map(({ name: name2, description, provider: provider2 }) => ({ name: name2, description, provider: provider2 }));
+    return entries2.filter((item) => usableSkill(item, lookup2)).map(({ name: name2, description, provider: provider2 }) => ({ name: name2, description, provider: provider2 }));
   }
   return { parent: parent2, listAgents, listSkills, available, hasBridgeParent };
 }
@@ -12068,6 +12089,14 @@ function service4(ctx, key2) {
 }
 function ordinary(header) {
   return !["subagent", "side"].includes(header?.origin) && !(header?.delegationDepth > 0);
+}
+function mainDirectory(registry2, workspace) {
+  if (!workspace.defaultEnvironmentId) return workspace.path;
+  try {
+    return registry2.environments?.mainDirectory?.(workspace.defaultEnvironmentId);
+  } catch {
+    return void 0;
+  }
 }
 function createDshWorkspaces(ctx) {
   const registry2 = () => service4(ctx, "workspaceRegistry");
@@ -12099,17 +12128,21 @@ function createDshWorkspaces(ctx) {
         signal.throwIfAborted();
       }
     }
-    return registry2().list().map((workspace) => ({
-      id: workspace.id,
-      title: workspace.title || workspace.path || workspace.id,
-      path: workspace.path,
-      sessions: members(workspace).map((id) => {
-        const agent = service4(ctx, "agents")?.get?.(id);
-        const live = agent?.session && service4(ctx, "sessionTitle")?.get?.(agent.session)?.title;
-        const provider2 = agent?.model?.current?.()?.provider || providers.get(id);
-        return { id, title: live || names2.get(id) || id, engine: routeLabel(ctx, provider2) };
-      })
-    }));
+    const host = registry2();
+    return host.list().map((workspace) => {
+      const path4 = mainDirectory(host, workspace);
+      return {
+        id: workspace.id,
+        title: workspace.title || path4 || workspace.id,
+        path: path4,
+        sessions: members(workspace).map((id) => {
+          const agent = service4(ctx, "agents")?.get?.(id);
+          const live = agent?.session && service4(ctx, "sessionTitle")?.get?.(agent.session)?.title;
+          const provider2 = agent?.model?.current?.()?.provider || providers.get(id);
+          return { id, title: live || names2.get(id) || id, engine: routeLabel(ctx, provider2) };
+        })
+      };
+    });
   }
   function has(workspaceId, sessionId) {
     const space = registry2()?.get?.(workspaceId);
@@ -14102,7 +14135,8 @@ function apply(ctx, config = {}) {
     const catalog = createDshCatalogServices(ctx, { directory, bridge, forceClaude });
     const copilot = createDshCopilotServices(ctx, model2, { bridge, forceClaude });
     const agents = createDshAgentAdapters(ctx, { ...agentOptions, parent: directory.parent });
-    const database = workflowDatabase(config, ctx.get?.("profileContext"));
+    const profile = ctx.get?.("profileContext", false);
+    const database = workflowDatabase(config, profile);
     const automation = createAutomation(bridge, database);
     const browserDataDirectory = config.browserDataDirectory ?? resolve8(
       database === ":memory:" ? resolve8(process.cwd(), ".dsh-workflow") : resolve8(database, ".."),
@@ -14126,7 +14160,15 @@ function apply(ctx, config = {}) {
       adapters: { model: model2, ...agents, browser: browser.adapter },
       browser: browser.services,
       browserDataDirectory,
-      dsh: { ...catalog, workspaces, copilot, automation, available: true, version: null, reason: null }
+      dsh: {
+        ...catalog,
+        workspaces,
+        copilot,
+        automation,
+        available: true,
+        version: profile?.runtimeVersion ?? null,
+        reason: null
+      }
     });
     const address2 = app.server.address();
     if (!address2 || typeof address2 === "string") throw new Error("Workflow service did not bind a TCP port");

@@ -1,6 +1,6 @@
 # DSH Workflow Studio：Phase 0 技术调研
 
-> 此文档保留最初的技术调研。实施及验收结果见 [当前验证记录](../DEVELOPMENT_PROGRESS.md)。
+> 此文档保留最初的技术调研。DSH 0.4 工作区环境、Skill 调用和兼容性验收见[当前验证记录](../DEVELOPMENT_PROGRESS.md)和[升级测试](TEST_PLAN.md#宿主兼容与升级)。
 >
 > 调研日期 2026-12-27
 > 目标基线：DeepSeek Harness（DSH）`0.3.0-rc.5`

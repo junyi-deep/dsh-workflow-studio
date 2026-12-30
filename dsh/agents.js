@@ -1,6 +1,6 @@
 import { dispatchable, routeLabel } from './bridge.js'
 /**
- * Real Agent and Agent-mediated Skill adapters for DeepSeek Harness 0.3.x.
+ * Real Agent and Agent-mediated Skill adapters for DeepSeek Harness 0.3.x and 0.4.x.
  *
  * Options:
  * - parent: a live parent Agent, or an async/sync (request) => Agent resolver.
@@ -154,10 +154,27 @@ async function resolveLookup(ctx, options, parent, request, signal) {
   const workingDirectory = service(ctx, 'workingDirectory')
   if (workingDirectory && parent.session) {
     const host = workingDirectory.host(parent.session)
-    if (host !== undefined) return { cwd: host.cwd, host: host.id, signal, scope: parent }
+    if (host !== undefined) {
+      const remoteOnly = service(ctx, 'execHostPolicy')?.canSwitchHosts?.(parent.session) === false
+      return {
+        cwd: host.cwd,
+        host: host.id,
+        ...(remoteOnly ? { hostIsOnlyMachine: true } : {}),
+        signal,
+        scope: parent,
+      }
+    }
     return { cwd: await workingDirectory.ensure(parent, signal), signal, scope: parent }
   }
   return { signal, scope: parent }
+}
+
+// Mirror the DSH 0.4 skill tool's machine restriction for discovery and execution.
+function usableSkill(skill, lookup) {
+  if (!skill || skill.invocation?.modelInvocable === false) return false
+  if (lookup.host === undefined || lookup.hostIsOnlyMachine !== true) return true
+  const base = skill.resourceBase
+  return base === undefined || base?.kind === 'url' || (base?.kind === 'directory' && base.host === lookup.host)
 }
 
 /**
@@ -202,6 +219,18 @@ export function createDshAgentAdapters(ctx, options = {}) {
       const subagents = service(ctx, 'subagents')
       if (typeof subagents?.startActivation !== 'function') {
         throw unavailable(kind.toLowerCase(), 'ctx.subagents.startActivation is required')
+      }
+      // DSH 0.4 removed structured subagent results. Reject an explicit 0.3
+      // schema before starting a child that cannot fulfill the requested contract.
+      if (
+        task.outputSchema !== undefined &&
+        typeof subagents.getProvider === 'function' &&
+        subagents.getProvider(provider)?.capabilities?.outputSchema !== true
+      ) {
+        throw codedError(
+          'DSH_SKILL_STRUCTURED_OUTPUT_UNAVAILABLE',
+          '当前 DSH 子代理不支持技能结构化输出，请移除 skillOutputSchema 配置。',
+        )
       }
       validateMaxTurns(task.maxTurns)
       if (
@@ -351,7 +380,7 @@ export function createDshAgentAdapters(ctx, options = {}) {
             'Skill',
           )
           const summary = catalog.find((entry) => entry.name === name)
-          if (!summary || summary.invocation?.modelInvocable === false) {
+          if (!usableSkill(summary, lookup)) {
             throw unavailable('skill', `skill "${name}" is unknown or not model-invocable`)
           }
           const definition = await abortable(
@@ -359,7 +388,7 @@ export function createDshAgentAdapters(ctx, options = {}) {
             signal,
             'Skill',
           )
-          if (!definition || definition.invocation?.modelInvocable === false) {
+          if (!usableSkill(definition, lookup)) {
             throw unavailable('skill', `skill "${name}" disappeared or is not model-invocable`)
           }
           return definition
@@ -497,7 +526,7 @@ export function createDshAgentDirectory(ctx, options = {}) {
     }
     const entries = await skills.list(lookup)
     return entries
-      .filter((item) => item.invocation?.modelInvocable !== false)
+      .filter((item) => usableSkill(item, lookup))
       .map(({ name, description, provider }) => ({ name, description, provider }))
   }
   return { parent, listAgents, listSkills, available, hasBridgeParent }

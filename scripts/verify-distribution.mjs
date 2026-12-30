@@ -22,6 +22,8 @@ const env = {
   XDG_CONFIG_HOME: temp,
   DSH_HOME: resolve(temp, 'dsh'),
   DSH_WORKFLOW_DATABASE: resolve(temp, 'db.sqlite'),
+  DSH_WORKFLOW_SKILLS_HOME: resolve(temp, 'managed-skills'),
+  DSH_TELEMETRY_DISABLED: '1',
   ISOLATED_PROFILE: resolve(temp, 'dsh'),
 }
 const options = { env, cwd: temp }
@@ -57,7 +59,7 @@ try {
   const check = spawnSync(process.execPath, [resolve(root, 'scripts/verify-slots.mjs'), log], {
     cwd: root,
     stdio: 'inherit',
-    timeout: 90000,
+    timeout: 150000,
   })
   assert.equal(check.status, 0, 'Sidebar check failed')
 } finally {

@@ -8,7 +8,7 @@
 
 [下载正式版本与 SHA-256 校验文件](https://github.com/junyi-deep/dsh-workflow-studio/releases/latest) · [安装指定版本](docs/INSTALLATION.md#安装指定版本)
 
-插件支持 DSH 核心 `0.3.*`，包含该系列的预发布版。DSH Tauri 的桌面应用版本号与内置核心版本号相互独立。可通过桌面应用提供的 `dsh --version` 查询核心版本。
+插件支持 DSH 核心 `0.3.*` 和 `0.4.*`，包含两个系列的预发布版。首次升级到 0.4 前，请先[备份宿主和工作流数据](docs/INSTALLATION.md#从-dsh-03-升级到-04)。DSH Tauri 的桌面应用版本号与内置核心版本号相互独立。可通过桌面应用提供的 `dsh --version` 查询核心版本。
 
 在 DSH Tauri 或 DSH Web 打开「插件 → 添加插件」，粘贴下面的完整仓库地址，点击「安装」。
 
@@ -30,7 +30,7 @@ https://github.com/junyi-deep/dsh-workflow-studio
 dsh plugin --profile tauri add https://github.com/junyi-deep/dsh-workflow-studio
 ```
 
-独立 Web 实例使用以下命令。图形界面和命令行均已在 DSH Web `0.3.0-rc.5` 验收。
+独立 Web 实例使用以下命令。图形界面和命令行均已在 DSH Web `0.3.0-rc.5` 和 `0.4.0-rc.1` 验收。
 
 ```bash
 dsh plugin --profile web add https://github.com/junyi-deep/dsh-workflow-studio
