@@ -23,7 +23,9 @@ print(json.dumps({'output': result}, allow_nan=False))
   let body = 'async function main(input) {\n' + code + '\n}'
   if (language === 'typescript') {
     const { stripTypeScriptTypes } = await import('node:module')
-    body = stripTypeScriptTypes(body, { mode: 'transform' })
+    // Select the mode inside the child process, just like the native runner.
+    const mode = Number.parseInt(process.versions.node, 10) >= 26 ? 'strip' : 'transform'
+    body = stripTypeScriptTypes(body, { mode })
   }
   source = `const emit = console.log.bind(console)
 console.log = console.info = console.debug = console.warn = console.error = () => {}

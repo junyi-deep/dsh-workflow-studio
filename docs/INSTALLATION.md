@@ -115,6 +115,8 @@ Start-Process msedge.exe ('--remote-debugging-address=127.0.0.1 --remote-debuggi
 
 **Native 影响整个工作台**，包括节点测试、导入的代码、已启用的触发器和计划任务。请先审查脚本及工作台访问权限。只有本机可以切换模式，能修改或执行工作流的其他用户仍可使用已启用的 Native 权限。超时和取消无法撤销脚本已经产生的外部操作。Node.js 的内存设置只控制 V8 老生代堆，Python 没有硬内存上限。
 
+在 Node.js 26 上使用 WebAssembly 或 Native 执行 TypeScript 时，请使用可直接擦除的类型标注。枚举等需要生成 JavaScript 的语法请先转译。
+
 Native 以宿主进程的当前目录为工作目录。需要切换到项目目录时，可在宿主启动环境设置 `DSH_WORKFLOW_NATIVE_CWD`，该目录必须已存在。JavaScript 和 TypeScript 支持 `require()` 和 `await import()`，使用宿主的 Node.js 运行时，TypeScript 先去除类型。Python 支持 `import` 和 `await`。Windows 优先使用系统的 `py -3`，激活虚拟环境时使用 `python`，其他平台使用 `python3`。可通过 `DSH_WORKFLOW_PYTHON` 指定解释器可执行文件路径。
 
 显式设置 `DSH_WORKFLOW_SANDBOX`（`wasm`、`docker`、`native`、`off`）会固定模式，未识别值会关闭代码节点。移除该环境变量并重启后恢复界面保存的模式。宿主注入自定义代码执行器时优先使用该执行器。

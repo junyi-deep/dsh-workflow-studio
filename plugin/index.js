@@ -4848,7 +4848,9 @@ import { createRequire, stripTypeScriptTypes } from 'node:module'
 const { language, code, input } = JSON.parse(readFileSync(0, 'utf8'))
 console.log = console.info = console.debug = console.error
 const body = 'async function main(input) {\\n' + code + '\\n}'
-const source = language === 'typescript' ? stripTypeScriptTypes(body, {mode:'transform'}) : body
+// Node 26 only accepts strip. Keep transform for older native and Docker runtimes.
+const mode = Number.parseInt(process.versions.node, 10) >= 26 ? 'strip' : 'transform'
+const source = language === 'typescript' ? stripTypeScriptTypes(body, { mode }) : body
 const fn = new Function('require', '"use strict";\\n' + source + '\\nreturn main')(createRequire(import.meta.url))
 const value = await fn(input)
 process.stdout.write(JSON.stringify({ output: value === undefined ? null : value }))
