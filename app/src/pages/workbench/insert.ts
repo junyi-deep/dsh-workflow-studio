@@ -48,7 +48,7 @@ export function splitPorts(item: NodeDefinition, split: Edge, nodes: GraphNode[]
 export function candidates(placement: Placement, nodes: GraphNode[], catalog: NodeDefinition[]) {
   const { from, split } = placement
   return catalog.filter((item) => {
-    if (!item.available || item.type === 'retry') return false
+    if (!item.available || item.category === 'trigger' || item.type === 'retry') return false
     if (split) return !!splitPorts(item, split, nodes, catalog).length
     if (!from) return true
     const node = createNode(item, placement.point, '')

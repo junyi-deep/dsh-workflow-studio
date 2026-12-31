@@ -784,7 +784,6 @@ var deleteOptionsSchema = z3.object({
   expectedVersion: z3.coerce.number().int().positive().optional(),
   unused: booleanQuery.optional()
 });
-var restoreOptionsSchema = z3.object({ expectedVersion: expectedVersion.optional() });
 var nodeTestSchema = z3.object({
   node: workflowNodeSchema,
   variables: z3.array(dataFieldSchema).max(100).optional(),
@@ -915,6 +914,7 @@ var browserReplaySchema = z3.object({
 }).refine((value2) => value2.sessionId !== void 0 || value2.steps !== void 0, {
   message: "sessionId or steps is required"
 });
+var updateWorkflowInputSchema2 = updateWorkflowInputSchema.extend({ preserveAutomation: z3.boolean().optional() });
 
 // packages/core/dist/script-node.js
 import { stripVTControlCharacters } from "node:util";
@@ -6364,6 +6364,7 @@ function ancestors(path4) {
 import { randomUUID as randomUUID6 } from "node:crypto";
 
 // packages/server/dist/schedules.js
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID as randomUUID5 } from "node:crypto";
 import { CronExpressionParser } from "cron-parser";
 function nextCronDate(expression, after, timezone) {
@@ -6380,7 +6381,9 @@ function nextCronDate(expression, after, timezone) {
 }
 function checkVersion(workflow, expected) {
   if (expected !== void 0 && workflow.version !== expected) {
-    throw new StudioError(409, "VERSION_CONFLICT", "\u5DE5\u4F5C\u6D41\u5DF2\u66F4\u6539\uFF0C\u8BF7\u91CD\u65B0\u52A0\u8F7D\u540E\u786E\u8BA4\u3002", { version: workflow.version });
+    throw new StudioError(409, "VERSION_CONFLICT", "\u5DE5\u4F5C\u6D41\u5DF2\u66F4\u6539\uFF0C\u8BF7\u91CD\u65B0\u52A0\u8F7D\u540E\u786E\u8BA4\u3002", {
+      version: workflow.version
+    });
   }
 }
 function selectEntry(workflow, requested) {
@@ -6396,6 +6399,11 @@ function selectEntry(workflow, requested) {
   if (triggers.length > 1)
     throw new StudioError(400, "AMBIGUOUS_TRIGGER", "\u5DE5\u4F5C\u6D41\u5305\u542B\u591A\u4E2A\u5165\u53E3\uFF0C\u8BF7\u9009\u62E9\u8981\u542F\u52A8\u7684\u89E6\u53D1\u8282\u70B9\u3002");
   return triggers[0]?.id;
+}
+function checkTimerSource(workflow, entry) {
+  const node2 = workflow.definition.nodes.find((n) => n.id === entry);
+  if (node2 && ["schedule-trigger", "interval-trigger"].includes(normalizeNodeType(node2.type)))
+    throw new StudioError(422, "TIMER_CONFLICT", "\u8BE5\u5165\u53E3\u5DF2\u6709\u65F6\u95F4\u89C4\u5219\u3002\u8BF7\u4FDD\u7559\u4E00\u79CD\u5B9A\u65F6\u65B9\u5F0F\uFF0C\u6216\u9009\u62E9\u5176\u4ED6\u5165\u53E3\u3002");
 }
 var ScheduleManager = class {
   storage;
@@ -6454,6 +6462,13 @@ var ScheduleManager = class {
       triggerNodeId: selectEntry(workflow, input.triggerNodeId),
       nextRunAt: input.enabled ? next.toISOString() : null
     };
+    if (input.enabled) {
+      const duplicate = this.list().find((item) => item.id !== id && item.enabled && item.workflowId === workflow.id && item.triggerNodeId === config.triggerNodeId && item.timezone === input.timezone && item.cron.trim().replace(/\s+/g, " ") === input.cron.trim().replace(/\s+/g, " ") && isDeepStrictEqual(item.input ?? null, input.input ?? null));
+      if (duplicate)
+        throw new StudioError(422, "DUPLICATE_SCHEDULE", "\u6B64\u5165\u53E3\u5DF2\u6709\u76F8\u540C\u65F6\u95F4\u548C\u8F93\u5165\u7684\u8BA1\u5212\uFF0C\u8BF7\u7F16\u8F91\u5DF2\u6709\u8BA1\u5212\u3002");
+      if (this.storage.db.prepare("SELECT 1 FROM workflow_triggers WHERE id=? AND enabled=1 AND kind='activation'").get(workflow.id))
+        checkTimerSource(workflow, config.triggerNodeId);
+    }
     const latest = this.storage.db.prepare("SELECT config_json FROM workflow_schedules WHERE id=? AND workflow_id=?").get(id, workflow.id);
     if (latest) {
       const previous = JSON.parse(String(latest.config_json));
@@ -6474,13 +6489,14 @@ var ScheduleManager = class {
     const due = this.storage.db.prepare(`SELECT id, workflow_id, expression, config_json FROM workflow_schedules
       WHERE kind='cron' AND enabled=1 AND json_extract(config_json,'$.nextRunAt')<=?`).all(now4.toISOString());
     for (const row of due) {
-      const config = JSON.parse(String(row.config_json));
+      let config = JSON.parse(String(row.config_json));
       const scheduled = config.nextRunAt;
+      const persist = (enabled2) => this.storage.db.prepare("UPDATE workflow_schedules SET enabled=?, config_json=?, updated_at=? WHERE id=?").run(Number(enabled2), JSON.stringify(config), now4.toISOString(), row.id);
       let enabled = true;
       try {
         const workflow = this.storage.getWorkflow(String(row.workflow_id));
         if (!workflow || workflow.version !== config.workflowVersion)
-          throw new StudioError(409, "VERSION_CONFLICT", "\u5DE5\u4F5C\u6D41\u7248\u672C\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u91CD\u65B0\u542F\u7528\u3002");
+          throw new StudioError(409, "VERSION_CONFLICT", "\u5DE5\u4F5C\u6D41\u5DF2\u66F4\u6539\uFF0C\u8BF7\u91CD\u65B0\u542F\u7528\u3002");
         const expression = String(row.expression);
         config.nextRunAt = nextCronDate(expression, now4, config.timezone).toISOString();
         const running2 = config.lastRunId && this.storage.db.prepare("SELECT 1 FROM workflow_runs WHERE id=? AND state NOT IN ('SUCCESS','FAILED','CANCELLED')").get(config.lastRunId);
@@ -6489,21 +6505,31 @@ var ScheduleManager = class {
           config.lastError = running2 ? "\u4E0A\u4E00\u6B21\u6267\u884C\u4ECD\u5728\u8FDB\u884C\uFF0C\u5DF2\u8DF3\u8FC7\u672C\u6B21\u8BA1\u5212\u3002" : "\u670D\u52A1\u672A\u5728\u8BA1\u5212\u65F6\u95F4\u8FD0\u884C\uFF0C\u5DF2\u8BB0\u5F55\u6F0F\u8DD1\u3002";
         } else {
           this.authorize(workflow, true);
-          const run2 = this.engine.startRun(workflow.id, config.input ?? null, {
-            idempotencyKey: "schedule:" + row.id + ":" + scheduled,
-            triggerNodeId: config.triggerNodeId,
-            version: config.workflowVersion
+          const run2 = this.storage.transaction(() => {
+            const queued = this.storage.createRun(workflow.id, config.input ?? null, {
+              idempotencyKey: "schedule:" + row.id + ":" + scheduled,
+              triggerNodeId: config.triggerNodeId,
+              version: config.workflowVersion
+            });
+            config.lastRunAt = now4.toISOString();
+            config.lastRunId = queued.id;
+            config.lastError = null;
+            persist(true);
+            return queued;
           });
-          config.lastRunAt = now4.toISOString();
-          config.lastRunId = run2.id;
-          config.lastError = null;
+          if (run2.state === "QUEUED")
+            void this.engine.resumeRun(run2.id);
+          continue;
         }
       } catch (error) {
+        if (!(error instanceof StudioError)) {
+          config = JSON.parse(String(row.config_json));
+        }
         enabled = false;
         config.missedAt = scheduled;
         config.lastError = error instanceof StudioError ? error.message : "\u542F\u52A8\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u5DE5\u4F5C\u6D41\u540E\u91CD\u65B0\u542F\u7528\u3002";
       }
-      this.storage.db.prepare("UPDATE workflow_schedules SET enabled=?, config_json=?, updated_at=? WHERE id=?").run(Number(enabled), JSON.stringify(config), now4.toISOString(), row.id);
+      persist(enabled);
     }
   }
   close() {
@@ -8339,6 +8365,7 @@ function registerSkillRoutes(app, services) {
 }
 
 // packages/server/dist/routes.js
+import { CronExpressionParser as CronExpressionParser2 } from "cron-parser";
 import { randomUUID as randomUUID8 } from "node:crypto";
 function localSettings(request) {
   const site = request.headers["sec-fetch-site"];
@@ -8415,8 +8442,8 @@ function registerRestRoutes(app, services) {
   });
   app.patch("/api/workflows/:id", async (request) => {
     const { id } = parseInput(idParamsSchema, request.params);
-    const { definition: definition3, expectedVersion: expectedVersion2 } = parseInput(updateWorkflowInputSchema, request.body);
-    return services.workflows.update(id, definition3, expectedVersion2);
+    const { definition: definition3, expectedVersion: expectedVersion2, preserveAutomation } = parseInput(updateWorkflowInputSchema2, request.body);
+    return services.workflows.update(id, definition3, expectedVersion2, preserveAutomation);
   });
   app.delete("/api/workflows/:id", async (request, reply) => {
     const { id } = parseInput(idParamsSchema, request.params);
@@ -8441,10 +8468,6 @@ function registerRestRoutes(app, services) {
     const { id, version: version3 } = parseInput(versionParamsSchema, request.params);
     return services.workflows.version(id, version3);
   });
-  app.get("/api/workflows/:id/versions", async (request) => {
-    const { id } = parseInput(idParamsSchema, request.params);
-    return services.workflows.versions(id);
-  });
   app.post("/api/workflows/:id/validate", async (request) => {
     const { id } = parseInput(idParamsSchema, request.params);
     return services.workflows.validate(id);
@@ -8456,10 +8479,6 @@ function registerRestRoutes(app, services) {
       throw new StudioError(403, "LOCAL_ONLY", "\u5185\u7F6E\u6D4F\u89C8\u5668\u4EC5\u652F\u6301\u672C\u673A\u684C\u9762\u5DE5\u4F5C\u53F0\u3002");
     const run2 = await services.workflows.run(id, input);
     return reply.code(202).send(run2);
-  });
-  app.post("/api/workflows/:id/versions/:version/restore", async (request) => {
-    const { id, version: version3 } = parseInput(versionParamsSchema, request.params);
-    return services.workflows.restore(id, version3, parseInput(restoreOptionsSchema, request.body ?? {}).expectedVersion);
   });
   app.get("/api/runs", async (request) => services.runs.list(parseInput(runQuerySchema, request.query)));
   app.post("/api/runs/batch", async (request) => {
@@ -8755,15 +8774,40 @@ function registerRestRoutes(app, services) {
     });
   }
   app.get("/api/schedules", async () => services.schedules.list());
-  const previewSchedule = scheduleCreateInputSchema.pick({ cron: true, timezone: true }).strict();
+  const previewSchedule = scheduleCreateInputSchema.pick({ cron: true, timezone: true }).extend({
+    workflowId: z12.string().uuid().optional(),
+    exclude: z12.string().uuid().optional()
+  }).strict();
   app.post("/api/schedules/preview", async (request) => {
-    const { cron, timezone } = parseInput(previewSchedule, request.body);
+    const { cron, timezone, workflowId, exclude } = parseInput(previewSchedule, request.body);
     let after = /* @__PURE__ */ new Date();
     const dates = Array.from({ length: 3 }, () => {
       after = nextCronDate(cron, after, timezone);
       return after.toISOString();
     });
-    return { dates };
+    if (!workflowId)
+      return { dates };
+    const workflow = await services.workflows.get(workflowId);
+    const rules = (await services.schedules.list()).filter((plan) => plan.workflowId === workflowId && plan.enabled && plan.id !== exclude).map((plan) => ({ cron: plan.cron, timezone: plan.timezone }));
+    if ("enabled" in workflow && workflow.enabled) {
+      for (const node2 of workflow.definition.nodes) {
+        if (node2.type === "schedule-trigger")
+          rules.push({
+            cron: String(node2.config.cron),
+            timezone: String(node2.config.timezone ?? workflow.definition.settings.timezone)
+          });
+      }
+    }
+    const overlap = /* @__PURE__ */ new Set();
+    for (const rule of rules) {
+      const expression = CronExpressionParser2.parse(rule.cron, { tz: rule.timezone });
+      for (const date of dates)
+        if (expression.includesDate(new Date(date)))
+          overlap.add(date);
+      if (overlap.size === dates.length)
+        break;
+    }
+    return { dates, overlap: dates.filter((date) => overlap.has(date)) };
   });
   app.post("/api/schedules", async (request, reply) => {
     const input = parseInput(scheduleCreateInputSchema, request.body);
@@ -9288,10 +9332,23 @@ var TriggerManager = class {
       idempotencyKey
     });
   }
-  fire({ workflow, node: node2 }, input, idempotencyKey) {
+  fire(sub, input, idempotencyKey) {
+    const { workflow, node: node2 } = sub;
     if (this.disposed || !this.enabled(workflow))
       return;
     try {
+      if (sub.type === "schedule-trigger" || sub.type === "interval-trigger") {
+        const previous = this.storage.db.prepare(`SELECT id FROM workflow_runs WHERE workflow_id=? AND trigger_node_id=?
+          AND state IN ('CREATED','QUEUED','RUNNING','PAUSED','WAITING')
+          AND (idempotency_key LIKE 'schedule:%' OR idempotency_key LIKE 'interval:%') LIMIT 1`).get(workflow.id, node2.id);
+        if (previous) {
+          if (sub.lastSkippedRun !== previous.id) {
+            sub.lastSkippedRun = String(previous.id);
+            this.storage.log(sub.lastSkippedRun, "info", "\u672C\u6B21\u8FD0\u884C\u5C1A\u672A\u7ED3\u675F\uFF0C\u5DF2\u8DF3\u8FC7\u540C\u4E00\u5165\u53E3\u7684\u540E\u7EED\u5B9A\u65F6\u89E6\u53D1\u3002");
+          }
+          return;
+        }
+      }
       return this.engine.startRun(workflow.id, input, {
         version: workflow.version,
         triggerNodeId: node2.id,
@@ -9519,7 +9576,7 @@ function createStandaloneServices(options2 = {}) {
     for (const parent2 of references2(storage, id, "workflow"))
       disarm(parent2.id, visited);
   }
-  function update(id, definition3, expectedVersion2) {
+  function update(id, definition3, expectedVersion2, preserveAutomation = false) {
     const current = requireWorkflow(storage, id);
     checkVersion(current, expectedVersion2);
     if (current.definition.favorite !== definition3.favorite && JSON.stringify({ ...current.definition, favorite: definition3.favorite }) === JSON.stringify(definition3)) {
@@ -9527,8 +9584,59 @@ function createStandaloneServices(options2 = {}) {
       return enrich(requireWorkflow(storage, id));
     }
     checkForSave(definition3, registry2, storage);
-    const workflow = engine.updateWorkflow(id, definition3, expectedVersion2);
-    disarm(id);
+    const workflow = storage.transaction(() => {
+      if (!preserveAutomation) {
+        const saved3 = engine.updateWorkflow(id, definition3, expectedVersion2);
+        disarm(id);
+        return saved3;
+      }
+      const activePlan = storage.db.prepare("SELECT config_json FROM workflow_schedules WHERE workflow_id=? AND enabled=1 AND kind='cron'");
+      const plans = activePlan.all(id);
+      const active2 = triggerManager.enabled(current);
+      const requiresReview = () => new StudioError(422, "AUTOMATION_REVIEW", "\u8FD9\u4E9B\u4FEE\u6539\u9700\u8981\u91CD\u65B0\u6388\u6743\u3002\u539F\u6709\u81EA\u52A8\u5316\u4ECD\u5728\u8FD0\u884C\u3002");
+      const visited = /* @__PURE__ */ new Set([id]);
+      function hasActiveParent(child) {
+        return references2(storage, child, "workflow").some((parent2) => {
+          if (visited.has(parent2.id))
+            return false;
+          visited.add(parent2.id);
+          return !!activePlan.get(parent2.id) || triggerManager.enabled(requireWorkflow(storage, parent2.id)) || hasActiveParent(parent2.id);
+        });
+      }
+      if (hasActiveParent(id))
+        throw requiresReview();
+      if (active2 || plans.length) {
+        assertRunnable(definition3, registry2, storage, true, true);
+        const previous = current.definition;
+        const behavior = (value2) => JSON.stringify({
+          nodes: value2.nodes.map((node2) => ({ ...node2, position: void 0 })),
+          edges: value2.edges,
+          settings: value2.settings
+        });
+        if (behavior(previous) !== behavior(definition3)) {
+          if (risks(definition3, registry2).length || risks(previous, registry2).length || previous.settings.workspaceId !== definition3.settings.workspaceId || previous.settings.sessionId !== definition3.settings.sessionId || [...previous.nodes, ...definition3.nodes].some((n) => n.type === "file-trigger"))
+            throw requiresReview();
+          const entries2 = (value2) => value2.nodes.filter((n) => n.type.endsWith("-trigger")).map((n) => [n.id, n.type]);
+          if (active2 && JSON.stringify(entries2(previous)) !== JSON.stringify(entries2(definition3)))
+            throw requiresReview();
+        }
+        for (const row of plans) {
+          const plan = JSON.parse(String(row.config_json));
+          if (plan.workflowVersion !== current.version)
+            throw requiresReview();
+          const original = previous.nodes.find((node2) => node2.id === plan.triggerNodeId);
+          const replacement = definition3.nodes.find((node2) => node2.id === plan.triggerNodeId);
+          if (original?.type !== replacement?.type || !original && definition3.nodes.some((node2) => node2.type.endsWith("-trigger")))
+            throw requiresReview();
+        }
+      }
+      const saved2 = engine.updateWorkflow(id, definition3, current.version);
+      if (active2)
+        storage.db.prepare("UPDATE workflow_triggers SET config_json=json_set(config_json,'$.version',?) WHERE id=? AND kind='activation'").run(saved2.version, id);
+      if (plans.length)
+        storage.db.prepare("UPDATE workflow_schedules SET config_json=json_set(config_json,'$.workflowVersion',?) WHERE workflow_id=? AND enabled=1 AND kind='cron'").run(saved2.version, id);
+      return saved2;
+    });
     void triggerManager.refresh();
     return enrich(workflow);
   }
@@ -9607,8 +9715,13 @@ function createStandaloneServices(options2 = {}) {
       activate: async (id, version3, enabled, confirmed) => {
         const workflow = requireWorkflow(storage, id);
         checkVersion(workflow, version3);
-        if (enabled)
+        if (enabled) {
           assertRunnable(workflow.definition, registry2, storage, confirmed === true, true);
+          for (const plan of schedules.list()) {
+            if (plan.enabled && plan.workflowId === id)
+              checkTimerSource(workflow, plan.triggerNodeId);
+          }
+        }
         await triggerManager.activate(workflow, enabled);
         return enrich(workflow);
       },
@@ -9636,16 +9749,6 @@ function createStandaloneServices(options2 = {}) {
         void triggerManager.refresh();
       },
       version: historical,
-      versions: (id) => {
-        const current = requireWorkflow(storage, id);
-        return storage.db.prepare("SELECT version, definition_json, created_at FROM workflow_versions WHERE workflow_id = ? ORDER BY version DESC").all(id).map((row) => ({
-          ...current,
-          version: Number(row.version),
-          definition: workflowDefinitionSchema.parse(JSON.parse(String(row.definition_json))),
-          createdAt: String(row.created_at),
-          updatedAt: String(row.created_at)
-        }));
-      },
       validate: (id) => preflight(requireWorkflow(storage, id).definition, registry2, storage),
       run: (id, input) => {
         const workflow = requireWorkflow(storage, id);
@@ -9666,8 +9769,7 @@ function createStandaloneServices(options2 = {}) {
           desktop.bind(ticket, runId);
           rememberDesktop(runId);
         } : void 0);
-      },
-      restore: (id, version3, expectedVersion2) => update(id, historical(id, version3).definition, expectedVersion2)
+      }
     },
     runs: {
       list: (query) => listRuns(storage, query),

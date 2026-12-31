@@ -35,6 +35,7 @@ await verifyUi(
     }
     const read = async () => {
       const download = page.waitForEvent('download')
+      await button('更多工作流操作').click()
       await button('导出工作流').click()
       return JSON.parse(await readFile(await (await download).path(), 'utf8'))
     }
@@ -172,12 +173,15 @@ await verifyUi(
       for (const i of [0, 3, 4, 5, 6]) assert.deepEqual(partial[i].position, folded[i].position)
       await key('Control+z')
       await key('Escape')
+      await expect(selected).toHaveCount(0)
       await button('多选模式').click()
       await node('n1').click()
       await node('n2').click()
       await node('n3').click()
       await node('n1').click()
       await expect(selected).toHaveCount(2)
+      await expect(node('n2')).toHaveClass(/selected/)
+      await expect(node('n3')).toHaveClass(/selected/)
       await key('ControlOrMeta+c')
       await key('ControlOrMeta+v')
       await count(9, 7)

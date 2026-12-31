@@ -19,7 +19,6 @@ function LegacyAssistantLink() {
 const BrowserRecorder = lazy(() => import('@/pages/BrowserRecorder'))
 const Executions = lazy(() => import('@/pages/Executions'))
 const ExecutionInspector = lazy(() => import('@/pages/ExecutionInspector'))
-const Versions = lazy(() => import('@/pages/Versions'))
 const Credentials = lazy(() => import('@/pages/Credentials'))
 const Schedules = lazy(() => import('@/pages/Schedules'))
 const Settings = lazy(() => import('@/pages/Settings'))
@@ -45,7 +44,6 @@ export default function App() {
             <Route path="recorder" element={<BrowserRecorder />} />
             <Route path="executions" element={<Executions />} />
             <Route path="executions/:id" element={<ExecutionInspector />} />
-            <Route path="versions" element={<Versions />} />
             <Route path="credentials" element={<Credentials />} />
             <Route path="schedules" element={<Schedules />} />
             <Route path="settings" element={<Settings />} />

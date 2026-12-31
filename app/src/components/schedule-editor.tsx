@@ -63,10 +63,20 @@ export function TimezonePicker({
   )
 }
 
-type Preview = { key: string; error?: string; dates?: string[] }
-function NextRuns({ cron, timezone }: { cron: string; timezone: string }) {
+type Preview = { overlap?: string[]; key: string; error?: string; dates?: string[] }
+function NextRuns({
+  cron,
+  timezone,
+  workflowId,
+  exclude,
+}: {
+  cron: string
+  timezone: string
+  workflowId?: string
+  exclude?: string
+}) {
   const [preview, setPreview] = useState<Preview>()
-  const key = cron + '@' + timezone
+  const key = JSON.stringify([cron, timezone, workflowId, exclude])
   const result = key === preview?.key ? preview : undefined
   const ready = cron.trim().split(/\s+/).length === 5 && /^[\d*,\s/-]+$/.test(cron)
   useEffect(() => {
@@ -75,12 +85,12 @@ function NextRuns({ cron, timezone }: { cron: string; timezone: string }) {
     const { signal } = controller
     const timer = setTimeout(async () => {
       try {
-        const { dates } = await api<{ dates: string[] }>('/schedules/preview', {
+        const { dates, overlap } = await api<{ dates: string[]; overlap?: string[] }>('/schedules/preview', {
           method: 'POST',
           signal,
-          ...jsonBody({ cron, timezone }),
+          ...jsonBody({ cron, timezone, workflowId, exclude }),
         })
-        if (!signal.aborted) setPreview({ key, dates })
+        if (!signal.aborted) setPreview({ key, dates, overlap })
       } catch (cause) {
         if (!signal.aborted) setPreview({ key, error: (cause as Error).message })
       }
@@ -89,7 +99,7 @@ function NextRuns({ cron, timezone }: { cron: string; timezone: string }) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [cron, timezone, key, ready])
+  }, [cron, timezone, key, ready, workflowId, exclude])
   if (!ready) return <p className="schedule-hint">请填写五段 Cron，依次为分、时、日、月、周。</p>
   if (result?.error)
     return (
@@ -111,6 +121,12 @@ function NextRuns({ cron, timezone }: { cron: string; timezone: string }) {
   return (
     <div className="schedule-upcoming" aria-label="执行时间预览" aria-live="polite">
       <span>接下来 3 次</span>
+      {result?.overlap?.length ? (
+        <p className="col-span-full text-[var(--yi-warning)]">
+          与其他规则重合，可能执行多次。重合时间为
+          {dates?.filter((_, i) => result.overlap?.includes(result.dates![i])).join('、')}
+        </p>
+      ) : null}
       {dates
         ? dates.map((date, i) => (
             <time key={i} dateTime={result?.dates?.[i]}>
@@ -261,7 +277,11 @@ export function ScheduleEditor({
   timezone,
   change,
   setTimezone,
+  workflowId,
+  exclude,
 }: {
+  workflowId?: string
+  exclude?: string
   cron: string
   timezone: string
   change: (cron: string) => void
@@ -342,7 +362,7 @@ export function ScheduleEditor({
         {visual && <code>{cron}</code>}
         {!setTimezone && <span>{timezone}</span>}
       </div>
-      <NextRuns cron={cron} timezone={timezone} />
+      <NextRuns cron={cron} timezone={timezone} workflowId={workflowId} exclude={exclude} />
     </section>
   )
 }

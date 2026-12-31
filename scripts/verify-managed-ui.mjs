@@ -209,6 +209,7 @@ try {
           'PATCH',
         )
         await page.goto(origin + '/designer/' + workflow.id)
+        await button('更多工作流操作').click()
         await expect(button('导出 Skill')).toBeVisible()
         await checkTip(open, '管理 DSH')
         await open.click()
@@ -281,6 +282,7 @@ try {
         await checkTip(open, '请先保存脚本')
         await page.goto(origin + '/designer/new')
         await page.getByLabel('工作流名称').fill('尚未保存的流程')
+        await button('更多工作流操作').click()
         await expect(open).toBeDisabled()
         await checkTip(open, '请先保存工作流')
         await expect(button('运行')).toBeInViewport()

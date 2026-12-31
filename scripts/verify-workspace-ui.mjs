@@ -78,6 +78,7 @@ await verifyUi(
       await expect(session).toContainText('日终报表')
       await expect(session).toContainText('Claude Code')
       const download = page.waitForEvent('download')
+      await button('更多工作流操作').click()
       await button('导出工作流').click()
       const portable = JSON.parse(await readFile(await (await download).path(), 'utf8'))
       assert.equal(portable.settings.workspaceId, undefined)

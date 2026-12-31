@@ -244,8 +244,11 @@ window.__ModuleLoader__.load({
             return
           }
           if (designer && !event.detail.sessionId) return fail()
-          void connectChat(signal, designer ? event.detail.sessionId : undefined)
-            .then(async (handle) => {
+          // A newly created session can take a moment to reach the host client.
+          // Retry only an existing binding, never session creation or a message.
+          async function mountSession(retry) {
+            try {
+              const handle = await connectChat(signal, designer ? event.detail.sessionId : undefined)
               if (!handle) return
               if (disposed) {
                 handle.reference.release()
@@ -257,13 +260,20 @@ window.__ModuleLoader__.load({
               if (designer) unsubscribe = watchProposals(reference.binding.eventSource, event.detail)
               setChat({ mount, reference })
               ready(handle.quote)
-            })
-            .catch(() => {
-              if (!disposed) {
-                dispose()
-                fail()
+            } catch {
+              if (disposed) return
+              if (retry && !unsubscribe) {
+                reference?.release()
+                reference = undefined
+                await new Promise((resolve) => setTimeout(resolve, 350))
+                if (!disposed) await mountSession(false)
+                return
               }
-            })
+              dispose()
+              fail()
+            }
+          }
+          void mountSession(designer)
         }
         element.addEventListener('workflow-recording-chat', attach)
         element.addEventListener('workflow-designer-chat', attach)

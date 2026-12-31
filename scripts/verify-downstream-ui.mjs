@@ -26,6 +26,7 @@ await verifyUi(async ({ origin }) => {
   }
   const read = async () => {
     const download = page.waitForEvent('download')
+    await button('更多工作流操作').click()
     await button('导出工作流').click()
     return JSON.parse(await readFile(await (await download).path(), 'utf8'))
   }
@@ -111,7 +112,8 @@ await verifyUi(async ({ origin }) => {
     assert.equal((await read()).edges.find((e) => e.id === 'e4').target, 'notice')
     await count(5, 4)
     await button('手动保存').click()
-    await expect(page.locator('.graph-save-state')).toHaveText('已保存 · v1')
+    await page.waitForURL((url) => !url.pathname.endsWith('/new'))
+    await expect(page.locator('.graph-save-state')).toHaveText('已保存')
     console.log(
       'Preserved malformed import, blocked duplicate and fan-out, repaired one connection, reconnected and saved.',
     )
@@ -149,7 +151,8 @@ await verifyUi(async ({ origin }) => {
       assert.equal((await read()).edges.find((e) => e.target === 'notice').sourceHandle, second)
       if (type !== 'parallel') await expect(button('添加连线')).toHaveCount(0)
       await button('手动保存').click()
-      await expect(page.locator('.graph-save-state')).toHaveText('已保存 · v1')
+      await page.waitForURL((url) => !url.pathname.endsWith('/new'))
+      await expect(page.locator('.graph-save-state')).toHaveText('已保存')
       if (type === 'switch') await shot('custom-switch')
       console.log(name, 'passed')
     }

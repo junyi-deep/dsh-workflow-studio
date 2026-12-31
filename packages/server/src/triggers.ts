@@ -14,6 +14,7 @@ interface Subscription {
   watcher?: FSWatcher
   reconcileFile?: () => Promise<void>
   nextAt?: Date
+  lastSkippedRun?: string
 }
 
 export class TriggerManager {
@@ -230,9 +231,27 @@ export class TriggerManager {
     })
   }
 
-  private fire({ workflow, node }: Subscription, input: unknown, idempotencyKey?: string) {
+  private fire(sub: Subscription, input: unknown, idempotencyKey?: string) {
+    const { workflow, node } = sub
     if (this.disposed || !this.enabled(workflow)) return
     try {
+      if (sub.type === 'schedule-trigger' || sub.type === 'interval-trigger') {
+        const previous = this.storage.db
+          .prepare(
+            `SELECT id FROM workflow_runs WHERE workflow_id=? AND trigger_node_id=?
+          AND state IN ('CREATED','QUEUED','RUNNING','PAUSED','WAITING')
+          AND (idempotency_key LIKE 'schedule:%' OR idempotency_key LIKE 'interval:%') LIMIT 1`,
+          )
+          .get(workflow.id, node.id)
+        if (previous) {
+          // Long waits can span thousands of ticks. Log once per active run.
+          if (sub.lastSkippedRun !== previous.id) {
+            sub.lastSkippedRun = String(previous.id)
+            this.storage.log(sub.lastSkippedRun, 'info', '本次运行尚未结束，已跳过同一入口的后续定时触发。')
+          }
+          return
+        }
+      }
       return this.engine.startRun(workflow.id, input, {
         version: workflow.version,
         triggerNodeId: node.id,

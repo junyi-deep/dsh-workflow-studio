@@ -129,7 +129,7 @@ export function WorkflowSelect({
       <option value="">{placeholder}</option>
       {records.map((w) => (
         <option key={w.id} value={w.id}>
-          {w.definition.name} · v{w.version}
+          {w.definition.name}
         </option>
       ))}
     </ChoiceSelect>

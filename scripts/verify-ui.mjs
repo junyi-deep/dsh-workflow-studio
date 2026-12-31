@@ -57,8 +57,10 @@ await verifyUi(
       const workflowId = page.url().split('/').at(-1)
       await shot('02-designer')
 
+      await page.getByRole('button', { name: '带参数运行', exact: true }).click()
+      await page.getByLabel('输入 JSON', {exact:true}).waitFor()
+      await page.getByRole('button', {name:'取消', exact:true}).click()
       await page.getByRole('button', { name: '运行', exact: true }).click()
-      await page.getByRole('button', { name: '开始运行', exact: true }).click()
       await page.waitForURL((url) => url.pathname.includes('/designer/') && url.searchParams.has('run'))
       await page.getByText('成功', { exact: true }).first().waitFor({ timeout: 10_000 })
       await page.getByRole('tab', { name: '日志' }).click()

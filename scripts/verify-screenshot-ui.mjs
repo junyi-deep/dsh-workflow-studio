@@ -62,7 +62,7 @@ await verifyUi(async ({ origin }) => {
     await page.goto(`${origin}/designer/${workflow.id}`)
     await page.locator('.react-flow__node').first().waitFor()
     await page.waitForTimeout(500)
-    await page.getByText('已保存 · v1', { exact: true }).waitFor()
+    await page.locator('.graph-save-state[data-saved="true"]').waitFor({state:'attached'})
     assert.equal(await page.getByText(/将自动保存|本地草稿/).count(), 0)
 
     await page.goto(`${origin}/designer/new`)

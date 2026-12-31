@@ -29,7 +29,7 @@ describe('REST API contracts', () => {
     })
   })
 
-  it('supports workflow CRUD, versions, validation, run and restore', async () => {
+  it('supports workflow CRUD and execution without history management', async () => {
     await withApp(makeServices(), async (app) => {
       const created = await app.inject({ method: 'POST', url: '/api/workflows', headers: csrf, payload: { definition: definition() } })
       expect(created.statusCode).toBe(201)
@@ -45,10 +45,10 @@ describe('REST API contracts', () => {
       expect(updated.statusCode).toBe(200)
       expect(updated.json()).toMatchObject({ version: 2, definition: { favorite: true } })
 
-      expect((await app.inject({ method: 'GET', url: `/api/workflows/${id}/versions` })).json()).toHaveLength(1)
+      expect((await app.inject({ method: 'GET', url: `/api/workflows/${id}/versions` })).statusCode).toBe(404)
       expect((await app.inject({ method: 'POST', url: `/api/workflows/${id}/validate`, headers: csrf })).json()).toMatchObject({ valid: true })
       expect((await app.inject({ method: 'POST', url: `/api/workflows/${id}/run`, headers: csrf, payload: { input: { value: 1 } } })).statusCode).toBe(202)
-      expect((await app.inject({ method: 'POST', url: `/api/workflows/${id}/versions/1/restore`, headers: csrf })).json().version).toBe(1)
+      expect((await app.inject({ method: 'POST', url: `/api/workflows/${id}/versions/1/restore`, headers: csrf })).statusCode).toBe(404)
 
       expect((await app.inject({ method: 'DELETE', url: `/api/workflows/${id}`, headers: csrf })).statusCode).toBe(204)
       expect((await app.inject({ method: 'GET', url: `/api/workflows/${id}` })).statusCode).toBe(404)

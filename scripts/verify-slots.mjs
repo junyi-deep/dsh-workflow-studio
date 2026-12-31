@@ -207,7 +207,7 @@ async function verifyHost(browser, launch) {
   await open.waitFor({ state: 'attached' })
   // The account dialog can also open *after* the sidebar action on 0.4.
   // Dismiss onboarding only when it actually interrupts a user interaction.
-  const welcome = page.getByRole('button', { name: /^(Continue|继续)$/ }).first()
+  const welcome = page.getByRole('button', { name: /^(Continue|继续)$/, disabled: false }).first()
   const account = page.getByText(/^(Get started|开始使用)$/).first()
   await page.addLocatorHandler(welcome, () => welcome.click())
   await page.addLocatorHandler(account, () => page.keyboard.press('Escape'))
@@ -287,9 +287,8 @@ async function verifyHost(browser, launch) {
     await frame.locator('input[type=file]').setInputFiles(example.pathname)
     await frame.locator('.react-flow__node').first().waitFor()
     await frame.getByRole('button', { name: '手动保存' }).click()
-    await frame.getByText('已保存 · v1', { exact: true }).waitFor()
+    await frame.locator('.graph-save-state[data-saved="true"]').waitFor({state:'attached'})
     await frame.getByRole('button', { name: '运行', exact: true }).click()
-    await frame.getByRole('button', { name: '开始运行', exact: true }).click()
     await frame.locator('.execution-dock-title').getByText('成功', { exact: true }).waitFor()
     await page.screenshot({ path: root + 'inspector.png' })
     assert.ok(frames.includes('run.updated'))

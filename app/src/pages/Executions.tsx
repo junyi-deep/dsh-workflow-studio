@@ -516,7 +516,7 @@ export default function Executions() {
                   <div className="min-w-0">
                     <strong>{r.workflowName ?? r.workflowId}</strong>
                     <small>
-                      v{r.workflowVersion} · {r.id.slice(0, 8)}
+                      {r.id.slice(0, 8)}
                       {r.batchId ? ' · 批次 ' + r.batchId.slice(0, 8) : ''}
                     </small>
                   </div>
@@ -598,7 +598,7 @@ export default function Executions() {
           title={(action.action === 'retry' ? '重试' : '停止') + ' ' + action.ids.length + ' 项执行？'}
           description={
             action.action === 'retry'
-              ? '将按原版本和原输入从头运行，已完成的外部操作可能重复。需要续跑时请前往执行详情。'
+              ? '将按原执行配置和输入从头运行，已完成的外部操作可能重复。需要续跑时请前往执行详情。'
               : '确认后会取消这些执行，包括排队和等待中的任务。已完成的外部操作无法撤回。'
           }
           confirm={action.action === 'retry' ? '确认重试' : '确认停止'}

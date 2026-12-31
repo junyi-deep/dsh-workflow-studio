@@ -10,6 +10,8 @@ import { asDefinition, drawing, inspectDownstream, parseDefinition, type Definit
 type Base = WorkflowRecord & { enabled?: boolean; risks?: string[] }
 type Draft = { definition: Definition; version: number; incomplete?: boolean }
 type History = {
+  // Selection and measurements change present without changing the saved drawing.
+  content?: Drawing
   present: Drawing
   past: Drawing[]
   future: Drawing[]
@@ -28,7 +30,7 @@ export function reduceEditor(state: History, action: Change): History {
   if (action.type === 'change') {
     const next = action.update(present)
     if (next === present) return state
-    if (action.group === 'view') return { ...state, present: next }
+    if (action.group === 'view') return { ...state, present: next, content: state.content ?? present }
     const merge = action.group && action.group === state.group && action.at - (state.time ?? 0) < 600
     return {
       present: next,
@@ -90,12 +92,14 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
   const [savedRevision, setSavedRevision] = useState(0)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [review, setReview] = useState(false)
   const [localError, setLocalError] = useState(false)
+  const content = state.content ?? state.present
   const dirty = useMemo(() => {
     if (state.revision === savedRevision) return false
-    if (!base || Object.keys(state.present.fields).length) return true
-    return JSON.stringify(asDefinition(state.present)) !== JSON.stringify(asDefinition(drawing(base.definition)))
-  }, [base, state, savedRevision])
+    if (!base || Object.keys(content.fields).length) return true
+    return JSON.stringify(asDefinition(content)) !== JSON.stringify(asDefinition(drawing(base.definition)))
+  }, [base, state.revision, content, savedRevision])
   const navigate = useNavigate()
   const latest = useRef(state)
   const active = useRef(false)
@@ -109,7 +113,10 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
   }, [state])
 
   const update = useCallback((modify: (doc: Drawing) => Drawing, group?: string) => {
-    if (group !== 'view') setError('')
+    if (group !== 'view') {
+      setError('')
+      setReview(false)
+    }
     dispatch({ type: 'change', update: modify, group, at: Date.now() })
   }, [])
 
@@ -144,14 +151,14 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
   }, [key, dirty, state.revision, savedRevision, base, conflict, draft])
 
   useEffect(() => {
-    if (!localError) return
+    if (!localError || !dirty) return
     const guard = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       event.returnValue = true
     }
     window.addEventListener('beforeunload', guard)
     return () => window.removeEventListener('beforeunload', guard)
-  }, [localError])
+  }, [localError, dirty])
 
   function adopt(record: Base | null) {
     localStorage.removeItem(key)
@@ -193,7 +200,7 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
   )
 
   const save = useCallback(
-    async (mode: 'manual' | 'auto' | 'overwrite' | 'copy' = 'manual'): Promise<Base | null> => {
+    async (mode: 'pause' | 'manual' | 'auto' | 'overwrite' | 'copy' = 'manual'): Promise<Base | null> => {
       if (pending.current) return null
       const local = latest.current
       const invalidOutput = inspectDownstream(local.present)[0]
@@ -202,15 +209,15 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
         return null
       }
       if (conflict && mode !== 'overwrite' && mode !== 'copy') {
-        setError('请先处理版本冲突')
+        setError('工作流已在其他地方修改')
         return null
       }
       if (!dirty && mode === 'manual' && base) {
-        toast.info('当前内容已保存为 v' + base.version)
+        toast.info('已保存')
         return base
       }
       if (draft?.incomplete && recovered) {
-        setError('请检查草稿后再保存')
+        setError('请核对未能恢复的内容')
         return null
       }
       const invalid = Object.keys(local.present.fields).length
@@ -228,40 +235,49 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
         const saved = existing
           ? await api<Base>('/workflows/' + existing.id, {
               method: 'PATCH',
-              ...jsonBody({ definition, expectedVersion }),
+              ...jsonBody({ definition, expectedVersion, preserveAutomation: mode !== 'pause' }),
             })
           : await api<Base>('/workflows', {
               method: 'POST',
               ...jsonBody({ definition, draftSessionKey: mode === 'copy' ? undefined : draftSessionKey }),
             })
         if (!active.current) return null
+        // A local backup failure cannot undo a committed server write.
         const changed = latest.current.revision !== local.revision
-        if (changed) {
-          const newer = latest.current.present
-          putDraft(
-            draftKey(saved.id),
-            asDefinition(newer),
-            saved.version,
-            Boolean(Object.keys(newer.fields).length),
-          )
-        }
-        if (!changed || !existing) localStorage.removeItem(key)
         setDraft(undefined)
         setBase(saved)
         if (saved.sessionPending) toast.warning('工作流已保存，DSH 会话暂未就绪。打开「DSH 会话」可重试绑定。')
         setSavedRevision(local.revision)
         setRecovered(false)
         setConflict(null)
-        setLocalError(false)
-        if (mode !== 'auto')
-          toast.success('已保存为 v' + saved.version + (base?.enabled ? '，自动触发已停用' : ''))
-        if (!existing) navigate('/designer/' + saved.id + (sessionOpen ? '?assistant=1' : ''), { replace: true })
+        setReview(false)
+        let canNavigate = true
+        try {
+          if (changed) {
+            const newer = latest.current.present
+            putDraft(
+              draftKey(saved.id),
+              asDefinition(newer),
+              saved.version,
+              Boolean(Object.keys(newer.fields).length),
+            )
+          }
+          if (!changed || !existing) localStorage.removeItem(key)
+          setLocalError(false)
+        } catch {
+          canNavigate = !changed
+          setLocalError(true)
+        }
+        if (mode === 'pause') toast.info('已保存，相关自动化已暂停，请核对后重新启用')
+        if (!existing && canNavigate)
+          navigate('/designer/' + saved.id + (sessionOpen ? '?assistant=1' : ''), { replace: true })
         if (changed) {
-          toast.info('新的改动已保留，请确认后再运行')
+          if (mode !== 'auto') toast.info('新的改动已保留，请确认后再运行')
           return null
         }
         return saved
       } catch (cause) {
+        setReview(cause instanceof ApiError && cause.code === 'AUTOMATION_REVIEW')
         await checkConflict(cause)
         setError(problem(cause))
         return null
@@ -286,6 +302,7 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
 
   return {
     state,
+    isCurrent: () => active.current && latest.current.revision === state.revision,
     update,
     save,
     draftSessionKey,
@@ -298,9 +315,10 @@ export function useDocument(initial: Base | null, draftId: string, sessionOpen: 
     conflict,
     recovered,
     localError,
+    review,
     checkConflict,
     clearRecovery: () => setRecovered(false),
-    incomplete: draft?.incomplete,
+    incomplete: recovered && draft?.incomplete,
     undo: () => dispatch({ type: 'undo' }),
     redo: () => dispatch({ type: 'redo' }),
   }

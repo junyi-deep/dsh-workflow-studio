@@ -144,7 +144,7 @@ await verifyUi(
       assert.deepEqual((await schedule()).input.items, [2, 3])
       await request('/workflows/' + record.id, 'PATCH', { definition, expectedVersion: 1 })
       await button('刷新计划').click()
-      await expect(row).toContainText('已更新至 v2')
+      await expect(row).toContainText('工作流已更新')
       await row.getByRole('switch').click()
       await expect(button('保存计划')).toBeDisabled()
       await dialog.getByRole('checkbox').check()

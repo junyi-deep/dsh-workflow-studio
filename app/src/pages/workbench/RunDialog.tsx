@@ -36,14 +36,12 @@ export type RunInput = {
 
 export function RunDialog({
   definition,
-  version,
   dirty,
   close,
   run,
   locate,
 }: {
   definition: Definition
-  version: number
   dirty: boolean
   close: () => void
   run: (input: RunInput) => Promise<void>
@@ -127,7 +125,8 @@ export function RunDialog({
         <DialogHeader>
           <DialogTitle>运行工作流</DialogTitle>
           <DialogDescription>
-            {definition.name} · {dirty ? '保存为 v' + (version + 1) + ' 后运行' : '运行 v' + version}
+            {definition.name}
+            {dirty && ' · 保存后运行'}
           </DialogDescription>
         </DialogHeader>
         <fieldset className="contents" disabled={busy}>
@@ -183,30 +182,35 @@ export function RunDialog({
             <AdvancedEditor title="运行输入 JSON" value={input} apply={setInput} />
           </div>
           <RunVariables fields={variables} values={values} change={changeValues} />
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label htmlFor="debug-priority">优先级</Label>
-              <Input
-                id="debug-priority"
-                type="number"
-                min={-100}
-                max={100}
-                value={priority}
-                onChange={(event) => setPriority(Number(event.target.value))}
-              />
+          <details>
+            <summary data-tip="调整此次运行的优先级和超时" className="cursor-pointer text-sm">
+              高级设置
+            </summary>
+            <div className="mt-2 grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="debug-priority">优先级</Label>
+                <Input
+                  id="debug-priority"
+                  type="number"
+                  min={-100}
+                  max={100}
+                  value={priority}
+                  onChange={(event) => setPriority(Number(event.target.value))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="debug-timeout">超时（ms）</Label>
+                <Input
+                  id="debug-timeout"
+                  type="number"
+                  min={1}
+                  max={86400000}
+                  value={timeout}
+                  onChange={(event) => setTimeoutValue(Number(event.target.value))}
+                />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="debug-timeout">超时（ms）</Label>
-              <Input
-                id="debug-timeout"
-                type="number"
-                min={1}
-                max={86400000}
-                value={timeout}
-                onChange={(event) => setTimeoutValue(Number(event.target.value))}
-              />
-            </div>
-          </div>
+          </details>
           {validation.loading && <p className="text-xs text-muted-foreground">检查节点配置与执行路径…</p>}
           {validation.error && (
             <div className="graph-error" role="alert">

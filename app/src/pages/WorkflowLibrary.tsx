@@ -9,7 +9,6 @@ import {
   Ellipsis,
   FolderInput,
   GitBranch,
-  History,
   PackageOpen,
   PackagePlus,
   Play,
@@ -60,7 +59,7 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
   const runs = useApiData<WorkflowRun[]>(() =>
     kind === 'stop' ? apiAll('/runs?active=true&workflowId=' + w.id) : Promise.resolve([]),
   )
-  const label = w.definition.name + ' · v' + w.version
+  const label = w.definition.name
   if (kind === 'manage')
     return (
       <ManagedSkillsDialog
@@ -76,7 +75,6 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
       <Suspense fallback={<PageLoading rows={1} />}>
         <RunDialog
           definition={w.definition}
-          version={w.version}
           dirty={false}
           close={close}
           run={async (input) => {
@@ -103,7 +101,7 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
         <p>
           {w.enabled
             ? '将停止接收自动触发事件。正在执行的任务不受影响。'
-            : '启用后，已配置的自动触发器可直接开始执行。修改工作流后需要重新启用。'}
+            : '启用后，已配置的自动触发器可直接开始执行。涉及授权的修改需重新核对。'}
         </p>
         {!w.enabled && !!w.risks?.length && (
           <p className="notice">请确认以下操作可自动执行。{w.risks.join('、')}</p>
@@ -158,15 +156,14 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
       {info ? (
         <>
           <p className="notice problem">
-            同时删除 {info.versions} 个版本、{info.runs} 条执行记录及日志、{info.schedules}{' '}
-            个计划。此操作无法撤销。
+            同时删除 {info.runs} 条执行记录及日志、{info.schedules} 个计划。此操作无法撤销。
           </p>
           {!!info.references.length && (
             <p>请先解除以下工作流的引用。{info.references.map((item) => item.name).join('、')}</p>
           )}
           <Button variant="outline" onClick={() => exportDefinition(w.definition, w.version)}>
             <Download />
-            导出当前版本
+            导出工作流
           </Button>
         </>
       ) : (
@@ -254,7 +251,7 @@ export default function WorkflowLibrary() {
       const first = data.files[0]
       if (data.files.length === 1 && first && !('format' in first)) {
         newDraft(clearWorkspaceBinding(first), uploadPath.current)
-        toast.success('已导入为独立草稿，检查配置后再保存')
+        toast.success('已导入工作流')
       } else setUpload({ ...data, target: uploadPath.current })
     } catch (e) {
       toast.error('导入失败 · ' + (e as Error).message)
@@ -473,7 +470,7 @@ export default function WorkflowLibrary() {
                         <span className="min-w-0">
                           <strong>{def.name}</strong>
                           <small>
-                            v{w.version} · {label(def.category || 'general')} · {def.nodes.length} 个节点{' '}
+                            {label(def.category || 'general')} · {def.nodes.length} 个节点{' '}
                             {def.tags.map((t) => ' #' + t)}
                           </small>
                         </span>
@@ -522,16 +519,12 @@ export default function WorkflowLibrary() {
                             <Activity />
                             执行记录
                           </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => navigate('/versions?workflowId=' + w.id)}>
-                            <History />
-                            版本历史
-                          </DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => void change(w, true)}>
                             <ClipboardCopy />
                             复制工作流
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            data-tip="更改目录，保留版本和自动触发"
+                            data-tip="更改目录，保留自动触发"
                             onSelect={() => setEdit({ action: 'move', path: def.category, workflowIds: [w.id] })}
                           >
                             <FolderInput />
@@ -553,7 +546,7 @@ export default function WorkflowLibrary() {
                             导出 JSON
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            data-tip="导出当前版本的脚本、参考文件和使用说明"
+                            data-tip="导出工作流的脚本、参考文件和使用说明"
                             onSelect={() => open('skill')}
                           >
                             <PackageOpen aria-hidden />

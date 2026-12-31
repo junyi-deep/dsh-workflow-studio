@@ -166,9 +166,7 @@ function Editor({
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{enable ? '启用计划' : current ? '编辑计划' : '新建计划'}</DialogTitle>
-          <DialogDescription>
-            计划绑定所选工作流版本。保存新版本后，需要重新确认计划才能继续自动运行。
-          </DialogDescription>
+          <DialogDescription>按所选时区自动运行。上一次运行未结束时跳过本次。</DialogDescription>
         </DialogHeader>
         <div className="form-grid">
           <label className="field">
@@ -206,13 +204,15 @@ function Editor({
             </ChoiceSelect>
           </label>
         </div>
-        {changed && (
-          <p className="notice">
-            计划{current.workflowVersion ? '原绑定 v' + current.workflowVersion : '尚未绑定版本'}。保存后绑定 v
-            {workflow.version}，请核对触发入口和输入。
-          </p>
-        )}
-        <ScheduleEditor cron={cron} change={setCron} timezone={timezone} setTimezone={setTimezone} />
+        {changed && <p className="notice">工作流已更改，请核对触发入口和输入。</p>}
+        <ScheduleEditor
+          workflowId={workflow?.id}
+          exclude={current?.id}
+          cron={cron}
+          change={setCron}
+          timezone={timezone}
+          setTimezone={setTimezone}
+        />
         <label className="field">
           运行输入 JSON
           <Textarea
@@ -248,7 +248,7 @@ function Editor({
             </ul>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-              我确认允许 v{workflow?.version} 自动执行这些操作
+              我确认允许自动执行这些操作
             </label>
           </div>
         )}
@@ -338,7 +338,7 @@ export default function Schedules() {
         <div className="toolbar">
           <ActionButton
             label="刷新计划"
-            tooltip="重新获取调度状态和工作流版本"
+            tooltip="刷新调度状态"
             variant="outline"
             size="icon"
             loading={schedules.loading}
@@ -402,7 +402,7 @@ export default function Schedules() {
         ) : (
           <>
             <div className="studio-table header">
-              <span>工作流与版本</span>
+              <span>工作流与入口</span>
               <span>执行时间</span>
               <span>下次与上次触发</span>
               <span>状态</span>
@@ -422,10 +422,7 @@ export default function Schedules() {
                     </span>
                     <span className="min-w-0">
                       <strong>{workflowName}</strong>
-                      <small>
-                        {item.workflowVersion ? 'v' + item.workflowVersion : '未绑定版本'} ·{' '}
-                        {trigger?.name ?? item.triggerNodeId ?? '工作流起点'}
-                      </small>
+                      <small>{trigger?.name ?? item.triggerNodeId ?? '工作流起点'}</small>
                     </span>
                   </Link>
                   <div className="schedule-cron">
@@ -441,7 +438,7 @@ export default function Schedules() {
                     <Switch
                       checked={item.enabled}
                       aria-label={(item.enabled ? '停用' : '启用') + workflowName + ' 的计划'}
-                      data-tip={item.enabled ? '停止今后的定时触发' : '检查当前版本并启用自动调度'}
+                      data-tip={item.enabled ? '停止今后的定时触发' : '启用自动调度'}
                       onCheckedChange={(on) => void edit({ kind: on ? 'enable' : 'disable', schedule: item })}
                     />
                     <span>{item.enabled ? '已启用' : '已停用'}</span>
@@ -468,7 +465,7 @@ export default function Schedules() {
                   </div>
                   {problem(item) && (
                     <div className="notice col-span-full">
-                      {stale && <p>工作流已更新至 v{workflow.version}，请编辑计划并重新确认。</p>}
+                      {stale && <p>工作流已更新，请编辑计划并重新确认。</p>}
                       {item.missedAt && <p>上次漏跑 {time(item.missedAt, item.timezone)}</p>}
                       {item.lastError && <p>{item.lastError}</p>}
                     </div>

@@ -253,14 +253,24 @@ export interface StudioServices {
   setCodeMode?(mode: CodeMode, confirmNative: boolean): CodeSettings
   stats(timezone?: string): MaybePromise<DashboardStats>
   nodes(): MaybePromise<NodeDefinition[]>
-  testNode?(node: WorkflowNode, input: unknown, confirmRisk: boolean,variables?:WorkflowDefinition['settings']['variables']): MaybePromise<unknown>
+  testNode?(
+    node: WorkflowNode,
+    input: unknown,
+    confirmRisk: boolean,
+    variables?: WorkflowDefinition['settings']['variables'],
+  ): MaybePromise<unknown>
   preflight?(definition: WorkflowDefinition): MaybePromise<WorkflowValidationResult>
   workflows: {
     outlines?(): MaybePromise<WorkflowOutline[]>
     list(query: WorkflowListQuery): MaybePromise<Page<WorkflowRecord>>
     get(id: string): MaybePromise<WorkflowRecord>
     create(definition: WorkflowDefinition, draftSessionKey?: string): MaybePromise<WorkflowRecord>
-    update(id: string, definition: WorkflowDefinition, expectedVersion?: number): MaybePromise<WorkflowRecord>
+    update(
+      id: string,
+      definition: WorkflowDefinition,
+      expectedVersion?: number,
+      preserveAutomation?: boolean,
+    ): MaybePromise<WorkflowRecord>
     delete(id: string, options?: { expectedVersion?: number; unused?: boolean }): MaybePromise<void>
     activate?(
       id: string,
@@ -272,10 +282,8 @@ export interface StudioServices {
       id: string,
     ): MaybePromise<{ versions: number; runs: number; schedules: number; references: WorkflowReference[] }>
     version?(id: string, version: number): MaybePromise<WorkflowRecord>
-    versions(id: string): MaybePromise<WorkflowRecord[]>
     validate(id: string): MaybePromise<WorkflowValidationResult>
     run(id: string, input: LaunchInput): MaybePromise<WorkflowRun>
-    restore(id: string, version: number, expectedVersion?: number): MaybePromise<WorkflowRecord>
   }
   runs: {
     list(query: RunListQuery): MaybePromise<Page<WorkflowRun>>

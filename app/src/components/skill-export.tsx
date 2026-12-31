@@ -61,7 +61,7 @@ export function SkillExportDialog({
   useEffect(() => () => request.current?.abort(), [])
   const recording = 'recording' in source
   const item = 'workflow' in source ? source.workflow.definition : recording ? source.recording : source.definition
-  const version = 'workflow' in source ? 'v' + source.workflow.version : recording ? '当前录制' : '当前画布'
+  const version = 'workflow' in source ? '已保存工作流' : recording ? '当前录制' : '当前画布'
   const contents = [
     { icon: FileText, path: 'SKILL.md', info: '用途、使用条件和操作说明' },
     {

@@ -16,11 +16,12 @@ import {
 } from '@xyflow/react'
 import {
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
+  Ellipsis,
   FileUp,
   GitBranch,
-  History,
   PanelLeftOpen,
   Play,
   Plus,
@@ -33,6 +34,7 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ActionButton } from '@/components/action-button'
 import { SkillExportButton } from '@/components/skill-export'
 import { ManagedSkillsButton } from '@/components/managed-skills'
@@ -110,6 +112,7 @@ function Editor({
     () => catalog.filter((item) => item.category !== 'browser' || item.type === 'browser-script'),
     [catalog],
   )
+  const steps = useMemo(() => paletteItems.filter((item) => item.category !== 'trigger'), [paletteItems])
   const [panel, showPanel] = useState<'settings' | 'session' | null>(() =>
     new URLSearchParams(route.search).has('assistant') ? 'session' : null,
   )
@@ -125,6 +128,8 @@ function Editor({
   const [locked, lock] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [preview, setPreview] = useState<Definition | null>(null)
+  const [more, setMore] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [checking, setChecking] = useState(false)
   const [report, setReport] = useState<{ revision: number; catalog: NodeDefinition[]; data: Inspection }>()
   const host = useRef<HTMLDivElement>(null)
@@ -142,8 +147,9 @@ function Editor({
   const edge = selectedEdges.length === 1 ? selectedEdges[0] : undefined
   const canRemove = editable.length > 0 || (!selection.length && !!selectedEdges.length)
   const fresh = !base && !dirty && !recovered
-  const definition = useMemo(() => asDefinition(doc), [doc])
-  const issues = useMemo(() => inspectDrawing(doc, catalog), [doc, catalog])
+  const content = state.content ?? doc
+  const definition = useMemo(() => asDefinition(content), [content])
+  const issues = useMemo(() => inspectDrawing(content, catalog), [content, catalog])
   const currentIssues = report?.revision === revision && report.catalog === catalog ? report.data.errors : issues
   const requestedRun = new URLSearchParams(route.search).get('run')
   const runId = base && requestedRun && /^[a-f0-9-]{36}$/i.test(requestedRun) ? requestedRun : ''
@@ -269,20 +275,17 @@ function Editor({
     return () => controller.abort()
   }, [route, navigate, update, hasReturnNode])
 
-  // Only synchronize stable, already saved drafts. Publishing is a separate user action.
+  // Never sync incomplete local recovery data.
   const auto =
     !!base &&
-    !base.enabled &&
     dirty &&
     !conflict &&
-    !recovered &&
     !error &&
     !saving &&
     !dragging.length &&
     !preview &&
     panel !== 'session' &&
     !issues.length &&
-    !editor.localError &&
     !editor.incomplete
   useEffect(() => {
     if (!auto) return
@@ -521,7 +524,7 @@ function Editor({
       const draft = crypto.randomUUID()
       putDraft(draftKey('new:' + draft), data, 0)
       navigate('/designer/new?draft=' + draft)
-      toast.success('已在独立草稿中打开，请检查后保存')
+      toast.success('已导入工作流')
     } catch (cause) {
       toast.error('导入失败 · ' + problem(cause))
     } finally {
@@ -551,7 +554,36 @@ function Editor({
     }
   }
 
-  function reviewRun() {
+  const quickEntry = useMemo(() => {
+    if (
+      !base ||
+      dirty ||
+      base.risks?.length ||
+      definition.exampleInput !== undefined ||
+      definition.settings.variables?.length ||
+      definition.nodes.some(
+        (n) =>
+          n.bindings?.inputs?.length ||
+          ![
+            'manual-trigger',
+            'end',
+            'template',
+            'filter',
+            'map',
+            'parallel',
+            'join',
+            'delay',
+            'json',
+            'data-transform',
+          ].includes(n.type),
+      )
+    )
+      return
+    const entries = definition.nodes.filter((n) => n.type === 'manual-trigger')
+    return entries.length === 1 ? entries[0].id : undefined
+  }, [base, dirty, definition])
+
+  async function reviewRun(custom = false) {
     if (issues.length) {
       const first = issues[0]
       toast.error(first.message)
@@ -559,7 +591,30 @@ function Editor({
       return
     }
     try {
-      setPreview(parseDefinition(definition))
+      const parsed = parseDefinition(definition)
+      if (!custom && quickEntry && !starting) {
+        setStarting(true)
+        try {
+          const inspection = await api<Inspection>('/workflows/validate', {
+            method: 'POST',
+            ...jsonBody({ definition: parsed }),
+          })
+          if (!editor.isCurrent()) return
+          if (inspection.valid && !inspection.risks?.length && !inspection.warnings.length) {
+            await run({
+              input: {},
+              priority: 0,
+              timeoutMs: parsed.settings.maxExecutionMs,
+              triggerNodeId: quickEntry,
+              confirmRisk: false,
+            })
+            return
+          }
+        } finally {
+          setStarting(false)
+        }
+      }
+      setPreview(parsed)
     } catch (cause) {
       toast.error(problem(cause))
     }
@@ -595,14 +650,18 @@ function Editor({
         setPreview(null)
         return
       }
-      toast.error(problem(cause))
       throw cause
     }
   }
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (document.querySelector('[role="dialog"]') || event.isComposing || event.defaultPrevented) return
+      if (
+        document.querySelector('[role="dialog"]:not([data-state="closed"])') ||
+        event.isComposing ||
+        event.defaultPrevented
+      )
+        return
       const command = event.metaKey || event.ctrlKey
       const key = event.key.toLowerCase()
       if (command && key === 's') {
@@ -686,20 +745,6 @@ function Editor({
     return () => window.removeEventListener('keydown', handler)
   })
 
-  const status = saving
-    ? '正在保存…'
-    : editor.localError
-      ? '草稿未保存'
-      : error
-        ? '未保存'
-        : dirty
-          ? auto
-            ? '草稿 · 将自动保存'
-            : '本地草稿'
-          : base
-            ? '已保存 · v' + base.version
-            : '新草稿'
-
   return (
     <div className="graph-workspace" ref={host}>
       <header className="graph-bar">
@@ -715,8 +760,8 @@ function Editor({
               update((current) => ({ ...current, meta: { ...current.meta, name } }), 'name')
             }}
           />
-          <span className="graph-save-state" aria-live="polite">
-            {status}
+          <span className="graph-save-state sr-only" aria-live="polite" data-saved={!dirty && !!base}>
+            {saving ? '正在保存' : dirty ? '尚未保存' : base ? '已保存' : ''}
           </span>
         </div>
         <div className="graph-actions graph-skill-actions">
@@ -740,50 +785,63 @@ function Editor({
           >
             <Redo2 aria-hidden />
           </ActionButton>
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            label="导入工作流"
-            tooltip="将 JSON 作为独立草稿打开"
-            onClick={() => file.current?.click()}
-          >
-            <FileUp aria-hidden />
-          </ActionButton>
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            label="导出工作流"
-            tooltip="下载脱敏的工作流 JSON"
-            onClick={() => exportDefinition(definition)}
-          >
-            <Download aria-hidden />
-          </ActionButton>
-          <SkillExportButton
-            source={{ definition }}
-            blocked={Object.keys(doc.fields).length ? '请先修正尚未完成的节点参数' : undefined}
-          />
-          <ManagedSkillsButton
-            initial={base ? [{ kind: 'workflow', id: base.id, version: base.version }] : []}
-            blocked={
-              saving
-                ? '请等待工作流保存完成'
-                : conflict
-                  ? '请先处理工作流版本差异'
-                  : !base || dirty || editor.incomplete || editor.localError
-                    ? '请先保存工作流，再安装为 Skill'
-                    : undefined
-            }
-          />
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            label="版本历史"
-            tooltip="比较与恢复历史版本"
-            disabled={!base}
-            onClick={() => navigate('/versions?workflowId=' + base?.id)}
-          >
-            <History aria-hidden />
-          </ActionButton>
+          <Popover open={more} onOpenChange={setMore}>
+            <PopoverTrigger asChild>
+              <ActionButton variant="ghost" size="icon-sm" label="更多工作流操作" tooltip="导入、导出或安装 Skill">
+                <Ellipsis aria-hidden />
+              </ActionButton>
+            </PopoverTrigger>
+            {more && (
+              <PopoverContent
+                aria-label="工作流操作"
+                align="end"
+                className="grid w-44 gap-1 p-1 [&_button]:justify-start"
+              >
+                <ActionButton
+                  variant="ghost"
+                  size="sm"
+                  label="导入工作流"
+                  tooltip="从 JSON 打开新工作流"
+                  onClick={() => {
+                    setMore(false)
+                    file.current?.click()
+                  }}
+                >
+                  <FileUp aria-hidden />
+                  导入工作流
+                </ActionButton>
+                <ActionButton
+                  variant="ghost"
+                  size="sm"
+                  label="导出工作流"
+                  tooltip="下载脱敏的工作流 JSON"
+                  onClick={() => {
+                    setMore(false)
+                    exportDefinition(definition)
+                  }}
+                >
+                  <Download aria-hidden />
+                  导出工作流
+                </ActionButton>
+                <SkillExportButton
+                  source={{ definition }}
+                  blocked={Object.keys(doc.fields).length ? '请先修正尚未完成的节点参数' : undefined}
+                />
+                <ManagedSkillsButton
+                  initial={base ? [{ kind: 'workflow', id: base.id, version: base.version }] : []}
+                  blocked={
+                    saving
+                      ? '请等待工作流保存完成'
+                      : conflict
+                        ? '工作流已在其他地方修改'
+                        : !base || dirty || editor.incomplete || editor.localError
+                          ? '请先保存工作流，再安装为 Skill'
+                          : undefined
+                  }
+                />
+              </PopoverContent>
+            )}
+          </Popover>
           <ActionButton
             variant="ghost"
             size="icon-sm"
@@ -815,28 +873,40 @@ function Editor({
             <span className="graph-word">DSH 会话</span>
           </ActionButton>
           <ActionButton
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             label="手动保存"
-            tooltip="保存新版本（⌘/Ctrl S）"
+            tooltip="保存工作流（⌘/Ctrl S）"
             loading={saving}
             disabled={!!conflict}
             onClick={saveDrawing}
           >
             <Save aria-hidden />
-            <span>保存</span>
           </ActionButton>
           <ActionButton
             className="graph-primary"
             size="sm"
             label="运行"
-            tooltip="检查输入和执行版本后运行"
+            tooltip={quickEntry ? '使用默认输入直接运行' : '检查输入后运行'}
+            loading={starting}
             disabled={saving || !!conflict}
-            onClick={reviewRun}
+            onClick={() => void reviewRun()}
           >
             <Play aria-hidden />
             <span>运行</span>
           </ActionButton>
+          {quickEntry && (
+            <ActionButton
+              label="带参数运行"
+              tooltip="设置本次输入、优先级或超时"
+              variant="ghost"
+              size="icon-sm"
+              disabled={starting || saving || !!conflict}
+              onClick={() => void reviewRun(true)}
+            >
+              <ChevronDown aria-hidden />
+            </ActionButton>
+          )}
         </div>
         <input
           type="file"
@@ -849,13 +919,13 @@ function Editor({
       </header>
       {conflict ? (
         <div role="alert" className="graph-notice">
-          远端已更新到 v{conflict.version}，请先处理版本差异。
+          工作流已在其他地方修改。
           <Button size="sm" variant="outline" disabled={saving} onClick={() => void editor.useRemote()}>
-            采用远端版本
+            使用最新内容
           </Button>
           {recovered && editor.incomplete ? (
             <Button size="sm" variant="outline" onClick={editor.clearRecovery}>
-              已核对脱敏草稿
+              已核对缺失的内容
             </Button>
           ) : (
             dirty && (
@@ -870,28 +940,22 @@ function Editor({
             )
           )}
         </div>
-      ) : recovered ? (
-        <div className="graph-notice">
-          {editor.incomplete
-            ? '已恢复本地草稿。敏感内容或无效字段未保留，请核对。'
-            : draftId.startsWith('new:')
-              ? '已导入独立草稿，保存前不会启用。'
-              : '已恢复本地草稿，请核对修改。'}
+      ) : recovered && editor.incomplete ? (
+        <div className="graph-notice" role="alert">
+          部分敏感内容或无效参数未能恢复，请核对后再保存。
           <Button size="sm" variant="outline" onClick={editor.clearRecovery}>
-            继续编辑
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => void editor.useRemote()}>
-            {base ? '放弃草稿' : '清空草稿'}
+            已核对
           </Button>
         </div>
-      ) : (
-        base?.enabled && (
-          <div className="graph-notice">自动触发已开启。保存更改将停用触发，请在工作流库重新启用。</div>
-        )
-      )}
+      ) : null}
       {(error || editor.localError) && !conflict && (
         <div className="graph-notice" role="alert">
-          {error || '当前草稿无法写入浏览器。请检查参数、存储空间或导出备份。'}
+          {error || (dirty ? '无法在本机备份修改，请检查参数或浏览器存储空间。' : '已保存，本机备份清理失败。')}
+          {editor.review && error && (
+            <Button size="sm" variant="outline" disabled={saving} onClick={() => void save('pause')}>
+              保存并暂停相关自动化
+            </Button>
+          )}
         </div>
       )}
       <div className="graph-body">
@@ -904,9 +968,7 @@ function Editor({
             }}
           />
         )}
-        {palette && (
-          <Palette catalog={paletteItems} add={add} error={catalogError} close={() => showPalette(false)} />
-        )}
+        {palette && <Palette catalog={steps} add={add} error={catalogError} close={() => showPalette(false)} />}
         <section
           className="graph-stage"
           aria-label="工作流无限画布"
@@ -1037,7 +1099,7 @@ function Editor({
               event.preventDefault()
               const type = event.dataTransfer.getData('application/dsh-node')
               const item = catalog.find((item) => item.type === type)
-              if (item) {
+              if (item && item.category !== 'trigger') {
                 const screen = { x: event.clientX, y: event.clientY }
                 const at = graph.screenToFlowPosition(screen)
                 add(item, { screen, point: { x: at.x - 93, y: at.y - 34 } })
@@ -1186,7 +1248,7 @@ function Editor({
                 </span>
                 <h2 className="text-base font-semibold">添加第一个节点</h2>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  从节点库拖入节点，或从手动触发开始。
+                  添加开始节点后，可在触发方式中设置定时或事件。
                 </p>
                 <ActionButton
                   className="mt-4"
@@ -1231,7 +1293,9 @@ function Editor({
             aria-label={panel === 'session' ? 'DSH 会话' : '配置面板'}
           >
             <div className="panel-title">
-              <h2>{panel === 'session' ? 'DSH 会话' : selected ? '节点配置' : edge ? '连线配置' : '工作流设置'}</h2>
+              <h2>
+                {panel === 'session' ? 'DSH 会话' : selected ? '节点配置' : edge ? '连线配置' : '工作流设置'}
+              </h2>
               {panel !== 'session' && (selected || edge) && (
                 <ActionButton
                   label="工作流设置"
@@ -1267,7 +1331,11 @@ function Editor({
               {panel === 'session' ? (
                 <Suspense fallback={<PageLoading />}>
                   <DesignerSession
-                    key={JSON.stringify([base?.id, definition.settings.workspaceId, definition.settings.sessionId])}
+                    key={JSON.stringify([
+                      base?.id,
+                      definition.settings.workspaceId,
+                      definition.settings.sessionId,
+                    ])}
                     draftSessionKey={editor.draftSessionKey}
                     canvas={definition}
                     focusedId={selected?.id}
@@ -1323,6 +1391,32 @@ function Editor({
                           }))
                         }}
                       />
+                      <details className="mt-2 text-xs">
+                        <summary
+                          data-tip="为其他启动方式添加独立的触发节点"
+                          className="cursor-pointer text-muted-foreground"
+                        >
+                          添加独立入口
+                        </summary>
+                        <p className="my-2">每个入口单独启动一次运行。共用下游时可能重复执行。</p>
+                        {catalog
+                          .filter((item) => item.category === 'trigger' && item.available)
+                          .map((item) => (
+                            <Button
+                              key={item.type}
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                add(item, {
+                                  point: { x: selected.position.x, y: selected.position.y + 128 },
+                                  screen: center(),
+                                })
+                              }
+                            >
+                              {names[item.type] || item.name}
+                            </Button>
+                          ))}
+                      </details>
                     </div>
                   )}
                   <NodeSettings
@@ -1410,7 +1504,7 @@ function Editor({
         <span>
           {nodes.length} 个节点 · {edges.length} 条连线
         </span>
-        <span>{base?.enabled ? '自动触发已开启' : '自动触发已停用'}</span>
+        {base?.enabled && <span>自动触发已开启</span>}
         {runId && execution.run && !compact && (
           <span>
             {currentRun
@@ -1429,7 +1523,6 @@ function Editor({
         <RunDialog
           definition={preview}
           dirty={dirty || !base}
-          version={base?.version ?? 0}
           run={run}
           close={() => setPreview(null)}
           locate={focusNode}

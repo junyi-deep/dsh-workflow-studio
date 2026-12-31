@@ -180,7 +180,6 @@ function Inspector({ id }: { id: string }) {
             <ArrowLeft aria-hidden />
           </ActionButton>
           <h2 className="min-w-0 truncate text-sm font-semibold">{version.definition.name}</h2>
-          <span className="graph-save-state">v{run.workflowVersion}</span>
           <StatusBadge state={run.state} />
         </div>
         <div className="graph-actions">
@@ -232,7 +231,7 @@ function Inspector({ id }: { id: string }) {
               variant="outline"
               disabled={!!busy}
               label="重试执行"
-              tooltip="用原始版本和输入重新运行全部节点"
+              tooltip="用原执行配置和输入重新运行全部节点"
               onClick={() => setRetry({})}
             >
               <RotateCcw aria-hidden />
@@ -243,7 +242,7 @@ function Inspector({ id }: { id: string }) {
             size="sm"
             variant="outline"
             label="AI 诊断执行"
-            tooltip="根据执行版本、节点和日志分析原因"
+            tooltip="根据执行配置、节点和日志分析原因"
             loading={busy === 'ai'}
             disabled={!!busy}
             onClick={() => void diagnose()}
@@ -275,7 +274,7 @@ function Inspector({ id }: { id: string }) {
             size="sm"
             variant="ghost"
             label="打开设计器"
-            tooltip="在设计器打开工作流当前版本"
+            tooltip="在设计器打开当前工作流"
             onClick={() => navigate('/designer/' + run.workflowId)}
           >
             <Pencil aria-hidden />
@@ -339,7 +338,7 @@ function Inspector({ id }: { id: string }) {
           <DialogHeader>
             <DialogTitle>{retry?.nodeId ? '从失败节点续跑？' : '重新执行整个工作流？'}</DialogTitle>
             <DialogDescription>
-              将使用 v{run.workflowVersion} 创建新执行。
+              将沿用原执行配置。
               {retry?.nodeId ? '已完成的上游节点将复用原结果。' : '所有节点都会重新运行。'}
               请核对可能重复的请求与写入操作。
             </DialogDescription>

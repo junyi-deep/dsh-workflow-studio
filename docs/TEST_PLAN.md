@@ -14,7 +14,7 @@
 
 ```bash
 npm run test:package
-archive="$PWD/artifacts/dsh-workflow-studio-0.2.2.tgz"
+archive="$PWD/artifacts/dsh-workflow-studio-0.3.0.tgz"
 DSH_TEST_CLI="$CLI03" node scripts/verify-distribution.mjs "$archive"
 DSH_TEST_CLI="$CLI04" node scripts/verify-distribution.mjs "$archive"
 npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
@@ -115,7 +115,7 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 | 六个示例，包括外网请求 | `npm run test:examples` |
 | 三种语言的 Docker 隔离 | `npm run test:sandbox` |
 | 仓库地址到真实侧栏 | `node scripts/verify-distribution.mjs` |
-| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.2.2.tgz"` |
+| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.3.0.tgz"` |
 | 侧栏和面板注册、Windows 模拟标题栏与还原 | `npm run test:slots` |
 | 宿主资源与离线模型 | `npm run test:host` |
 | 真实 Claude Code 出库验证 | `node scripts/verify-autonomous-live.mjs --inspect` |

@@ -60,7 +60,7 @@ await verifyUi(
       await page.waitForTimeout(260)
       await shot('model')
       await page.getByRole('button', { name: '手动保存' }).click()
-      await expect(page.locator('.graph-save-state')).toHaveText('已保存 · v2')
+      await expect(page.locator('.graph-save-state')).toHaveText('已保存')
       await page.reload()
       await card.click()
       await expect(picker).toHaveAttribute('data-value', choiceKey)

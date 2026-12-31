@@ -60,8 +60,8 @@ export function Tips() {
     // Opening a side panel moves the React Flow viewport underneath a
     // stationary pointer. Keep a keyboard hint attached to its focused control.
     const viewportObserver = new MutationObserver(reposition)
-    const focusedInFlow = () =>
-      active && active === document.activeElement && active.closest('.react-flow__viewport')
+    const focusedControl = () =>
+      active && active === document.activeElement && active.closest('.react-flow__viewport, [role=dialog]')
     function clear() {
       viewportObserver.disconnect()
       clearTimeout(timer)
@@ -126,11 +126,11 @@ export function Tips() {
     function over(e: PointerEvent) {
       if (e.pointerType === 'touch') return
       const target = control(e.target)
-      if (focusedInFlow() && (!target || target === active)) return
+      if (focusedControl() && (!target || target === active)) return
       show(target)
     }
     function out(e: PointerEvent) {
-      if (focusedInFlow()) return
+      if (focusedControl()) return
       if (active && active.contains(e.target as Node) && !active.contains(e.relatedTarget as Node | null)) clear()
     }
     function down(e: PointerEvent) {

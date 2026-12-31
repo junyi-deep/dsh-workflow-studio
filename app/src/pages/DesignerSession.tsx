@@ -172,11 +172,22 @@ export default function DesignerSession({
     <section className="flex h-full min-h-0 flex-col text-sm" aria-label="工作流会话">
       {!picker && !pending && (
         <div className="flex flex-wrap items-center gap-1 border-b px-2 py-2">
-          <Button size="sm" disabled={!quote || busy} onClick={() => insert([])}>
+          <Button
+            size="sm"
+            data-tip="将当前画布加入 DSH 会话，生成编排建议"
+            disabled={!quote || busy}
+            onClick={() => insert([])}
+          >
             <Sparkles />
             AI 编排
           </Button>
-          <Button size="sm" variant="outline" disabled={!quote || busy} onClick={() => pick(true)}>
+          <Button
+            size="sm"
+            data-tip="选择要引用的工作流或节点"
+            variant="outline"
+            disabled={!quote || busy}
+            onClick={() => pick(true)}
+          >
             <AtSign />
             引用
           </Button>

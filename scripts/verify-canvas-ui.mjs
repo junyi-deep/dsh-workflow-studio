@@ -135,6 +135,7 @@ await verifyUi(async ({ origin }) => {
     await count(3, 2)
     const exportGraph = async () => {
       const download = page.waitForEvent('download')
+      await button('更多工作流操作').click()
       await button('导出工作流').click()
       const { readFile } = await import('node:fs/promises')
       return JSON.parse(await readFile(await (await download).path(), 'utf8'))

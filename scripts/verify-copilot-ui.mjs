@@ -43,6 +43,10 @@ await verifyUi(
               throw Error('unexpected session creation')
             },
             retain(id) {
+              if (!window.retried) {
+                window.retried = true
+                throw new Error('Session not available yet')
+              }
               window.retained = id
               let notify
               const entries = []

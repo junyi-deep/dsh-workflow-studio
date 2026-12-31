@@ -114,20 +114,10 @@ export function makeServices(): StudioServices {
       delete: (id) => {
         if (!workflows.delete(id)) throw notFound('Workflow', id)
       },
-      versions: (id) => {
-        const workflow = workflows.get(id)
-        if (!workflow) throw notFound('Workflow', id)
-        return [workflow]
-      },
       validate: () => ({ valid: true, errors: [], warnings: [] }),
       run: (id) => {
         if (!workflows.has(id)) throw notFound('Workflow', id)
         return run(id)
-      },
-      restore: (id, version) => {
-        const workflow = workflows.get(id)
-        if (!workflow) throw notFound('Workflow', id)
-        return { ...workflow, version }
       },
     },
     runs: {

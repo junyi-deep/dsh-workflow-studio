@@ -189,7 +189,6 @@ export default function Dashboard() {
                       <div className="studio-name">
                         <Workflow size={17} className="text-muted-foreground shrink-0" />
                         <strong>{run.workflowName ?? run.workflowId}</strong>
-                        <span className="muted">v{run.workflowVersion}</span>
                       </div>
                       <span>
                         <StatusBadge state={run.state} />

@@ -44,10 +44,10 @@ dsh --profile web
 
 ## 安装指定版本
 
-从 [v0.2.2 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.2.2) 下载 `dsh-workflow-studio-0.2.2.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
+从 [v0.3.0 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.3.0) 下载 `dsh-workflow-studio-0.3.0.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
 
 ```bash
-shasum -a 256 -c SHA256SUMS && dsh plugin --profile desktop add "$PWD/dsh-workflow-studio-0.2.2.tgz"
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile desktop add "$PWD/dsh-workflow-studio-0.3.0.tgz"
 ```
 
 旧版桌面配置可将 `desktop` 换成 `tauri`，独立的 DSH Web 实例使用 `web`。在插件列表中确认版本和启用状态。
@@ -61,7 +61,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.2.2.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.3.0.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。

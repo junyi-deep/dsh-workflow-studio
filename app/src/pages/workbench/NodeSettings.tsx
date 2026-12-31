@@ -212,7 +212,7 @@ function ResourceField({
         .filter((item) => item.id !== workflowId)
         .map((item) => ({
           id: item.id,
-          label: item.definition.name + ' · v' + item.version,
+          label: item.definition.name,
           detail: item.definition.description,
         }))
     if (resource === 'credentials')
@@ -642,11 +642,6 @@ export function WorkflowSettings({ doc, update, id }: { doc: Drawing; update: Up
           change={(timezone) => change({ settings: { ...meta.settings, timezone } })}
         />
       </FieldRow>
-      {id && (
-        <Link to={'/versions?workflowId=' + id} className="text-xs underline">
-          查看版本历史
-        </Link>
-      )}
     </div>
   )
 }

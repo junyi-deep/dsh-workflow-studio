@@ -6,7 +6,6 @@ import {
   codeModeSchema,
   type CodeMode,
   type CodeSettings,
-  workflowDefinitionSchema,
   type Credential,
   type ExecutionEvent,
   type WorkflowRecord,
@@ -25,7 +24,7 @@ import {
 import { createStudioServer } from './server.js'
 import { StudioError, notFound } from './errors.js'
 import type { BrowserServices, DshServices, StudioServerOptions, StudioServices } from './types.js'
-import { ScheduleManager, checkVersion, selectEntry } from './schedules.js'
+import { ScheduleManager, checkTimerSource, checkVersion, selectEntry } from './schedules.js'
 import { impact, listLogs, listRuns, listWorkflows, references, stats } from './queries.js'
 import { createLibrary } from './library.js'
 import { assertRunnable, checkForSave, preflight, risks, testNode } from './preflight.js'
@@ -167,10 +166,14 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       }
   function executor(mode: CodeMode) {
     switch (mode) {
-      case 'native': return createNativeExecutor()
-      case 'docker': return createDockerSandbox()
-      case 'wasm': return createWasmSandbox()
-      case 'off': return undefined
+      case 'native':
+        return createNativeExecutor()
+      case 'docker':
+        return createDockerSandbox()
+      case 'wasm':
+        return createWasmSandbox()
+      case 'off':
+        return undefined
     }
   }
   if (codeSettings.mode !== 'custom') adapters.code = executor(codeSettings.mode)
@@ -213,9 +216,14 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
   const releasing = new Set<Promise<void>>()
   // Only the choice of browser survives a restart, never a socket ticket or login data.
   const desktop = options.browser?.desktop
-  if (desktop) storage.db.exec('CREATE TABLE IF NOT EXISTS studio_desktop_runs (id TEXT PRIMARY KEY REFERENCES workflow_runs(id) ON DELETE CASCADE)')
-  const isDesktop = (id: string) => !!desktop && !!storage.db.prepare('SELECT 1 FROM studio_desktop_runs WHERE id=?').get(id)
-  const rememberDesktop = (id: string) => storage.db.prepare('INSERT OR IGNORE INTO studio_desktop_runs(id) VALUES (?)').run(id)
+  if (desktop)
+    storage.db.exec(
+      'CREATE TABLE IF NOT EXISTS studio_desktop_runs (id TEXT PRIMARY KEY REFERENCES workflow_runs(id) ON DELETE CASCADE)',
+    )
+  const isDesktop = (id: string) =>
+    !!desktop && !!storage.db.prepare('SELECT 1 FROM studio_desktop_runs WHERE id=?').get(id)
+  const rememberDesktop = (id: string) =>
+    storage.db.prepare('INSERT OR IGNORE INTO studio_desktop_runs(id) VALUES (?)').run(id)
   function checkRetry(id: string) {
     if (isDesktop(id))
       throw new StudioError(409, 'DESKTOP_DISCONNECTED', '请从工作流的运行对话框重新选择 DSH 内置浏览器。')
@@ -264,7 +272,12 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       .run(id)
     for (const parent of references(storage, id, 'workflow')) disarm(parent.id, visited)
   }
-  function update(id: string, definition: WorkflowRecord['definition'], expectedVersion?: number) {
+  function update(
+    id: string,
+    definition: WorkflowRecord['definition'],
+    expectedVersion?: number,
+    preserveAutomation = false,
+  ) {
     const current = requireWorkflow(storage, id)
     checkVersion(current, expectedVersion)
     // A library bookmark is presentation metadata. It never changes executable
@@ -281,8 +294,83 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       return enrich(requireWorkflow(storage, id))
     }
     checkForSave(definition, registry, storage)
-    const workflow = engine.updateWorkflow(id, definition, expectedVersion)
-    disarm(id)
+    const workflow = storage.transaction(() => {
+      if (!preserveAutomation) {
+        const saved = engine.updateWorkflow(id, definition, expectedVersion)
+        disarm(id)
+        return saved
+      }
+      // Never silently extend a parent's authorization to a changed dependency.
+      const activePlan = storage.db.prepare(
+        "SELECT config_json FROM workflow_schedules WHERE workflow_id=? AND enabled=1 AND kind='cron'",
+      )
+      const plans = activePlan.all(id)
+      const active = triggerManager.enabled(current)
+      const requiresReview = () =>
+        new StudioError(422, 'AUTOMATION_REVIEW', '这些修改需要重新授权。原有自动化仍在运行。')
+      const visited = new Set([id])
+      function hasActiveParent(child: string): boolean {
+        return references(storage, child, 'workflow').some((parent) => {
+          if (visited.has(parent.id)) return false
+          visited.add(parent.id)
+          return (
+            !!activePlan.get(parent.id) ||
+            triggerManager.enabled(requireWorkflow(storage, parent.id)) ||
+            hasActiveParent(parent.id)
+          )
+        })
+      }
+      if (hasActiveParent(id)) throw requiresReview()
+      if (active || plans.length) {
+        assertRunnable(definition, registry, storage, true, true)
+        const previous = current.definition
+        const behavior = (value: typeof definition) =>
+          JSON.stringify({
+            nodes: value.nodes.map((node) => ({ ...node, position: undefined })),
+            edges: value.edges,
+            settings: value.settings,
+          })
+        if (behavior(previous) !== behavior(definition)) {
+          if (
+            risks(definition, registry).length ||
+            risks(previous, registry).length ||
+            previous.settings.workspaceId !== definition.settings.workspaceId ||
+            previous.settings.sessionId !== definition.settings.sessionId ||
+            [...previous.nodes, ...definition.nodes].some((n) => n.type === 'file-trigger')
+          )
+            throw requiresReview()
+          const entries = (value: typeof definition) =>
+            value.nodes.filter((n) => n.type.endsWith('-trigger')).map((n) => [n.id, n.type])
+          if (active && JSON.stringify(entries(previous)) !== JSON.stringify(entries(definition)))
+            throw requiresReview()
+        }
+        for (const row of plans) {
+          const plan = JSON.parse(String(row.config_json))
+          if (plan.workflowVersion !== current.version) throw requiresReview()
+          const original = previous.nodes.find((node) => node.id === plan.triggerNodeId)
+          const replacement = definition.nodes.find((node) => node.id === plan.triggerNodeId)
+          if (
+            original?.type !== replacement?.type ||
+            (!original && definition.nodes.some((node) => node.type.endsWith('-trigger')))
+          )
+            throw requiresReview()
+        }
+      }
+      const saved = engine.updateWorkflow(id, definition, current.version)
+      if (active)
+        storage.db
+          .prepare(
+            "UPDATE workflow_triggers SET config_json=json_set(config_json,'$.version',?) WHERE id=? AND kind='activation'",
+          )
+          .run(saved.version, id)
+      if (plans.length)
+        storage.db
+          .prepare(
+            "UPDATE workflow_schedules SET config_json=json_set(config_json,'$.workflowVersion',?) WHERE workflow_id=? AND enabled=1 AND kind='cron'",
+          )
+          .run(saved.version, id)
+      return saved
+    })
     void triggerManager.refresh()
     return enrich(workflow)
   }
@@ -314,7 +402,11 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       if (codeSettings.locked)
         throw new StudioError(409, 'CODE_MODE_LOCKED', '代码执行模式已由宿主或环境变量指定。')
       if (mode === 'native' && !confirmNative)
-        throw new StudioError(409, 'NATIVE_CONFIRMATION_REQUIRED', '请确认所有代码节点都可使用当前用户的本机权限。')
+        throw new StudioError(
+          409,
+          'NATIVE_CONFIRMATION_REQUIRED',
+          '请确认所有代码节点都可使用当前用户的本机权限。',
+        )
       const next = executor(mode)
       storage.db.prepare('INSERT OR REPLACE INTO workflow_code_settings(singleton, mode) VALUES (1, ?)').run(mode)
       adapters.code = next
@@ -331,7 +423,8 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       await availability()
       return registry.list()
     },
-    testNode: (node, input, confirmRisk,variables) => testNode(node, input, confirmRisk, registry, storage, dataDirectory,variables),
+    testNode: (node, input, confirmRisk, variables) =>
+      testNode(node, input, confirmRisk, registry, storage, dataDirectory, variables),
     preflight: (definition) => preflight(definition, registry, storage),
     workflows: {
       // The mention menu needs identifiers and labels, never raw configurations.
@@ -373,7 +466,12 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       activate: async (id, version, enabled, confirmed) => {
         const workflow = requireWorkflow(storage, id)
         checkVersion(workflow, version)
-        if (enabled) assertRunnable(workflow.definition, registry, storage, confirmed === true, true)
+        if (enabled) {
+          assertRunnable(workflow.definition, registry, storage, confirmed === true, true)
+          for (const plan of schedules.list()) {
+            if (plan.enabled && plan.workflowId === id) checkTimerSource(workflow, plan.triggerNodeId)
+          }
+        }
         await triggerManager.activate(workflow, enabled)
         return enrich(workflow)
       },
@@ -407,21 +505,6 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
         void triggerManager.refresh()
       },
       version: historical,
-      versions: (id) => {
-        const current = requireWorkflow(storage, id)
-        return storage.db
-          .prepare(
-            'SELECT version, definition_json, created_at FROM workflow_versions WHERE workflow_id = ? ORDER BY version DESC',
-          )
-          .all(id)
-          .map((row) => ({
-            ...current,
-            version: Number(row.version),
-            definition: workflowDefinitionSchema.parse(JSON.parse(String(row.definition_json))),
-            createdAt: String(row.created_at),
-            updatedAt: String(row.created_at),
-          }))
-      },
       validate: (id) => preflight(requireWorkflow(storage, id).definition, registry, storage),
       run: (id, input) => {
         const workflow = requireWorkflow(storage, id)
@@ -430,20 +513,26 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
         if (ticket && (!desktop?.available(ticket) || input.idempotencyKey))
           throw new StudioError(409, 'DESKTOP_DISCONNECTED', '请在 DSH 桌面工作台重新启动内置浏览器。')
         assertRunnable(workflow.definition, registry, storage, !!input.confirmRisk, !!ticket)
-        return engine.startRun(id, input.input ?? null, {
-          version: workflow.version,
-          triggerNodeId: selectEntry(workflow, input.triggerNodeId),
-          idempotencyKey: input.idempotencyKey,
-          priority: input.priority,
-          timeoutMs: input.timeoutMs,
-          batchId: input.batchId,
-          batchConcurrency: input.batchConcurrency,
-        }, ticket && desktop ? (runId) => {
-          desktop.bind(ticket, runId)
-          rememberDesktop(runId)
-        } : undefined)
+        return engine.startRun(
+          id,
+          input.input ?? null,
+          {
+            version: workflow.version,
+            triggerNodeId: selectEntry(workflow, input.triggerNodeId),
+            idempotencyKey: input.idempotencyKey,
+            priority: input.priority,
+            timeoutMs: input.timeoutMs,
+            batchId: input.batchId,
+            batchConcurrency: input.batchConcurrency,
+          },
+          ticket && desktop
+            ? (runId) => {
+                desktop.bind(ticket, runId)
+                rememberDesktop(runId)
+              }
+            : undefined,
+        )
       },
-      restore: (id, version, expectedVersion) => update(id, historical(id, version).definition, expectedVersion),
     },
     runs: {
       list: (query) => listRuns(storage, query),

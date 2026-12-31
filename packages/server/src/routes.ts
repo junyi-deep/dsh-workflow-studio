@@ -2,6 +2,7 @@ import { registerWorkspaceRoutes } from './workspaces.js'
 import { WorkflowError, type BrowserCommand, type BrowserRecording } from '@dsh-workflow/core'
 import { z } from 'zod'
 import { registerSkillRoutes } from './skill-export.js'
+import { CronExpressionParser } from 'cron-parser'
 import { nextCronDate } from './schedules.js'
 import { responseSignal } from './cancellation.js'
 import { randomUUID } from 'node:crypto'
@@ -12,7 +13,6 @@ import { errorBody, StudioError, unavailable } from './errors.js'
 import {
   activationSchema,
   deleteOptionsSchema,
-  restoreOptionsSchema,
   statsQuerySchema,
   nodeTestSchema,
   schedulePatchSchema,
@@ -44,9 +44,11 @@ import { invalidAdapterResponse, parseInput } from './validation.js'
 
 function localSettings(request: FastifyRequest) {
   const site = request.headers['sec-fetch-site']
-  return isLoopbackHostname(request.ip.replace(/^::ffff:/, '')) &&
+  return (
+    isLoopbackHostname(request.ip.replace(/^::ffff:/, '')) &&
     request.headers['x-studio-remote'] !== '1' &&
     (!site || site === 'same-origin' || site === 'none')
+  )
 }
 
 function credentialMetadata(input: Credential): Credential {
@@ -100,8 +102,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.post('/api/nodes/test', async (request) => {
     if (!services.testNode) throw unavailable('Node testing')
-    const { node, input, confirmRisk,variables } = parseInput(nodeTestSchema, request.body)
-    return services.testNode(node, input, confirmRisk,variables)
+    const { node, input, confirmRisk, variables } = parseInput(nodeTestSchema, request.body)
+    return services.testNode(node, input, confirmRisk, variables)
   })
   app.post('/api/workflows/validate', async (request) => {
     if (!services.preflight) throw unavailable('Workflow validation')
@@ -126,8 +128,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.patch('/api/workflows/:id', async (request) => {
     const { id } = parseInput(idParamsSchema, request.params)
-    const { definition, expectedVersion } = parseInput(updateWorkflowInputSchema, request.body)
-    return services.workflows.update(id, definition, expectedVersion)
+    const { definition, expectedVersion, preserveAutomation } = parseInput(updateWorkflowInputSchema, request.body)
+    return services.workflows.update(id, definition, expectedVersion, preserveAutomation)
   })
 
   app.delete('/api/workflows/:id', async (request, reply) => {
@@ -152,11 +154,6 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
     return services.workflows.version(id, version)
   })
 
-  app.get('/api/workflows/:id/versions', async (request) => {
-    const { id } = parseInput(idParamsSchema, request.params)
-    return services.workflows.versions(id)
-  })
-
   app.post('/api/workflows/:id/validate', async (request) => {
     const { id } = parseInput(idParamsSchema, request.params)
     return services.workflows.validate(id)
@@ -164,20 +161,14 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.post('/api/workflows/:id/run', async (request, reply) => {
     const { id } = parseInput(idParamsSchema, request.params)
-    const input = parseInput(runWorkflowInputSchema.extend({ desktopTicket: z.string().uuid().optional() }), request.body ?? {})
+    const input = parseInput(
+      runWorkflowInputSchema.extend({ desktopTicket: z.string().uuid().optional() }),
+      request.body ?? {},
+    )
     if (input.desktopTicket && !localSettings(request))
       throw new StudioError(403, 'LOCAL_ONLY', '内置浏览器仅支持本机桌面工作台。')
     const run = await services.workflows.run(id, input)
     return reply.code(202).send(run)
-  })
-
-  app.post('/api/workflows/:id/versions/:version/restore', async (request) => {
-    const { id, version } = parseInput(versionParamsSchema, request.params)
-    return services.workflows.restore(
-      id,
-      version,
-      parseInput(restoreOptionsSchema, request.body ?? {}).expectedVersion,
-    )
   })
 
   app.get('/api/runs', async (request) => services.runs.list(parseInput(runQuerySchema, request.query)))
@@ -324,7 +315,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
       if (error instanceof StudioError) throw error
       if (error instanceof Error && 'code' in error && error.code === 'DESKTOP_DISCONNECTED')
         throw new StudioError(409, error.code, '内置浏览器已断开，请在桌面工作台重新启动。')
-      if(error instanceof Error && error.name==='RecordingInputError') throw new StudioError(400,'INVALID_RECORDING_INPUT',error.message)
+      if (error instanceof Error && error.name === 'RecordingInputError')
+        throw new StudioError(400, 'INVALID_RECORDING_INPUT', error.message)
       if (
         error instanceof Error &&
         'results' in error &&
@@ -347,9 +339,17 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
         if (code === 'INVALID_CDP_ENDPOINT')
           throw new StudioError(400, code, '请使用本机 CDP 地址，例如 http://127.0.0.1:9222。')
         if (code === 'CDP_UNAVAILABLE')
-          throw new StudioError(503, code, '无法连接本机浏览器。请用独立用户目录开启远程调试，核对 CDP 端口，或切换到「独立浏览器」。')
+          throw new StudioError(
+            503,
+            code,
+            '无法连接本机浏览器。请用独立用户目录开启远程调试，核对 CDP 端口，或切换到「独立浏览器」。',
+          )
         if (code === 'BROWSER_NOT_INSTALLED')
-          throw new StudioError(503, code, '未找到浏览器。请安装 Edge、Chrome 或运行 npx playwright@1.66.1 install chromium。')
+          throw new StudioError(
+            503,
+            code,
+            '未找到浏览器。请安装 Edge、Chrome 或运行 npx playwright@1.66.1 install chromium。',
+          )
         if (code === 'BROWSER_LAUNCH_FAILED')
           throw new StudioError(503, code, '无法启动浏览器，请检查桌面环境、浏览器权限和系统策略。')
         if (code === 'BROWSER_UNAVAILABLE')
@@ -542,15 +542,41 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
 
   app.get('/api/schedules', async () => services.schedules.list())
 
-  const previewSchedule = scheduleCreateInputSchema.pick({ cron: true, timezone: true }).strict()
+  const previewSchedule = scheduleCreateInputSchema
+    .pick({ cron: true, timezone: true })
+    .extend({
+      workflowId: z.string().uuid().optional(),
+      exclude: z.string().uuid().optional(),
+    })
+    .strict()
   app.post('/api/schedules/preview', async (request) => {
-    const { cron, timezone } = parseInput(previewSchedule, request.body)
+    const { cron, timezone, workflowId, exclude } = parseInput(previewSchedule, request.body)
     let after = new Date()
     const dates = Array.from({ length: 3 }, () => {
       after = nextCronDate(cron, after, timezone)
       return after.toISOString()
     })
-    return { dates }
+    if (!workflowId) return { dates }
+    const workflow = await services.workflows.get(workflowId)
+    const rules = (await services.schedules.list())
+      .filter((plan) => plan.workflowId === workflowId && plan.enabled && plan.id !== exclude)
+      .map((plan) => ({ cron: plan.cron, timezone: plan.timezone }))
+    if ('enabled' in workflow && workflow.enabled) {
+      for (const node of workflow.definition.nodes) {
+        if (node.type === 'schedule-trigger')
+          rules.push({
+            cron: String(node.config.cron),
+            timezone: String(node.config.timezone ?? workflow.definition.settings.timezone),
+          })
+      }
+    }
+    const overlap = new Set<string>()
+    for (const rule of rules) {
+      const expression = CronExpressionParser.parse(rule.cron, { tz: rule.timezone })
+      for (const date of dates) if (expression.includesDate(new Date(date))) overlap.add(date)
+      if (overlap.size === dates.length) break
+    }
+    return { dates, overlap: dates.filter((date) => overlap.has(date)) }
   })
 
   app.post('/api/schedules', async (request, reply) => {

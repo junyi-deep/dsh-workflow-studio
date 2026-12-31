@@ -316,7 +316,7 @@ export function NodeDetails({
             variant="outline"
             className="w-full"
             label="从此失败节点续跑"
-            tooltip="保留此版本并复用成功节点的结果"
+            tooltip="沿用执行配置并复用成功节点的结果"
             onClick={retry}
           >
             <RotateCcw aria-hidden />

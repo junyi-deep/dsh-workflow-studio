@@ -84,7 +84,7 @@ await verifyUi(
       await button('更多操作').click()
       const skillItem = page.getByRole('menuitem', { name: '导出 Skill', exact: true })
       await skillItem.hover()
-      await expect(page.getByRole('tooltip')).toContainText('当前版本')
+      await expect(page.getByRole('tooltip')).toContainText('导出工作流')
       await skillItem.click()
       await checkDialog('每日订单核对')
       await shot('library')
@@ -95,7 +95,7 @@ await verifyUi(
       await expect(button('更多操作')).toBeFocused()
       await button('更多操作').click()
       await skillItem.click()
-      await expect(dialog).toContainText('v1')
+      await expect(dialog).toContainText('已保存工作流')
       await request(
         'workflows/' + workflow.id,
         { definition: { ...definition, name: '订单核对更新版' }, expectedVersion: workflow.version },
@@ -107,6 +107,7 @@ await verifyUi(
       await expect(button('更多操作')).toBeFocused()
       await page.goto(origin + '/designer/new')
       await page.getByLabel('工作流名称').fill('本地草稿')
+      await button('更多工作流操作').click()
       await open.hover()
       await expect(page.getByRole('tooltip')).toContainText('导出 Skill')
       await open.click()

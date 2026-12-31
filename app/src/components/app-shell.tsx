@@ -6,7 +6,6 @@ import {
   ChartNoAxesCombined,
   FolderKanban,
   GitBranch,
-  History,
   KeyRound,
   Menu,
   PanelLeftClose,
@@ -37,7 +36,6 @@ const navigation = [
   { to: '/recorder', label: '浏览器录制', icon: SquareMousePointer },
   { to: '/executions', label: '执行中心', icon: Activity, group: '运行管理' },
   { to: '/schedules', label: '计划', icon: CalendarClock },
-  { to: '/versions', label: '版本', icon: History },
   { to: '/credentials', label: '凭据', icon: KeyRound },
   { to: '/settings', label: '设置', icon: Settings2 },
 ]

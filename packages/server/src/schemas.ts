@@ -5,7 +5,7 @@ import {
   dataFieldSchema,
   executionLogSchema,
   runWorkflowInputSchema,
-  updateWorkflowInputSchema,
+  updateWorkflowInputSchema as updateInput,
   workflowDefinitionSchema,
   workflowRunSchema,
   workflowNodeSchema,
@@ -74,10 +74,9 @@ export const deleteOptionsSchema = z.object({
   expectedVersion: z.coerce.number().int().positive().optional(),
   unused: booleanQuery.optional(),
 })
-export const restoreOptionsSchema = z.object({ expectedVersion: expectedVersion.optional() })
 export const nodeTestSchema = z.object({
   node: workflowNodeSchema,
-  variables:z.array(dataFieldSchema).max(100).optional(),
+  variables: z.array(dataFieldSchema).max(100).optional(),
   input: z.unknown().optional(),
   confirmRisk: z.boolean().default(false),
 })
@@ -245,4 +244,5 @@ export const browserReplaySchema = z
     message: 'sessionId or steps is required',
   })
 
-export { createWorkflowInputSchema, runWorkflowInputSchema, updateWorkflowInputSchema }
+export const updateWorkflowInputSchema = updateInput.extend({ preserveAutomation: z.boolean().optional() })
+export { createWorkflowInputSchema, runWorkflowInputSchema }
