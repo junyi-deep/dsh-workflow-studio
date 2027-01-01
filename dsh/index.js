@@ -174,7 +174,7 @@ export function apply(ctx, config = {}) {
         database === ':memory:' ? resolve(process.cwd(), '.dsh-workflow') : resolve(database, '..'),
         'browser-artifacts',
       )
-    const desktop = createDesktopBrowser()
+    const desktop = createDesktopBrowser(ctx)
     const browser = createPlaywrightBrowserServices({
       desktop,
       dataDirectory: browserDataDirectory,

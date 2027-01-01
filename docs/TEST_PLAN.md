@@ -14,7 +14,7 @@
 
 ```bash
 npm run test:package
-archive="$PWD/artifacts/dsh-workflow-studio-0.3.0.tgz"
+archive="$PWD/artifacts/dsh-workflow-studio-0.4.0.tgz"
 DSH_TEST_CLI="$CLI03" node scripts/verify-distribution.mjs "$archive"
 DSH_TEST_CLI="$CLI04" node scripts/verify-distribution.mjs "$archive"
 npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
@@ -31,7 +31,7 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 | `node scripts/verify-node-matrix.mjs` | 通用节点 28 种 | 双仓调拨、CSV、库存循环、并行汇合、异常恢复、实际 HTTP、文件、SQLite、审批、知识库和子流程。生成的可导入示例位于 `.verification/020/matrix/`。 |
 | `node scripts/verify-browser-node-matrix.mjs` | 浏览器 19 种 | 本机 Chromium 双页面、表单、文件、凭据、截图、会话隔离和禁止操作。页面脚本只在隔离测试中显式开启。 |
 | `node scripts/verify-trigger-matrix.mjs` | 其他触发器 5 种 | 实际 POST、重复请求、事件、文件写入、间隔与 Cron，等待跨分钟触发。 |
-| `node scripts/verify-fields-live.mjs` | 脚本 3 种，模型及 AI 判断 2 种 | 可选。需要 Docker、已登录的 Claude Code 和 dsh-agent-bridge。发送合成订单并消耗真实模型额度。 |
+| `node scripts/verify-fields-live.mjs` | 脚本 3 种，模型及 AI 判断 2 种 | 可选。需要已登录的 Claude Code 和 dsh-agent-bridge。发送合成订单并消耗真实模型额度。 |
 | DSH 实机验收 | Agent、Skill 共 2 种 | 从手动触发串联装箱计算、调用当前会话可见技能、核对技能独有的随机校验码。需可用的宿主父会话和模型。 |
 
 `npm run test:matrix` 执行前三项及本地仓库演练服务的测试。真实模型调用不在公开 CI 中运行。浏览器交互回归使用 `npm run test:ui`，涵盖画布接线、运行面板、重试、审批、凭据、录制、计划、主题和窄屏交互。
@@ -113,12 +113,29 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 | 管理入口、键盘提示、跨类型批量操作、子流程版本和移动布局 | `node scripts/verify-managed-ui.mjs` |
 | 隔离安装与发现、执行和分组卸载，需本机 Claude Code、Codex CLI 和 Playwright Chromium | `node scripts/verify-managed-clients.mjs`。通过 `DWS_DSH_NODE_MODULES` 指定含 DSH 依赖的目录可核对宿主扫描结果，缺失时仅核对 DSH 文件。此项不向模型发送消息。 |
 | 六个示例，包括外网请求 | `npm run test:examples` |
-| 三种语言的 Docker 隔离 | `npm run test:sandbox` |
+| 三种语言的 WebAssembly 隔离 | `npm test` |
 | 仓库地址到真实侧栏 | `node scripts/verify-distribution.mjs` |
-| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.3.0.tgz"` |
+| 本地包到真实侧栏 | `node scripts/verify-distribution.mjs "$PWD/artifacts/dsh-workflow-studio-0.4.0.tgz"` |
 | 侧栏和面板注册、Windows 模拟标题栏与还原 | `npm run test:slots` |
 | 宿主资源与离线模型 | `npm run test:host` |
 | 真实 Claude Code 出库验证 | `node scripts/verify-autonomous-live.mjs --inspect` |
+
+### DSH 原生会话录制
+
+本机回归先执行 `npm run build && npm run package`。在隔离的 DSH 0.4 宿主中，`npm run test:host` 检查原生会话、模型与权限切换、工具调用和纯文字回复提示。提供 `DSH_TEST_KNOWLEDGE` 指向知识库插件安装包时，还会创建空测试库，检查会话选中、保存和移除。
+
+`npm run test:session-live` 需要已配置 Kimi Coding 的本机 DSH，**会实际计费**。默认 CI 不执行。设置 `DSH_TEST_CLI` 指向尊重 `DSH_HOME` 的 0.4 版 DSH CLI，勿使用强制切换到个人配置目录的启动脚本。脚本会在安装插件前检查临时配置的位置。
+
+默认采用 macOS Apple Silicon 上 DSH Tauri 的 Electron 运行时和浏览器管理模块，可通过 `DSH_TEST_ELECTRON` 和 `DSH_TEST_GUESTS` 指定其他安装位置。设置 `DSH_TEST_TAURI_MODULES` 指向桌面安装包中的 `resources/node_modules`，可在独立的 `tauri` 配置中加载随附的界面和模型组件。测试使用临时宿主、独立桌面窗口、真实网页分区和测试消息通道，通过 DSH 凭据插件使用已配置的模型。不会操作日常会话。
+
+| 测试命令 | 核对结果 |
+| --- | --- |
+| `DSH_TEST_KIMI=1 npm run test:session-live -- github` | 对真实 GitHub Trending 周榜按顺序比对前 10 个仓库，检查保存、回放和画布执行。 |
+| `DSH_TEST_KIMI=1 npm run test:session-live -- github-ui` | 从 K3.2 Flash 切到 K3.1 Pro，核对两种访问模式。要求通过页面菜单切换周榜，检查实际生成的点击步骤。 |
+| `DSH_TEST_KIMI=1 npm run test:session-live -- form` | 用受控页面测试填写、勾选、选择、按钮改名、延迟响应和标签丢失。三次库存分别应为 87、41、63，使用随机校验码排除旧结果。 |
+| `DSH_TEST_KIMI=1 npm run test:session-live -- recovery` | 先打开返回 404 的旧地址，再换用有效地址。取消第一次提交，下一轮允许一次。验证失败地址不进入脚本，取消时计数为 0，后续录制、回放和画布运行各执行一次。 |
+
+截图保存在忽略提交的 `.verification/session-live/<用例名>/`。每次成功后，`verification.json` 记录安装包摘要、操作步骤和比对结果。网页和模型可能改变，检查失败应保留日志和失败截图，不以固定回复替代实测。
 
 ### 本机 Claude Code 自主执行
 
@@ -133,4 +150,4 @@ npm run test:upgrade -- "$CLI03" "$CLI04" "$archive"
 - 用 `node scripts/verify-node-data.mjs` 验证键盘提示、环境变量、嵌套输入、自由对象路径、写入与本次覆盖、非空检查以及 375px 宽度。用 `node scripts/verify-selection-ui.mjs` 验证两种画布的选区、快捷键、连线重映射和换行。
 - 用 `node scripts/verify-visual-polish.mjs` 验证目录目标、不可用节点引导、孤立节点以及窄屏。用 `node scripts/verify-recording-parameters.mjs` 验证登录、跨脚本提取、敏感字段及可分享脚本。
 - `node scripts/verify-model-picker.mjs` 读取本机桥接插件目录，检查模型选择与重载。可设置 `DSH_BRIDGE_ROOT` 指定插件目录。
-- `node scripts/verify-fields-live.mjs` 只按需运行，会使用真实模型额度。需要本地 Docker、node:24-alpine 和 python:3.13-alpine 两个镜像、dsh-agent-bridge 及可用的 Claude Code。验证随机订单号、JavaScript 汇总、Python 计价、TypeScript 运费与模型 JSON 回执。预期数量 9、金额 117、复核通过。生成的工作流保留在 `.verification/fields/live-*.json`。
+- `node scripts/verify-fields-live.mjs` 只按需运行，会使用真实模型额度。需要dsh-agent-bridge 及可用的 Claude Code。验证随机订单号、JavaScript 汇总、Python 计价、TypeScript 运费与模型 JSON 回执。预期数量 9、金额 117、复核通过。生成的工作流保留在 `.verification/fields/live-*.json`。

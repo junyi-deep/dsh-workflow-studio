@@ -73,7 +73,26 @@ export function recorderInitScript({ bindingName, sensitivePattern }) {
         return copy.textContent?.trim().replace(/\s+/g, ' ')
       })
       .filter(Boolean)
-    if (labels[0]) return { kind: 'getByLabel', value: labels[0], options: { exact: true } }
+    const referenced = (element.getAttribute('aria-labelledby') ?? '')
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(' ')
+      .trim()
+    const name = (referenced || element.getAttribute('aria-label') || labels.join(' ')).trim().replace(/\s+/g, ' ')
+    if (name && ['fill', 'check', 'select'].includes(operation)) {
+      if (element instanceof HTMLSelectElement)
+        return {
+          kind: 'getByRole',
+          value: element.multiple || element.size > 1 ? 'listbox' : 'combobox',
+          options: { name, exact: true },
+        }
+      const hint = operation === 'fill' && !sensitive(element) && element.getAttribute('placeholder')?.trim()
+      return {
+        kind: 'getByLabel',
+        value: name,
+        options: { exact: true, ...(hint && hint.length <= 120 ? { recordedPlaceholder: hint } : {}) },
+      }
+    }
     if (element.getAttribute('placeholder'))
       return { kind: 'getByPlaceholder', value: element.getAttribute('placeholder'), options: { exact: true } }
     const explicitRole = element.getAttribute('role')
@@ -150,12 +169,19 @@ export function recorderInitScript({ bindingName, sensitivePattern }) {
   )
   document.addEventListener('change', flush, listen)
   let lastUrl = ''
-  const navigation = () => {
+  const navigation = (afterAction = false) => {
     if (location.href === lastUrl || !/^https?:$/.test(location.protocol)) return
     lastUrl = location.href
-    send({ kind: 'navigation', operation: 'navigate', url: location.href })
+    send({
+      kind: 'navigation',
+      operation: 'navigate',
+      url: location.href,
+      ...(afterAction === true ? { afterAction: true } : {}),
+    })
   }
-  navigation()
+  // A document opened by a link or a form may replace the whole page.
+  // The receiver also checks that a user interaction directly preceded it.
+  navigation(!!document.referrer)
   addEventListener('popstate', navigation, listen)
   addEventListener('hashchange', navigation, listen)
   const undo = []
@@ -163,7 +189,7 @@ export function recorderInitScript({ bindingName, sensitivePattern }) {
     const original = history[method]
     const wrapped = function (...args) {
       const result = original.apply(this, args)
-      if (!controller.signal.aborted) navigation()
+      if (!controller.signal.aborted) navigation(true)
       return result
     }
     history[method] = wrapped

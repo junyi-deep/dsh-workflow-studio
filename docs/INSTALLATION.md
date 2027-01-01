@@ -44,10 +44,10 @@ dsh --profile web
 
 ## 安装指定版本
 
-从 [v0.3.0 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.3.0) 下载 `dsh-workflow-studio-0.3.0.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
+从 [v0.4.0 发布页](https://github.com/junyi-deep/dsh-workflow-studio/releases/tag/v0.4.0) 下载 `dsh-workflow-studio-0.4.0.tgz` 和 `SHA256SUMS` 到同一目录。在该目录执行以下命令。安装包包含已构建的插件，保留在稳定的本地路径可供后续重装使用。
 
 ```bash
-shasum -a 256 -c SHA256SUMS && dsh plugin --profile desktop add "$PWD/dsh-workflow-studio-0.3.0.tgz"
+shasum -a 256 -c SHA256SUMS && dsh plugin --profile desktop add "$PWD/dsh-workflow-studio-0.4.0.tgz"
 ```
 
 旧版桌面配置可将 `desktop` 换成 `tauri`，独立的 DSH Web 实例使用 `web`。在插件列表中确认版本和启用状态。
@@ -61,7 +61,7 @@ npm ci
 npm run build
 npm run schema
 npm run test:package
-dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.3.0.tgz"
+dsh plugin --profile web add "$PWD/artifacts/dsh-workflow-studio-0.4.0.tgz"
 ```
 
 `plugin/index.js` 包含本项目所有内部工作区的运行代码。安装器只需解析公开运行依赖。仓库中的 `private: true` 防止误发 npm，Git 和本地压缩包安装均不需要 npm 发布。
@@ -110,7 +110,6 @@ Start-Process msedge.exe ('--remote-debugging-address=127.0.0.1 --remote-debuggi
 | --- | --- |
 | WebAssembly（默认） | QuickJS 和 CPython 3.11 使用虚拟文件系统，无法访问本机文件、网络或系统环境变量。内存设置限制 WebAssembly 线性内存 |
 | Native | 以当前用户权限运行本机 Node.js 和 Python 3 子进程，无沙箱。可以访问文件、环境变量和网络，加载第三方模块，执行系统命令 |
-| Docker | 使用本机预装的镜像，在隔离容器中执行 |
 | 关闭 | 禁用三种语言的代码节点 |
 
 **Native 影响整个工作台**，包括节点测试、导入的代码、已启用的触发器和计划任务。请先审查脚本及工作台访问权限。只有本机可以切换模式，能修改或执行工作流的其他用户仍可使用已启用的 Native 权限。超时和取消无法撤销脚本已经产生的外部操作。Node.js 的内存设置只控制 V8 老生代堆，Python 没有硬内存上限。
@@ -119,17 +118,9 @@ Start-Process msedge.exe ('--remote-debugging-address=127.0.0.1 --remote-debuggi
 
 Native 以宿主进程的当前目录为工作目录。需要切换到项目目录时，可在宿主启动环境设置 `DSH_WORKFLOW_NATIVE_CWD`，该目录必须已存在。JavaScript 和 TypeScript 支持 `require()` 和 `await import()`，使用宿主的 Node.js 运行时，TypeScript 先去除类型。Python 支持 `import` 和 `await`。Windows 优先使用系统的 `py -3`，激活虚拟环境时使用 `python`，其他平台使用 `python3`。可通过 `DSH_WORKFLOW_PYTHON` 指定解释器可执行文件路径。
 
-显式设置 `DSH_WORKFLOW_SANDBOX`（`wasm`、`docker`、`native`、`off`）会固定模式，未识别值会关闭代码节点。移除该环境变量并重启后恢复界面保存的模式。宿主注入自定义代码执行器时优先使用该执行器。
+显式设置 `DSH_WORKFLOW_SANDBOX`（`wasm`、`native`、`off`）会固定模式，未识别值会关闭代码节点。移除该环境变量并重启后恢复界面保存的模式。宿主注入自定义代码执行器时优先使用该执行器。
 
-如需 Docker 模式，先准备镜像，再在启动服务的环境中显式启用。
-
-```bash
-docker pull node:24-alpine
-docker pull python:3.13-alpine
-export DSH_WORKFLOW_SANDBOX=docker
-```
-
-每次执行均使用无网络、非 root、只读且不挂载主机文件的临时容器。脚本读取 `input` 并通过 `return` 返回可表示为 JSON 的值。镜像不会自动拉取。请仅向受信任的工作区开放 Docker 权限，并在启用前运行 `npm run test:sandbox`。
+升级时，已停用的旧执行模式会转为关闭。需要运行脚本时，可在设置中选择内置 WebAssembly。
 
 ## 升级、回滚和卸载
 

@@ -24,8 +24,6 @@ jobs:
       - run: node scripts/validate-examples.mjs
       - run: npm run test:pipeline
       - run: npm run test:skill
-      - run: docker pull node:24-alpine && docker pull python:3.13-alpine
-      - run: npm run test:sandbox
 
   windows-controls:
     runs-on: windows-latest

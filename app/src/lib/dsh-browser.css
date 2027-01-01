@@ -16,7 +16,16 @@ dialog.workflow-guest[open] {
   display: flex;
   flex-direction: column;
 }
-dialog.workflow-guest::backdrop {
+dialog.workflow-guest:not(.workflow-playback)[open] {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+}
+/* Cover the workspace without making DSH's portaled menus inert. */
+dialog.workflow-guest[open] + .workflow-recording-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
   background: #11182766;
 }
 .workflow-guest > form {
@@ -188,4 +197,29 @@ dialog.workflow-playback.collapsed[open] {
   border: 2px solid #3275ee;
   background: #3275ee25;
   box-shadow: 0 0 0 100vmax #0a23452e;
+}
+.workflow-recording-layout .workflow-mark-feedback:not(:empty) {
+  padding: 4px 15px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary, #666);
+}
+.workflow-recording-layout > aside > small {
+  overflow-wrap: anywhere;
+  max-height: 30%;
+  overflow: auto;
+}
+.workflow-recording-layout > aside > small button,
+.workflow-native-chat > button {
+  padding: 5px 10px;
+  margin: 3px 0 3px 8px;
+  cursor: pointer;
+  color: inherit;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l4, #ccd1d9);
+  background: transparent;
+  align-self: flex-start;
+}
+.workflow-recording-layout > aside > small button:hover,
+.workflow-native-chat > button:hover {
+  background: var(--dsw-alias-interactive-bg-hover-solid, #8882);
 }

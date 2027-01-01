@@ -28,14 +28,12 @@ type BrowserInfo = { available: boolean; backend?: string; sessions?: number; re
 
 const modeNames = {
   wasm: 'WebAssembly · 内置沙箱',
-  docker: 'Docker · 容器隔离',
   native: 'Native · 本机执行（无沙箱）',
   off: '关闭代码节点',
   custom: '宿主自定义执行器',
 }
 const modeDescription = {
   wasm: '在内置沙箱运行 JavaScript、TypeScript 和 Python，无法访问本机文件和网络。',
-  docker: '需要启动 Docker，并提前拉取 node:24-alpine 和 python:3.13-alpine 镜像。',
   native: '无沙箱。脚本可读写本机文件、访问网络和执行系统命令。Python 需要本机安装 Python 3。',
   off: '已禁用 JavaScript、TypeScript 和 Python 节点。含这些节点的工作流无法正常执行。',
   custom: '当前使用宿主提供的代码执行器。',
@@ -266,7 +264,7 @@ export default function Settings() {
                   caps: {
                     ...old.caps,
                     codeSettings: next,
-                    sandbox: next.mode === 'wasm' || next.mode === 'docker',
+                    sandbox: next.mode === 'wasm',
                   },
                 },
             )

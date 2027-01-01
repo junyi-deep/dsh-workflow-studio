@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { cp, mkdir, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 
@@ -38,4 +38,8 @@ for (const dependency of dependencies) {
 }
 await rm(resolve(target, 'ui'), { recursive: true, force: true })
 await cp(resolve(root, 'app/dist'), resolve(target, 'ui'), { recursive: true })
+// Vite preserves line endings from each license. Match the Git checkout so
+// packaging a fresh build and packaging the committed plugin give the same hash.
+const notices = resolve(target, 'ui/THIRD-PARTY-NOTICES.md')
+await writeFile(notices, (await readFile(notices, 'utf8')).replaceAll('\r\n', '\n'))
 console.log('Created the installable DSH host and studio UI in plugin/')

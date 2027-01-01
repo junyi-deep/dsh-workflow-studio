@@ -7,7 +7,7 @@ import { nextCronDate } from './schedules.js'
 import { responseSignal } from './cancellation.js'
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { batchRunInputSchema, codeModeSchema, credentialSchema, type Credential } from '@dsh-workflow/shared'
+import { browserProblem, batchRunInputSchema, codeModeSchema, credentialSchema, type Credential } from '@dsh-workflow/shared'
 import { isLoopbackHostname } from './security.js'
 import { errorBody, StudioError, unavailable } from './errors.js'
 import {
@@ -327,7 +327,8 @@ export function registerRestRoutes(app: FastifyInstance, services: StudioService
         throw new StudioError(
           400,
           'REPLAY_STEP_FAILED',
-          '回放在第 ' + (error.results.length + 1) + ' 步停止，请检查定位器和页面状态。',
+          '回放在第 ' + (error.results.length + 1) + ' 步停止。' +
+            (browserProblem('code' in error ? error.code : undefined) ?? '请检查定位器和页面状态。'),
         )
       }
       if (error instanceof Error && error.name === 'BrowserSidecarError') {

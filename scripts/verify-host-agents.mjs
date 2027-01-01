@@ -1,5 +1,7 @@
+import { changeRecordingModel, createTestLibrary, verifyLibrarySelection } from './recording-host-controls.mjs'
+import { prepareRecordingProfile } from './recording-host-profile.mjs'
 import { verifyHostWorkspaces } from './verify-host-workspaces.mjs'
-// Run after packaging. DSH_TEST_CLI names the rc.5 executable and
+// Run after packaging. DSH_TEST_CLI names the 0.3 or 0.4 executable and
 // DSH_TEST_LLM_MODULE its @deepseek-ai/dsh-llm/lib/index.js module.
 // Both profiles are isolated from the caller's account and database.
 import assert from 'node:assert/strict'
@@ -67,6 +69,7 @@ async function verifyNativeDesigner(page) {
     await account.waitFor({ state: 'hidden' })
   }
 
+  if (process.env.DSH_TEST_KNOWLEDGE) await createTestLibrary(page)
   await expect(page.getByRole('tab', { name: '工作流', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Workflow Studio', exact: true }).click()
   const frame = page.locator('iframe[title="DSH Workflow Studio"]')
@@ -79,6 +82,79 @@ async function verifyNativeDesigner(page) {
   await expect(input).toContainText('工作流')
   await expect(studio.getByLabel('描述工作流需求')).toHaveCount(0)
   console.log('DSH native composer and canvas quote passed.')
+  // Replace only the Electron transport. Run the packaged guest scripts in Chromium.
+  const guest = await page.context().browser().newPage()
+  const weekly = 'https://github.com/trending?since=weekly'
+  await guest.route('**/*', (route) =>
+    route.request().url() === weekly
+      ? route.fulfill({
+          contentType: 'text/html',
+          body: '<main><h1>STUDIO_WEEKLY_TOP_TEN</h1><input value="PRIVATE_TEST_VALUE"><textarea>PRIVATE_TEST_VALUE</textarea><div hidden>PRIVATE_TEST_VALUE</div></main>',
+        })
+      : route.abort(),
+  )
+  await page.exposeFunction('loadRecordingPage', async (url) => {
+    assert.equal(url, weekly)
+    await guest.goto(url)
+  })
+  await page.exposeFunction('runRecordingScript', async (source) => {
+    const result = await guest.evaluate(source)
+    assert.ok(!JSON.stringify(result ?? '').includes('PRIVATE_TEST_VALUE'))
+    return result
+  })
+  await page.bringToFront()
+  await page.evaluate(() => {
+    window.dshDesktop = {
+      protocolVersion: 1,
+      browser: {
+        acquire: async () => ({ lease: 'recording', partition: 'test' }),
+        release: async () => {},
+        onOpenRequested: () => () => {},
+      },
+    }
+    const create = document.createElement.bind(document)
+    document.createElement = (tag, opts) => {
+      const el = create(tag, opts)
+      if (tag !== 'webview') return el
+      let url = 'about:blank'
+      el.getURL = () => url
+      el.loadURL = async (target) => {
+        await window.loadRecordingPage(target)
+        url = target
+        el.dispatchEvent(new Event('dom-ready'))
+        el.dataset.url = target
+      }
+      el.executeJavaScript = window.runRecordingScript
+      setTimeout(() => el.dispatchEvent(new Event('dom-ready')), 50)
+      return el
+    }
+  })
+  await studio.getByRole('link', { name: '浏览器录制' }).click()
+  await studio.getByLabel('录制方式').click()
+  await studio.getByRole('option', { name: 'DSH 内置浏览器' }).click()
+  await studio.getByRole('button', { name: 'DSH 会话录制' }).click()
+  await expect(page.locator('.workflow-guest small')).toContainText('支持工具', { timeout: 10000 })
+  const composer = page.locator('.workflow-guest [contenteditable=true]').first()
+  await composer.waitFor()
+  await expect(composer).toBeFocused()
+  await changeRecordingModel(page, 'Recording test model')
+  if (process.env.DSH_TEST_KNOWLEDGE) await verifyLibrarySelection(page)
+  await composer.fill('打开 github 的 Trending ，查看周的 Top10 仓库')
+  await composer.press('Enter')
+  await expect(page.locator('.workflow-guest webview')).toHaveAttribute(
+    'data-url',
+    'https://github.com/trending?since=weekly',
+    { timeout: 15000 },
+  )
+  await expect(page.locator('.workflow-guest output')).toContainText('2 步')
+  await expect(page.locator('.workflow-native-chat')).toContainText('RECORDER_READ_CONFIRMED')
+  await composer.fill('只回复一条文字')
+  await composer.press('Enter')
+  await expect(page.locator('.workflow-guest small')).toContainText('本轮未操作')
+  await page.locator('.workflow-guest .finish').click()
+  await expect(page.locator('.workflow-guest')).toHaveCount(0)
+  await guest.close()
+  console.log('DSH recording tool call and page result passed.')
 }
 
 async function verify(browser, offlineModel) {
@@ -126,7 +202,7 @@ async function verify(browser, offlineModel) {
     }
     assert.ok(directory.parents?.length)
     const providers = await get('dsh/models')
-    assert.equal(providers.length, Number(offlineModel))
+    assert.equal(providers.length, offlineModel ? 2 : 0)
     const capabilities = await get('capabilities')
     for (const key of ['models', 'copilot', 'agents', 'skills']) assert.equal(capabilities[key], offlineModel, key)
     const parentId = directory.parents[0].id
@@ -189,7 +265,19 @@ try {
       JSON.stringify(fixture) +
       '\n',
   )
-  const install = spawnSync(cli, ['plugin', '--profile', 'web', 'add', tarball], { ...options, timeout: 120000 })
+  await prepareRecordingProfile(cli, options)
+  const install = spawnSync(
+    cli,
+    [
+      'plugin',
+      '--profile',
+      'web',
+      'add',
+      tarball,
+      ...(process.env.DSH_TEST_KNOWLEDGE ? [resolve(process.env.DSH_TEST_KNOWLEDGE)] : []),
+    ],
+    { ...options, timeout: 120000 },
+  )
   assert.equal(install.status, 0, 'Failed to install workflow plugin in isolated web profile')
   const browser = await chromium.launch({ headless: true })
   try {

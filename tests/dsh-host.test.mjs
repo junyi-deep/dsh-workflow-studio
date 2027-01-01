@@ -159,7 +159,7 @@ async function verifyDesktopBrowser(origin, events) {
   const url = origin.replace('http:', 'ws:') + '/workflow-studio/api/events?desktop=browser'
   const post = (path, body) =>
     request(origin, '/workflow-studio/api/' + path, { method: 'POST', body: JSON.stringify(body) })
-  const connect = async () => {
+  const connect = async (problem) => {
     const client = new WebSocket(url, { origin })
     const [hello] = await once(client, 'message')
     const messages = []
@@ -167,6 +167,10 @@ async function verifyDesktopBrowser(origin, events) {
       const message = JSON.parse(String(data))
       if (!message.input) return
       messages.push(message.input)
+      if(problem){
+        client.send(JSON.stringify({id:message.id,error:'PRIVATE_GUEST_ERROR',code:problem}))
+        return
+      }
       client.send(
         JSON.stringify({
           id: message.id,
@@ -187,6 +191,16 @@ async function verifyDesktopBrowser(origin, events) {
     assert.equal(other.messages.length, 0)
     assert.equal(first.messages.length, 2)
     await assert.rejects(post('browser/recorder/replay', replay), /DESKTOP_DISCONNECTED/)
+    for(const [code,hint] of [['PAGE_HTTP_429','HTTP 429'],['RECORDED_ROUTE_TIMEOUT','上一步操作'],['RECORDED_TARGET_AMBIGUOUS','多个目标'],['UNKNOWN','请检查定位器']]){
+      const rejected=await connect(code)
+      try{
+        await assert.rejects(post('browser/recorder/replay',{...replay,desktopTicket:rejected.ticket}),error=>{
+          assert.ok(error.message.includes(hint),error.message)
+          assert.doesNotMatch(error.message,/PRIVATE_GUEST_ERROR/)
+          return true
+        })
+      }finally{rejected.client.terminate()}
+    }
     const workflow = await post('workflows', {
       definition: {
         ...definition,

@@ -1,4 +1,5 @@
-import { guestAction } from '../../../dsh/guest-action.js'
+import { browserProblem } from '@dsh-workflow/shared'
+import { guestActionSource } from '../../../dsh/guest-action.js'
 import { visibleUrl } from '../../../dsh/recorder-script.js'
 import { eventsUrl } from './api'
 import {
@@ -6,7 +7,8 @@ import {
   createGuest,
   createGuestPanel,
   desktopBrowser,
-  guestPartitionKey,
+  acquireGuest,
+  pageProblem,
   type Guest,
 } from './dsh-browser'
 import { actions, type Command, type Operation } from './recording'
@@ -21,6 +23,9 @@ type Page = { guest: Guest; id: string; close: () => void }
 type Group = { runId: string; id: string; pages: Page[] }
 const delay = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 
+function failure(code: string) {
+  return Object.assign(new Error(browserProblem(code) ?? '内置浏览器操作未完成。'), { code })
+}
 async function act(guest: Guest, input: Instruction) {
   const { operation, locator, value, options, timeoutMs } = input
   const deadline = Date.now() + timeoutMs
@@ -35,28 +40,32 @@ async function act(guest: Guest, input: Instruction) {
     throw new Error('此操作需要元素定位器。')
   // Fixed DOM operations only. Do not pass workflow data, page IDs or the
   // socket ticket into the guest. Arguments are encoded as JSON data.
-  const data = JSON.stringify({ operation, locator, value, options })
-  const source = '(' + guestAction.toString() + ')(JSON.parse(' + JSON.stringify(data) + '))'
+  const source = guestActionSource({ operation, locator, value, options })
+  let processing = false
   while (guest.isConnected && Date.now() < deadline) {
     if (guest.isLoading()) {
       await delay(60)
       continue
     }
+    const problem = pageProblem(guest)
+    if (problem) throw failure(problem)
     if (!allowed(guest.getURL())) throw new Error('请先在内置浏览器打开 HTTP 或 HTTPS 网页。')
     if (operation === 'screenshot') {
       const image = await guest.capturePage()
       return { png: image.toDataURL().split(',')[1] }
     }
     const result = (await guest.executeJavaScript(source)) as Record<string, unknown>
+    if (result?.ambiguous) throw failure('RECORDED_TARGET_AMBIGUOUS')
     if (result?.error) throw new Error('操作未完成，请检查定位器、目标类型和参数。')
     if (result?.pending) {
+      processing = result.processing === true
       await delay(100)
       continue
     }
     if (operation === 'click' || operation === 'double-click') await delay(90)
     return result
   }
-  throw new Error('等待页面或目标元素超时。')
+  throw failure(processing ? 'RECORDED_PENDING' : 'RECORDED_TARGET_TIMEOUT')
 }
 
 function executionWindow(socket: WebSocket, title: string) {
@@ -98,7 +107,7 @@ function executionWindow(socket: WebSocket, title: string) {
     { once: true },
   )
   async function open(group: Group) {
-    const { lease, partition } = await bridge!.acquire(guestPartitionKey)
+    const { lease, partition } = await acquireGuest(bridge!)
     if (closed || !Array.from(groups.values()).includes(group)) {
       await bridge!.release(lease)
       throw new Error('内置浏览器已关闭。')
@@ -153,9 +162,23 @@ function executionWindow(socket: WebSocket, title: string) {
     if (operation === 'navigate' || operation === 'open') {
       if (url !== undefined) {
         if (!allowed(url)) throw new Error('内置浏览器拒绝打开该地址。')
-        await guest.loadURL(url).catch(() => {
-          throw new Error('内置浏览器无法加载目标网页。')
-        })
+        if (input.options?.afterAction && input.options.recorderStepId) {
+          const deadline = Date.now() + input.timeoutMs
+          while (
+            !closed &&
+            guest.isConnected &&
+            Date.now() < deadline &&
+            (guest.isLoading() || guest.getURL() !== url)
+          )
+            await delay(80)
+          if (closed || !guest.isConnected || guest.isLoading() || guest.getURL() !== url)
+            throw failure('RECORDED_ROUTE_TIMEOUT')
+        } else
+          await guest.loadURL(url).catch(() => {
+            throw failure('DESKTOP_LOAD_FAILED')
+          })
+        const problem = pageProblem(guest)
+        if (problem) throw failure(problem)
       }
     } else if (operation === 'close-page') {
       page.close()
@@ -214,7 +237,12 @@ export async function withDesktopBrowser<T>(
       if (!id || !input || !runId) return
       void execute.run(runId, input).then(
         (result) => respond({ id, result }),
-        (cause) => respond({ id, error: cause instanceof Error ? cause.message : '内置浏览器操作失败。' }),
+        (cause) =>
+          respond({
+            id,
+            code: browserProblem(cause?.code) ? cause.code : undefined,
+            error: cause instanceof Error ? cause.message : '内置浏览器操作失败。',
+          }),
       )
     }
     return await submit(ticket)

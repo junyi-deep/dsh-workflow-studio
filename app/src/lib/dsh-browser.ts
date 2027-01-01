@@ -21,6 +21,27 @@ export type Guest = HTMLElement & {
   capturePage(): Promise<{ toDataURL(): string }>
 }
 export const guestPartitionKey = 'dsh-workflow-studio/recorder'
+// A late desktop reply must not leave a browser lease behind after the
+// recording button has recovered from a missing IPC response.
+export async function acquireGuest(bridge: Bridge) {
+  let expired = false
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      expired = true
+      reject(new Error('内置浏览器未响应，请重试或切换到独立浏览器。'))
+    }, 12000)
+  })
+  try {
+    const pending = bridge.acquire(guestPartitionKey).then((handle) => {
+      if (expired) void bridge.release(handle.lease).catch(() => {})
+      return handle
+    })
+    return await Promise.race([pending, timeout])
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
 export function createGuestPanel(title: string) {
   const doc = window.parent.document
   const panel = doc.createElement('dialog')
@@ -31,8 +52,17 @@ export function createGuestPanel(title: string) {
   panel.append(style)
   return panel
 }
+const responses = new WeakMap<Guest, string>()
+export function pageProblem(guest: Guest) {
+  return responses.get(guest)
+}
 export function createGuest(lease: string, partition: string) {
   const guest = window.parent.document.createElement('webview') as Guest
+  guest.addEventListener('did-navigate', (event) => {
+    const status = (event as Event & { httpResponseCode: number }).httpResponseCode
+    if (Number.isInteger(status) && status >= 400 && status < 600) responses.set(guest, 'PAGE_HTTP_' + status)
+    else responses.delete(guest)
+  })
   guest.setAttribute('name', lease)
   guest.setAttribute('partition', partition)
   guest.setAttribute('allowpopups', '')
@@ -64,7 +94,7 @@ export function allowed(url: string) {
 // page globals, including the binding, and return arbitrary structured data.
 function accept(steps: RecorderStep[], raw: unknown) {
   if (!raw || typeof raw !== 'object' || steps.length >= 5000) return
-  const { kind, operation, url, locator, value, sensitive } = raw as RecorderStep & { kind?: string }
+  const { kind, operation, url, locator, value, sensitive, afterAction } = raw as RecorderStep & { kind?: string }
   if (typeof url !== 'string' || !allowed(url)) return
   const step: RecorderStep = {
     id: crypto.randomUUID(),
@@ -74,6 +104,12 @@ function accept(steps: RecorderStep[], raw: unknown) {
   }
   const previous = steps.at(-1)
   if (kind === 'navigation' && operation === 'navigate') {
+    if (
+      afterAction === true &&
+      previous &&
+      ['click', 'double-click', 'fill', 'select', 'check'].includes(previous.operation)
+    )
+      step.afterAction = true
     if (previous?.operation !== 'navigate' || previous.url !== step.url) steps.push(step)
     return
   }
@@ -95,6 +131,18 @@ function accept(steps: RecorderStep[], raw: unknown) {
       ? {}
       : { options: { exact: true, ...(typeof name === 'string' ? { name: name.slice(0, 500) } : {}) } }),
   }
+  const hint = locator.options?.recordedPlaceholder
+  if (
+    operation === 'fill' &&
+    sensitive !== true &&
+    locator.kind === 'getByLabel' &&
+    step.locator.options &&
+    typeof hint === 'string' &&
+    hint.length <= 120 &&
+    hint.trim() &&
+    !SENSITIVE_FIELD.test(hint)
+  )
+    step.locator.options.recordedPlaceholder = hint
   if (operation === 'check') {
     if (typeof value !== 'boolean') return
     step.value = value
@@ -110,6 +158,15 @@ function accept(steps: RecorderStep[], raw: unknown) {
     else return
     if (operation === 'fill' && sensitive === true) step.sensitive = true
   }
+  // Native checkbox activation also fires a trusted change event.
+  if (
+    operation === 'check' &&
+    previous?.operation === 'check' &&
+    previous.value === step.value &&
+    previous.url === step.url &&
+    JSON.stringify(previous.locator) === JSON.stringify(step.locator)
+  )
+    return
   if (
     previous &&
     JSON.stringify(previous.locator) === JSON.stringify(step.locator) &&
@@ -135,6 +192,9 @@ export async function startDesktopRecording(
   // instrumented. Sidebar tabs and their session partitions are untouched.
   const doc = window.parent.document
   const panel = createGuestPanel('DSH 内置浏览器')
+  const backdrop = doc.createElement('div')
+  backdrop.className = 'workflow-recording-backdrop'
+  backdrop.onmousedown = (event) => event.preventDefault()
   panel.insertAdjacentHTML(
     'beforeend',
     `<form>
@@ -161,14 +221,17 @@ export async function startDesktopRecording(
     JSON.stringify({ bindingName, sensitivePattern: SENSITIVE_FIELD.source }) +
     ')'
   const read = 'window.' + bindingName + '_read'
+  let requested: string | undefined
+  let openingFromChat = false
   let epoch = 0
+  let recordedEpoch = 0
   let closing = false
   let disposed = false
   let ready = false
   let unsubscribe: (() => void) | undefined
   let chat: ReturnType<typeof setupRecordingChat> | undefined
   let reading: Promise<void> | undefined
-  const { lease, partition } = await bridge.acquire(guestPartitionKey)
+  const { lease, partition } = await acquireGuest(bridge)
   const guest = createGuest(lease, partition)
   const timeout = window.setTimeout(() => {
     warning.textContent = '内置浏览器启动超时，请停止录制后重试。'
@@ -181,16 +244,19 @@ export async function startDesktopRecording(
     window.clearTimeout(timeout)
     window.removeEventListener('pagehide', dispose)
     chat?.close()
+    backdrop.remove()
     panel.remove()
     unsubscribe?.()
     void bridge!.release(lease).catch(() => {})
   }
-  function navigate(url: string) {
+  function navigate(url: string, manual = true) {
     if (!allowed(url)) {
       warning.textContent = '请输入 DSH 以外的 HTTP 或 HTTPS 网页地址。'
       return
     }
     warning.textContent = ''
+    openingFromChat = false
+    if (manual) requested = new URL(url).href
     address.value = visibleUrl(url) ?? ''
     guest.loadURL(url).catch(() => {
       warning.textContent = '页面加载失败，请检查网址或网络连接。'
@@ -202,12 +268,21 @@ export async function startDesktopRecording(
     status.textContent = '录制中 · ' + steps.length + ' 步'
     if (steps.length >= 5000) warning.textContent = '已达到 5000 步录制上限，请停止录制。'
   }
-  async function observe(page: number) {
+  async function observe(page: number, skipFailedOpen: boolean) {
     try {
       await guest.executeJavaScript(install)
       while (!closing && page === epoch && steps.length < 5000) {
         const batch = await guest.executeJavaScript(read + '(false)')
-        if (page === epoch) append(batch)
+        if (page === epoch) {
+          // Keep failed tool probes out of replay. Only omit the initial
+          // document event, never a manual action or its resulting navigation.
+          if (skipFailedOpen && Array.isArray(batch) && batch.length) {
+            if (batch[0]?.kind === 'navigation') batch.shift()
+            skipFailedOpen = false
+          }
+          append(batch)
+          recordedEpoch = page
+        }
       }
     } catch {
       if (!closing && page === epoch) warning.textContent = '无法采集此页，请重新打开网址或改用独立浏览器。'
@@ -234,7 +309,9 @@ export async function startDesktopRecording(
     return steps.slice()
   }
   function show() {
-    if (!panel.open) panel.showModal()
+    // DSH renders its model, knowledge and permission menus in body portals.
+    // A modal dialog would make those controls inert.
+    if (!panel.open) panel.show()
     if (!address.value) address.focus()
   }
   try {
@@ -262,14 +339,14 @@ export async function startDesktopRecording(
       }
       warning.textContent = ''
       address.value = visibleUrl(url) ?? ''
-      reading = observe(epoch)
+      reading = observe(epoch, openingFromChat && !!pageProblem(guest))
     })
     guest.addEventListener('did-fail-load', (event) => {
       const failure = event as Event & { isMainFrame: boolean; errorCode: number }
       if (failure.isMainFrame && failure.errorCode !== -3)
         warning.textContent = '页面加载失败，请检查网址或网络连接。'
     })
-    unsubscribe = bridge.onOpenRequested(lease, navigate)
+    unsubscribe = bridge.onOpenRequested(lease, (url) => navigate(url, false))
     panel.querySelector('form')!.onsubmit = (event) => {
       event.preventDefault()
       if (ready) navigate(address.value.trim())
@@ -283,8 +360,24 @@ export async function startDesktopRecording(
         done.disabled = true
         finish()
       }
-    doc.body.append(panel)
-    chat = setupRecordingChat(panel, guest, steps, withChat)
+    doc.body.append(panel, backdrop)
+    chat = setupRecordingChat(panel, guest, steps, withChat, {
+      allowed,
+      open: async (url) => {
+        openingFromChat = true
+        try {
+          await guest.loadURL(url)
+        } finally {
+          openingFromChat = false
+        }
+      },
+      requested: () => requested,
+      problem: () => pageProblem(guest),
+      ready: () => ready && !closing,
+      page: () => epoch,
+      recorded: () => recordedEpoch,
+      update: () => append([]),
+    })
     show()
     return {
       steps,

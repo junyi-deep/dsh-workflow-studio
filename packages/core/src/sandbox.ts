@@ -1,8 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { CodeExecutionAdapter, CodeExecutionRequest } from './adapters.js'
@@ -19,7 +16,7 @@ import { createRequire, stripTypeScriptTypes } from 'node:module'
 const { language, code, input } = JSON.parse(readFileSync(0, 'utf8'))
 console.log = console.info = console.debug = console.error
 const body = 'async function main(input) {\\n' + code + '\\n}'
-// Node 26 only accepts strip. Keep transform for older native and Docker runtimes.
+// Node 26 only accepts strip. Keep transform for older Node.js versions.
 const mode = Number.parseInt(process.versions.node, 10) >= 26 ? 'strip' : 'transform'
 const source = language === 'typescript' ? stripTypeScriptTypes(body, { mode }) : body
 const fn = new Function('require', '"use strict";\\n' + source + '\\nreturn main')(createRequire(import.meta.url))
@@ -36,14 +33,6 @@ with contextlib.redirect_stdout(sys.stderr):
     result = asyncio.run(scope['main'](request['input']))
 json.dump({'output': result}, sys.stdout, allow_nan=False)
 `
-
-type Environment = { PATH: string; HOME: string; DOCKER_CONFIG: string; DOCKER_HOST?: string }
-const running = new Map<string, Environment>()
-function cleanOnExit() {
-  for (const [name, env] of running) {
-    spawnSync('docker', ['rm', '--force', name], { env, stdio: 'ignore', timeout: 3000 })
-  }
-}
 
 function validate(request: CodeExecutionRequest): string {
   if (!['javascript', 'typescript', 'python'].includes(request.language)) {
@@ -65,51 +54,6 @@ function validate(request: CodeExecutionRequest): string {
   return payload
 }
 
-function removeContainer(name: string, env: Environment): Promise<void> {
-  return new Promise((resolve) => {
-    const child = spawn('docker', ['rm', '--force', name], { env, stdio: 'ignore', timeout: 5000 })
-    child.once('error', () => resolve())
-    child.once('close', () => resolve())
-  })
-}
-
-function dockerArgs(request: CodeExecutionRequest, name: string) {
-  const memory = request.memoryMb + 'm'
-  const python = request.language === 'python'
-  return [
-    'run',
-    '--pull=never',
-    '--rm',
-    '--interactive',
-    '--name',
-    name,
-    '--network=none',
-    '--read-only',
-    '--user=65534:65534',
-    '--cap-drop=ALL',
-    '--security-opt=no-new-privileges=true',
-    '--ipc=none',
-    '--cpus=0.5',
-    '--pids-limit=32',
-    '--memory=' + memory,
-    '--memory-swap=' + memory,
-    '--ulimit',
-    'nofile=128:128',
-    '--ulimit',
-    'core=0:0',
-    '--log-driver=none',
-    // The in-container watchdog also applies if the server process crashes.
-    '--entrypoint=timeout',
-    python ? 'python:3.13-alpine' : 'node:24-alpine',
-    '-s',
-    'KILL',
-    String(Math.ceil(request.timeoutMs / 1000) + 1),
-    ...(python
-      ? ['python3', '-I', '-B', '-c', pythonRunner]
-      : ['node', '--no-warnings', '--input-type=module', '-e', nodeRunner]),
-  ]
-}
-
 async function run(
   request: CodeExecutionRequest,
   payload: string,
@@ -119,7 +63,6 @@ async function run(
   native?: { cwd: string; runtime: string },
 ): Promise<unknown> {
   if (request.signal.aborted) throw new CancellationError()
-  const docker = executable === 'docker'
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
       env,
@@ -163,15 +106,13 @@ async function run(
         new WorkflowError(
           native
             ? '无法启动本机 ' + native.runtime + '，请检查运行时和工作目录。'
-            : docker
-              ? 'Docker CLI is unavailable'
-              : 'WebAssembly runner is unavailable',
+            : 'WebAssembly runner is unavailable',
           native ? 'NATIVE_UNAVAILABLE' : 'SANDBOX_UNAVAILABLE',
         ),
       ),
     )
     child.stdin.on('error', () => {
-      /* A container may exit before reading stdin. Use its exit code. */
+      /* A child process may exit before reading stdin. Use its exit code. */
     })
     child.stdout.on('data', (chunk: Buffer) => {
       outputBytes += chunk.length
@@ -190,15 +131,6 @@ async function run(
       request.signal.removeEventListener('abort', aborted)
       if (failure) {
         reject(failure)
-        return
-      }
-      if (docker && (status === 125 || status === 126 || status === 127)) {
-        reject(
-          new WorkflowError(
-            'Docker runtime or the requested local sandbox image is unavailable',
-            'SANDBOX_UNAVAILABLE',
-          ),
-        )
         return
       }
       if (status !== 0 || !outputBytes) {
@@ -260,37 +192,6 @@ export function createNativeExecutor(
         env,
         { cwd, runtime: 'Node.js' },
       )
-    },
-  }
-}
-
-/** Opt-in local Docker execution. Images must already exist. The client reads
- * an empty temporary Docker configuration, with no host credentials or proxies. */
-export function createDockerSandbox(): CodeExecutionAdapter {
-  return {
-    async execute(request) {
-      if (request.signal.aborted) throw new CancellationError()
-      const payload = validate(request)
-      const name = 'dsh-workflow-code-' + randomUUID()
-      const profile = await mkdtemp(join(tmpdir(), 'dsh-sandbox-'))
-      const env: Environment = {
-        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-        HOME: profile,
-        DOCKER_CONFIG: profile,
-        ...(process.env.DOCKER_HOST?.startsWith('unix://') ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
-      }
-      if (!running.size) process.once('exit', cleanOnExit)
-      running.set(name, env)
-      try {
-        return await run(request, payload, 'docker', dockerArgs(request, name), env)
-      } catch (error) {
-        await removeContainer(name, env)
-        throw error
-      } finally {
-        running.delete(name)
-        if (!running.size) process.removeListener('exit', cleanOnExit)
-        await rm(profile, { recursive: true, force: true })
-      }
     },
   }
 }

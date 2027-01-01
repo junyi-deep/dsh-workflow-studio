@@ -45,4 +45,6 @@ export type {
   CodeExecutionRequest,
 } from './adapters.js'
 
-export { createDockerSandbox, createWasmSandbox, createNativeExecutor } from './sandbox.js'
+export { createWasmSandbox, createNativeExecutor } from './sandbox.js'
+
+export { fillRecorded, extractRecorded } from './recorded-playwright.js'

@@ -187,7 +187,7 @@ export const credentialSchema = z.object({
   updatedAt: z.string().datetime(),
 })
 
-export const codeModeSchema = z.enum(['wasm', 'docker', 'native', 'off'])
+export const codeModeSchema = z.enum(['wasm', 'native', 'off'])
 export type CodeMode = z.infer<typeof codeModeSchema>
 export const codeSettingsSchema = z.object({
   mode: z.union([codeModeSchema, z.literal('custom')]),
@@ -243,3 +243,6 @@ export const updateWorkflowInputSchema = z.object({ definition: workflowDefiniti
 export const copilotInputSchema = z.object({ prompt: z.string().min(1).max(20_000), workflow: workflowDefinitionSchema.optional() })
 
 export * from './recording-input.js'
+
+export { recordedField, recordedText } from './recording-dom.js'
+export { browserProblem } from './browser-problem.js'

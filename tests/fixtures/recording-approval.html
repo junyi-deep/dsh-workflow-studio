@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" />
+  <title>模拟提交</title>
+  <style>
+    body {
+      margin: 10vh 10%;
+      font: 18px system-ui;
+      color: #202c47;
+      background: #fafbfe;
+    }
+    h1 {
+      font-size: 26px;
+    }
+    button {
+      font: inherit;
+      padding: 10px 18px;
+      color: white;
+      background: #2852c9;
+      border: none;
+      border-radius: 8px;
+    }
+    output {
+      display: block;
+      margin-top: 1em;
+      color: #006442;
+    }
+  </style>
+  <main>
+    <h1>提交测试</h1>
+    <p>本页只更新本地计数器，不会发出请求。</p>
+    <button type="button">提交演示</button>
+    <output>已执行 0 次</output>
+  </main>
+  <script>
+    let count = 0
+    document.querySelector('button').onclick = () => {
+      document.querySelector('output').innerText = '已执行 ' + ++count + ' 次，回执 STOCK_COUNT STOCK_CODE'
+    }
+  </script>
+</html>

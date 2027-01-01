@@ -24,7 +24,7 @@ describe('built-in WASI code execution', () => {
     ['typescript', 'const n: number = input.n; return [n + 1, input.text]'],
     ['python', 'import math\nprint(input)\nreturn [math.floor(input["n"]) + 1, input["text"]]'],
   ] as const)(
-    'runs %s without Docker or host language tools',
+    'runs %s without host language tools',
     async (language, code) => {
       expect(await run(language, code)).toEqual([42, '测试 "quoted"\n'])
     },

@@ -1,53 +1,37 @@
+import { describeSelection } from './recording-page'
+import { connectRecordingBrowser, type RecordingState } from './recording-browser'
 import type { Guest } from './dsh-browser'
 import type { RecorderStep } from './recording'
 
-// Executed in the guest. Return element hints only, never input values, raw
-// markup, storage, URL parameters or screenshots of surrounding content.
-export function describeSelection(box: { x: number; y: number; w: number; h: number }) {
-  const left = box.x * innerWidth,
-    top = box.y * innerHeight,
-    width = box.w * innerWidth,
-    height = box.h * innerHeight
-  const point = width < 5 && height < 5
-  const hit = document.elementFromPoint(left + width / 2, top + height / 2)
-  const controls = 'button,a,input,textarea,select,[role],label,[contenteditable]'
-  const nodes = point
-    ? [hit?.closest(controls) ?? hit]
-    : Array.from(document.querySelectorAll(controls)).filter((el) => {
-        const r = el.getBoundingClientRect()
-        return (
-          r.width > 0 &&
-          r.height > 0 &&
-          r.left < left + width &&
-          r.top < top + height &&
-          r.right > left &&
-          r.bottom > top &&
-          getComputedStyle(el).visibility !== 'hidden'
-        )
-      })
-  if (!nodes.length) nodes.push(hit)
-  return nodes.slice(0, 10).map((el) => {
-    if (!el) return ''
-    const tag = el.tagName.toLowerCase()
-    const role = el.getAttribute('role')
-    const sensitive =
-      el.matches('input[type=password],input[type=hidden],[autocomplete=one-time-code],[contenteditable]') ||
-      /pass|token|secret|验证码|密码/i.test(
-        [el.id, el.getAttribute('name'), el.getAttribute('placeholder')].join(' '),
-      )
-    if (sensitive) return tag + '（敏感字段，已隐藏内容）'
-    const text =
-      el.getAttribute('aria-label') ||
-      el.getAttribute('placeholder') ||
-      (el.matches('button,a,label,[role=button]') ? el.textContent : '')
-    return [
-      tag + (el.id ? '#' + CSS.escape(el.id).slice(0, 64) : ''),
-      role ? 'role=' + role : '',
-      text?.trim().replace(/\s+/g, ' ').slice(0, 70),
-    ]
-      .filter(Boolean)
-      .join(' ')
-  })
+// The native editor mounts asynchronously in the parent document. If the
+// user already chose a field or started typing, leave focus where they put it.
+function focusComposer(panel: HTMLDialogElement, mount: Element, signal: AbortSignal) {
+  const doc = panel.ownerDocument
+  const pending = new AbortController()
+  const done = () => pending.abort()
+  const focus = () => {
+    if (pending.signal.aborted || !panel.open || mount.closest('[hidden]')) return done()
+    const editor = mount.querySelector<HTMLElement>('[contenteditable="true"]')
+    if (!editor) return
+    done()
+    editor.focus({ preventScroll: true })
+  }
+  const observer = new MutationObserver(focus)
+  const timer = window.setTimeout(done, 15000)
+  pending.signal.addEventListener(
+    'abort',
+    () => {
+      observer.disconnect()
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+    },
+    { once: true },
+  )
+  signal.addEventListener('abort', done, { once: true })
+  for (const type of ['keydown', 'pointerdown'])
+    doc.addEventListener(type, done, { capture: true, signal: pending.signal })
+  observer.observe(mount, { childList: true, subtree: true })
+  queueMicrotask(focus)
 }
 
 export function setupRecordingChat(
@@ -55,6 +39,7 @@ export function setupRecordingChat(
   guest: Guest,
   steps: RecorderStep[],
   enabled: boolean,
+  state: RecordingState,
 ) {
   const controller = new AbortController()
   const doc = panel.ownerDocument
@@ -75,13 +60,15 @@ export function setupRecordingChat(
       <textarea rows="5" aria-label="标注内容" maxlength="2600"></textarea>
       <footer class="workflow-mark-tools"><button type="button">取消</button><button type="button">加入对话</button></footer>
     </section>
-    <small role="status"></small>
+    <div class="workflow-mark-feedback" role="status"></div><small role="status"></small>
   </aside><div class="workflow-guest-page"><div hidden class="workflow-select"><span>点击元素或拖动框选 · Esc 取消</span><i></i></div></div>`
   const aside = layout.querySelector('aside')!
   const mount = layout.querySelector('.workflow-native-chat')!
   const note = layout.querySelector('section')!
   const textarea = layout.querySelector('textarea')!
-  const feedback = layout.querySelector('small')!
+  const feedback = layout.querySelector<HTMLElement>('.workflow-mark-feedback')!
+  const status = layout.querySelector('small')!
+  let tools: ReturnType<typeof connectRecordingBrowser> | undefined
   const page = layout.querySelector('.workflow-guest-page')!
   const mask = layout.querySelector<HTMLElement>('.workflow-select')!
   const rect = mask.querySelector('i')!
@@ -90,27 +77,54 @@ export function setupRecordingChat(
   panel.append(layout)
   let connected = false
   let quote: ((text: string) => boolean) | undefined
-  function display(open: boolean) {
+  function display(open: boolean, focus = true) {
     toggle.setAttribute('aria-pressed', String(open))
     aside.hidden = !open
+    if (open && focus && note.hidden) focusComposer(panel, mount, controller.signal)
     if (!open || connected) return
     connected = true
+    const attempt = new AbortController()
+    const bind = AbortSignal.any([controller.signal, attempt.signal])
+    const timer = window.setTimeout(() => fail(), 15000)
+    bind.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
     const fail = () => {
-      mount.textContent = '无法创建 DSH 会话，请检查客户端的会话权限和对话组件。仍可录制或复制标注。'
+      if (bind.aborted) return
+      attempt.abort()
+      const retry = doc.createElement('button')
+      retry.type = 'button'
+      retry.textContent = '重试'
+      retry.onclick = () => {
+        connected = false
+        mount.textContent = '正在连接 DSH 会话…'
+        display(true)
+      }
+      mount.replaceChildren('无法创建 DSH 会话，仍可手动录制或复制标注。', retry)
       insert.textContent = '复制标注'
     }
-    const ready = (add: typeof quote) => {
+    const ready = (add: typeof quote, sessionId: string) => {
+      if (bind.aborted) return
+      window.clearTimeout(timer)
+      if (sessionId) tools = connectRecordingBrowser(sessionId, guest, steps, bind, status, state)
+      insert.textContent = '加入对话'
       mount.replaceChildren()
       quote = add
     }
     const event = new CustomEvent('workflow-recording-chat', {
       cancelable: true,
-      detail: { mount, signal: controller.signal, ready, fail },
+      detail: {
+        mount,
+        signal: bind,
+        ready,
+        fail,
+        begin: () => tools?.begin(),
+        finish: () => tools?.finish(),
+        noAction: () => tools?.noAction(),
+      },
     })
     if (window.frameElement?.dispatchEvent(event) !== false) fail()
   }
   function edit(text: string) {
-    display(true)
+    display(true, false)
     note.hidden = false
     textarea.value = text
     feedback.textContent = '可编辑内容，加入对话后由你确认发送。'
@@ -176,8 +190,9 @@ export function setupRecordingChat(
       mask.focus()
     }
   }
-  panel.addEventListener('cancel', (e) => {
-    if (!mask.hidden) {
+  mask.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !mask.hidden) {
+      e.stopPropagation()
       e.preventDefault()
       selecting(false)
     }

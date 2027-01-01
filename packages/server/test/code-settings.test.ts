@@ -77,7 +77,6 @@ describe('execution mode settings', () => {
           })
         await set('off')
         expect((await test()).statusCode).toBe(400)
-        await set('docker')
         await set('native')
         expect((await test()).json()).toMatchObject({ state: 'SUCCESS', output: 'object' })
         expect((await engine.runWorkflow(saved.id, {})).output).toBe('object')

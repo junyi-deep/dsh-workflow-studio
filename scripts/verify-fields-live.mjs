@@ -1,7 +1,7 @@
-// Opt-in only. Executes the three local Docker sandbox runtimes and one billable Claude Code turn.
+// Opt-in only. Executes the three built-in sandbox languages and one billable Claude Code turn.
 import { createDshModelAdapter, createDshCatalogServices } from '../dsh/adapters.js'
 import { createClaudeBridge } from '../dsh/claude-bridge.js'
-import { createDockerSandbox, WorkflowEngine, Storage } from '@dsh-workflow/core'
+import { createWasmSandbox, WorkflowEngine, Storage } from '@dsh-workflow/core'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -16,7 +16,7 @@ assert(entry)
 const id = randomUUID().slice(0, 8)
 const storage = new Storage(':memory:')
 const engine = new WorkflowEngine(storage, undefined, {
-  adapters: { model: createDshModelAdapter({}, { bridge }), code: createDockerSandbox() },
+  adapters: { model: createDshModelAdapter({}, { bridge }), code: createWasmSandbox() },
 })
 const steps = [
   ['start', '开始', 'manual-trigger', {}],
@@ -107,7 +107,7 @@ const def = {
   name: '出库复核 · 三种脚本与 Claude Code',
   category: '示例/仓库',
   description:
-    '先在隔离的 Docker 沙箱执行三种脚本，然后显式使用 dsh-agent-bridge 的 Claude Code 复核。再次运行会消耗模型额度。',
+    '先在内置 WebAssembly 沙箱执行三种脚本，然后显式使用 dsh-agent-bridge 的 Claude Code 复核。再次运行会消耗模型额度。',
   exampleInput: { orderId: id, lines: [{ units: 4 }, { units: 5 }] },
   settings: {
     variables: [

@@ -218,6 +218,7 @@ export const browserGenerateSchema = z
                 .optional(),
               value: z.unknown().optional(),
               sensitive: z.boolean().optional(),
+              afterAction: z.boolean().optional(),
               network: z
                 .object({
                   method: z.string(),

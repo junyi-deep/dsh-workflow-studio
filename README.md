@@ -69,13 +69,13 @@ dsh --profile web
 | 分支、循环、汇合、批次队列、重试、信号、人工审批与子工作流 | 内置执行引擎和 SQLite |
 | 手动、Cron、间隔、文件、事件与 Webhook 触发 | 保存后按版本显式启用，手动运行无需启用 |
 | HTTP、数据转换、文件与 SQLite 节点 | 本机服务，文件访问限制在数据目录下的 `triggers` |
-| 浏览器录制、脚本库、回放与步骤截图 | [DSH 内置浏览器](docs/USER_GUIDE.md#浏览器录制) 支持原生会话、框选标注、回放和手动运行时复用登录。另支持 CDP 录制及独立 Playwright 执行 |
+| 浏览器录制、脚本库、回放与步骤截图 | [DSH 内置浏览器](docs/USER_GUIDE.md#浏览器录制) 支持原生会话自动操作网页、框选标注、回放和手动运行时复用登录。另支持 CDP 录制及独立 Playwright 执行 |
 | 模型、AI 判断 | DSH 配置支持直接调用的模型提供方 |
 | 普通助手 | DSH 直连模型或本机 dsh-agent-bridge 的 Claude Code |
 | [Claude Code 自主执行](docs/COPILOT.md#用一句话完成浏览器任务) | 已登录的本机 Claude Code、dsh-agent-bridge、Playwright Chromium 和允许重复试跑的本机页面 |
 | Agent 与 Skill 节点 | 支持子代理的 DSH 主会话及可用模型，按父会话解析资源 |
 | 加密凭据与跨进程恢复敏感输入 | 启动前提供稳定的 `DSH_WORKFLOW_MASTER_KEY` |
-| JavaScript、TypeScript、Python | 在「设置 → 代码执行」切换内置 WebAssembly 沙箱、Docker、Native 本机执行或关闭。默认使用 WebAssembly |
+| JavaScript、TypeScript、Python | 在「设置 → 代码执行」切换内置 WebAssembly 沙箱、Native 本机执行或关闭。默认使用 WebAssembly |
 
 **Native 模式没有沙箱。** 代码使用当前用户权限访问文件、网络和系统命令。切换前请检查所有工作流及自动触发器。详见[代码执行模式](docs/INSTALLATION.md#代码执行模式)。
 
@@ -102,13 +102,12 @@ npm run verify
 npm run test:examples
 npm run test:pipeline
 npm run test:skill
-npm run test:sandbox
 ```
 
 - `verify` 构建前后端、生成 Schema、检查类型和 ESLint、运行单元及浏览器用例，并验证可独立安装的压缩包。浏览器测试默认使用隔离服务。
 - `npm run test:pipeline -- --preview` 在隔离工作台中运行 32 节点的仓配样例，打印工作流、四段 CDP 录制和执行记录的本地链接。可在浏览器里修改、重跑，用 Ctrl+C 退出。详见[录制与串联](docs/USER_GUIDE.md#浏览器录制)。
 - `npm run test:skill` 在两个隔离的工作台之间导出、导入 Skill，并用真实 Chromium 验证导入后的流程。
-- `test:examples` 包含一次真实 GitHub API 请求，需要网络。`test:sandbox` 需要 Docker 和预拉取的镜像。
+- `test:examples` 包含一次真实 GitHub API 请求，需要网络。
 - 修改源码后，重新执行 `npm run build && npm run schema` 并同时提交生成的 `plugin/` 和 `schemas/`。发布前用干净的 DSH 配置重复安装检查。
 
 [安装与升级](docs/INSTALLATION.md) · [用户指南](docs/USER_GUIDE.md) · [会话与编排](docs/COPILOT.md) · [架构](docs/ARCHITECTURE.md) · [节点 SDK](docs/NODE_SDK.md) · [验收计划](docs/TEST_PLAN.md) · [验证范围](DEVELOPMENT_PROGRESS.md)

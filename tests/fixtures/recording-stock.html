@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" />
+  <title>库存查询演示</title>
+  <style>
+    body {
+      font: 17px system-ui;
+      margin: 0;
+      background: #f5f7fc;
+      color: #192238;
+    }
+    main {
+      margin: 8vh auto;
+      max-width: 490px;
+      background: white;
+      border: 1px solid #dbe0ea;
+      border-radius: 18px;
+      padding: 36px;
+    }
+    h1 {
+      font-size: 25px;
+      margin: 14px 0 26px;
+    }
+    small {
+      color: #496194;
+    }
+    label {
+      display: block;
+      margin: 20px 0;
+    }
+    input,
+    select,
+    button {
+      font: inherit;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #a8b4c8;
+    }
+    input,
+    select {
+      margin-left: 14px;
+    }
+    button {
+      background: #2852c9;
+      color: white;
+      cursor: pointer;
+      border: 0;
+    }
+    output {
+      display: block;
+      margin: 24px 0 0;
+      color: #006442;
+    }
+  </style>
+  <main>
+    <small>演示工作区 · 库存</small>
+    <h1>库存查询</h1>
+    <button type="button" onclick="start()">新建查询</button>
+  </main>
+  <template>
+    <small>演示工作区 · 库存</small>
+    <h1>库存查询</h1>
+    <label>STOCK_LABEL<input id="STOCK_ID" placeholder="商品编码" /></label>
+    <label
+      >地区<select>
+        <option>北京</option>
+        <option>上海</option>
+      </select></label
+    >
+    <label>只看有货<input type="checkbox" /></label>
+    <button type="button" onclick="queryStock()">查询库存</button>
+    <output></output>
+  </template>
+  <script>
+    const main = document.querySelector('main')
+    function start() {
+      main.replaceChildren(document.querySelector('template').content.cloneNode(true))
+      document.querySelector('[type=checkbox]').onchange = () =>
+        setTimeout(() => {
+          document.querySelector('button').innerText = '查看库存结果'
+        }, 850)
+    }
+    function queryStock() {
+      const output = document.querySelector('output')
+      if (
+        document.querySelector('input').value !== 'AX-902' ||
+        document.querySelector('select').value !== '上海' ||
+        !document.querySelector('input[type=checkbox]').checked
+      ) {
+        output.innerText = '请核对商品编号和筛选条件'
+        return
+      }
+      history.pushState({}, '', '/result')
+      output.innerText = '查询中'
+      setTimeout(() => (output.innerText = '上海仓剩余 STOCK_COUNT 件，校验码 STOCK_CODE'), 1200)
+    }
+  </script>
+</html>

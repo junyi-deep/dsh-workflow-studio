@@ -160,9 +160,20 @@ await verifyUi(async ({ origin, target }) => {
     assert.equal(run.triggerNodeId, 'start')
     await page.goto(origin + '/workflows')
     await search('订单同步 副本')
+    // Reproduce cancelling while the originating menu is still fading out.
+    // The dialog must block background clicks only while it is open.
+    const exiting = '[data-slot="dropdown-menu-content"][data-state="closed"]'
+    const holdExit = await page.addStyleTag({ content: exiting + '{animation-play-state:paused!important}' })
     await menu('订单同步 副本', '删除工作流')
     await expect(dialog).toContainText('1 条执行记录及日志、0 个计划')
+    await expect(page.locator('body')).toHaveCSS('pointer-events', 'none')
     await button('取消', dialog).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator(exiting)).toHaveCount(1)
+    await holdExit.evaluate((style) => style.remove())
+    await expect(page.locator(exiting)).toHaveCount(0)
+    await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
+    await expect(button('更多操作', row('订单同步 副本'))).toBeFocused()
     await expect(row('订单同步 副本')).toBeVisible()
     await menu('订单同步 副本', '删除工作流')
     await button('永久删除', dialog).click()

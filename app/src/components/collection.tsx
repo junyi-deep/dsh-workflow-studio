@@ -48,6 +48,7 @@ export function Pager({
 }
 export function Confirmation({
   title,
+  triggerId,
   description,
   confirm,
   close,
@@ -57,6 +58,7 @@ export function Confirmation({
   disabled = false,
 }: {
   title: string
+  triggerId?: string
   description: string
   confirm: string
   close: () => void
@@ -74,7 +76,14 @@ export function Confirmation({
         if (!open && !busy) close()
       }}
     >
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          const trigger = triggerId && document.getElementById(triggerId)
+          if (!trigger) return
+          event.preventDefault()
+          trigger.focus({ preventScroll: true })
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

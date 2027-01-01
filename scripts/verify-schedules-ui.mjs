@@ -66,10 +66,18 @@ await verifyUi(
       await expect(dialog.locator('time')).toHaveCount(3)
       await expect(dialog.locator('time').first()).toContainText('16:35')
       await page.mouse.move(0, 0)
-      await page.waitForTimeout(300)
+      // A closing popover restores focus asynchronously. Wait for that
+      // handoff before checking the next keyboard target, even on a busy host.
+      const hour = dialog.getByRole('combobox', { name: '执行小时' })
+      await expect(hour).toBeFocused()
       await page.screenshot({ path: out + '/schedule-visual.png' })
       const period = dialog.getByRole('combobox', { name: '循环周期' })
-      await period.focus()
+      await period.hover()
+      await expect(page.getByRole('tooltip')).toContainText('选择循环周期')
+      await page.mouse.move(0, 0)
+      await expect(page.getByRole('tooltip')).toHaveCount(0)
+      await page.keyboard.press('Shift+Tab')
+      await expect(period).toBeFocused()
       await expect(page.getByRole('tooltip')).toContainText('选择循环周期')
       // The dialog's scroll container can finish its focus scroll after paint.
       await dialog.dispatchEvent('scroll')

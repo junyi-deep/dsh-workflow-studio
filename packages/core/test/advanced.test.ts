@@ -169,6 +169,30 @@ describe('advanced controls', () => {
 })
 
 describe('data and schema persistence', () => {
+  it.each(['wasm', 'native', 'off', 'retired'])('migrates saved execution mode %s safely', async (mode) => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'studio-mode-'))
+    const file = path.join(dir, 'settings.db')
+    try {
+      const previous = new Storage(file)
+      previous.db.exec(`DELETE FROM schema_migrations WHERE version = 8;
+        DROP TABLE workflow_code_settings;
+        CREATE TABLE workflow_code_settings(singleton INTEGER PRIMARY KEY, mode TEXT NOT NULL);`)
+      previous.db.prepare('INSERT INTO workflow_code_settings VALUES (1, ?)').run(mode)
+      previous.close()
+      const current = new Storage(file)
+      try {
+        expect(current.db.prepare('SELECT mode FROM workflow_code_settings').get()?.mode).toBe(
+          mode === 'retired' ? 'off' : mode,
+        )
+        expect(() => current.db.exec("UPDATE workflow_code_settings SET mode = 'retired'")).toThrow()
+      } finally {
+        current.close()
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('creates every required migration table', () => {
     const storage = new Storage(':memory:')
     const tables = storage.db

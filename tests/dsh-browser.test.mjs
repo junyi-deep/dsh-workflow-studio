@@ -665,3 +665,22 @@ test('generates an edited recording after stop and releases failed replays witho
   await browser.services.replay({ steps: edited.commands, input: { values: { [recording.steps[1].id]: 'temporary' } } })
   assert.equal((await browser.services.status()).sessions, 0)
 })
+
+test('a failed browser close preserves the finished recording without a stale session', async (t) => {
+  const driver = createFakeDriver()
+  const browser = createPlaywrightBrowserServices({driver})
+  t.after(()=>browser.close())
+  const {sessionId}=await browser.services.start({url:'https://example.test/'})
+  const context=driver.browsers[0].contexts[0]
+  const record=[...context.bindings.values()][0]
+  await record({page:context.pages[0]}, {kind:'navigation',url:'https://example.test/'})
+  context.close=async()=>{throw new Error('internal cleanup details')}
+  const result=await browser.services.stop({sessionId})
+  assert.equal(result.stopped,true)
+  assert.equal(result.cleanupWarning,true)
+  assert.equal(result.recording.steps.length,1)
+  assert.ok(result.recording.finishedAt)
+  assert.doesNotMatch(JSON.stringify(result),/internal cleanup details/)
+  assert.equal((await browser.services.status()).sessions,0)
+  assert.equal(driver.browsers[0].closed,true)
+})

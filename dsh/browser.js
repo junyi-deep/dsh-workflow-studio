@@ -1,3 +1,4 @@
+import { maskedBrowserError } from './browser-error.js'
 import { recorderInitScript, SENSITIVE_FIELD, visibleUrl } from './recorder-script.js'
 import { randomUUID } from 'node:crypto'
 import { launchChromium } from './chromium.js'
@@ -9,12 +10,14 @@ import { get as getHttps } from 'node:https'
 import { basename, dirname, resolve, sep } from 'node:path'
 import WebSocket from 'ws'
 import {
+  fillRecorded,
+  extractRecorded,
   generatePlaywrightScript,
   recordingToBrowserCommands,
   resolveRecordingCommand,
   maskBrowserSecrets,
 } from '@dsh-workflow/core'
-import { normalizeRecordingUrl, recordingInputPaths } from '@dsh-workflow/shared'
+import { normalizeRecordingUrl, recordingInputPaths, recordedField, recordedText } from '@dsh-workflow/shared'
 
 const REDACTED = '[REDACTED]'
 const OPERATIONS = new Set([
@@ -529,6 +532,11 @@ export function createPlaywrightBrowserServices(options = {}) {
         operation: 'navigate',
         timestamp: new Date().toISOString(),
         url,
+        ...(payload.afterAction === true &&
+        previous &&
+        ['click', 'double-click', 'fill', 'select', 'check'].includes(previous.operation)
+          ? { afterAction: true }
+          : {}),
         ...(network ? { network } : {}),
       })
       return { recorded: true }
@@ -763,16 +771,16 @@ export function createPlaywrightBrowserServices(options = {}) {
       const session = sessions.get(id)
       const page = session?.pages.get(session.activePageId)?.page
       const secrets = sessionSecrets.get(session)
-      if (secrets && error instanceof Error) error.message = maskBrowserSecrets(error.message, secrets)
+      const safe = maskedBrowserError(error, secrets)
       if (session?.sandbox && page && !request.signal?.aborted) {
         session.guard?.check()
         const detail = await failureContext(page, session.sandbox)
         if (detail) {
           const text = secrets ? maskBrowserSecrets(detail, secrets) : detail
-          throw new BrowserSidecarError(text + '。' + error.message, error.code ?? 'BROWSER_STEP_FAILED')
+          throw new BrowserSidecarError(text + '。' + safe.message, safe.code ?? 'BROWSER_STEP_FAILED')
         }
       }
-      throw error
+      throw safe
     }
   }
 
@@ -853,6 +861,18 @@ export function createPlaywrightBrowserServices(options = {}) {
           : input.pageId
             ? currentPage(session, input.pageId)
             : await newPage(session, signal, timeoutMs)
+      if (commandOptions.afterAction === true && commandOptions.recorderStepId) {
+        await controlled(
+          () =>
+            entry.page.waitForURL((actual) => actual.href === url, {
+              timeout: timeoutMs,
+              waitUntil: 'domcontentloaded',
+            }),
+          signal,
+          timeoutMs,
+        )
+        return result(session, entry, 'navigate', { status: null }, url)
+      }
       const response = await controlled(
         () => entry.page.goto(url, { timeout: timeoutMs, ...pick(commandOptions, ['waitUntil', 'referer']) }),
         signal,
@@ -902,8 +922,19 @@ export function createPlaywrightBrowserServices(options = {}) {
       case 'fill': {
         const locator = requiredLocator(page, input)
         const value = stringValue(input.value)
+        const hint = input.locator.options?.recordedPlaceholder
+        const recoverable =
+          input.locator.kind === 'getByLabel' &&
+          input.locator.options?.exact === true &&
+          typeof hint === 'string' &&
+          hint.length > 0 &&
+          hint.length <= 120 &&
+          !commandOptions.replaySensitive
         await controlled(
-          () => locator.fill(value, { timeout: timeoutMs, ...pick(commandOptions, ['force']) }),
+          () =>
+            recoverable
+              ? fillRecorded(page, recordedField, input.locator.value, hint, value, timeoutMs)
+              : locator.fill(value, { timeout: timeoutMs, ...pick(commandOptions, ['force']) }),
           signal,
           timeoutMs,
         )
@@ -913,10 +944,15 @@ export function createPlaywrightBrowserServices(options = {}) {
         const locator = requiredLocator(page, input)
         const selected = await controlled(
           () =>
-            locator.selectOption(serializable(input.value), {
-              timeout: timeoutMs,
-              ...pick(commandOptions, ['force']),
-            }),
+            locator.selectOption(
+              input.locator.options?.byLabel === true && typeof input.value === 'string'
+                ? { label: input.value }
+                : serializable(input.value),
+              {
+                timeout: timeoutMs,
+                ...pick(commandOptions, ['force']),
+              },
+            ),
           signal,
           timeoutMs,
         )
@@ -979,7 +1015,14 @@ export function createPlaywrightBrowserServices(options = {}) {
       }
       case 'extract-text': {
         const target = input.locator ? makeLocator(page, input.locator) : page.locator('body')
-        const text = await controlled(() => target.innerText({ timeout: timeoutMs }), signal, timeoutMs)
+        const text = await controlled(
+          () =>
+            commandOptions.recorderStepId
+              ? extractRecorded(target, recordedText, timeoutMs)
+              : target.innerText({ timeout: timeoutMs }),
+          signal,
+          timeoutMs,
+        )
         return result(session, entry, 'extract-text', { text })
       }
       case 'extract-elements': {
@@ -1188,10 +1231,23 @@ export function createPlaywrightBrowserServices(options = {}) {
     const id = checkedId(sessionId, undefined, 'sessionId')
     const session = existingSession(id)
     const wasRecording = Boolean(session.recorder)
-    await closeSession(session)
+    let cleanupWarning = false
+    try {
+      await closeSession(session)
+    } catch (error) {
+      // Closing the window can fail after the final flush and deregistration.
+      // Give the caller its finished steps. The removed session cannot retry.
+      if (!session.recorder?.finishedAt) throw error
+      cleanupWarning = true
+    }
     const recording = wasRecording ? serializable({ ...session.recorder, bindingName: undefined }) : null
     if (recording) delete recording.bindingName
-    return { sessionId: id, stopped: true, ...(recording ? { recording } : {}) }
+    return {
+      sessionId: id,
+      stopped: true,
+      ...(recording ? { recording } : {}),
+      ...(cleanupWarning ? { cleanupWarning } : {}),
+    }
   }
 
   async function steps({ sessionId }) {
@@ -1373,10 +1429,11 @@ export function createPlaywrightBrowserServices(options = {}) {
     } catch (cause) {
       const error =
         cause instanceof Error ? cause : new BrowserSidecarError(errorMessage(cause), 'BROWSER_REPLAY_FAILED')
-      error.replayId = replayId
-      error.results = maskBrowserSecrets(serializable(results), secrets)
-      if (secrets.size) error.message = maskBrowserSecrets(error.message, secrets)
-      throw error
+      const safe = maskedBrowserError(error, secrets)
+      const failure = Object.isExtensible(safe) ? safe : new BrowserSidecarError(safe.message, safe.code)
+      failure.replayId = replayId
+      failure.results = maskBrowserSecrets(serializable(results), secrets)
+      throw failure
     } finally {
       await closeRun(replayId)
     }

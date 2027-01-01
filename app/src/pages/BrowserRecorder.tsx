@@ -20,7 +20,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { ActionButton } from '@/components/action-button'
 import { ErrorState, PageLoading } from '@/components/page-state'
@@ -110,13 +110,17 @@ function fromScript(script: BrowserScript): Draft {
 // Keep each recorder route's unsaved edits in this tab only. Replay secrets
 // and CDP connection details live outside Draft and never enter this map.
 const drafts = new Map<string, { draft: Draft; baseVersion?: number }>()
-async function release(source: Source) {
+async function release(source: Source, onCleanupWarning?: () => void) {
   if (source.desktop) return source.desktop.stop()
-  const { recording } = await api<{ recording: Recording }>(endpoint + 'stop', {
-    method: 'POST',
-    keepalive: true,
-    ...jsonBody({ sessionId: source.sessionId }),
-  })
+  const { recording, cleanupWarning } = await api<{ recording: Recording; cleanupWarning?: boolean }>(
+    endpoint + 'stop',
+    {
+      method: 'POST',
+      keepalive: true,
+      ...jsonBody({ sessionId: source.sessionId }),
+    },
+  )
+  if (cleanupWarning) onCleanupWarning?.()
   return recording.steps
 }
 export default function BrowserRecorder() {
@@ -145,7 +149,12 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
   const nodeId = params.get('nodeId') ?? ''
   const fromDesigner = /^\/designer\/[\w-]+(?:\?[^#]*)?$/.test(back) && !!nodeId
   const [destination, setDestination] = useState('')
-  const [mode, setMode] = useState('local')
+  const location = useLocation()
+  // Start new desktop recordings in the built-in browser. An imported
+  // or previously saved script must opt in to the shared desktop partition.
+  const [mode, setMode] = useState(() =>
+    (location.state?.builtin ?? !script) && desktopBrowser() ? 'builtin' : 'local',
+  )
   const [withChat, setWithChat] = useState(false)
   const cdp = mode === 'cdp'
   const builtin = mode === 'builtin'
@@ -339,11 +348,11 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       return next
     })
   }
-  async function start(step?: RecorderStep) {
+  async function start(step?: RecorderStep, chat = false) {
     const url = (step?.url || (recording.initialUrl && step && recording.initialUrl) || draft.url).trim()
     setError('')
     setPollError('')
-    setBusy('start')
+    setBusy(chat ? 'start-chat' : 'start')
     setCdpFailed(false)
     setModal(null)
     try {
@@ -353,7 +362,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
       if (cdp && !cdpEndpoint.trim()) throw new Error('请填写本机 CDP 调试地址。')
       let info: Source
       if (builtin) {
-        const desktop = await startDesktopRecording(url, () => void stop(), !!step, withChat && !step)
+        const desktop = await startDesktopRecording(url, () => void stop(), !!step, chat && !step)
         info = { desktop, initialUrl: desktop.initialUrl }
       } else
         info = await post<{ sessionId: string; initialUrl?: string | null }>(endpoint + 'start', {
@@ -393,7 +402,15 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
     setBusy('stop')
     setError('')
     try {
-      const final = await release(current).catch((error) => {
+      const final = await release(current, () => {
+        setError('已保留全部录制步骤。浏览器未正常关闭，请检查是否仍有窗口打开。')
+      }).catch((error) => {
+        if (error instanceof ApiError && error.code === 'BROWSER_SESSION_NOT_FOUND') {
+          setCapture(null)
+          setPollError('')
+          setModal(null)
+          throw new Error('录制会话已关闭，已保留上次同步的步骤。请检查最后几步后保存。')
+        }
         if (mounted.current) {
           session.current = { ...current, polling: new AbortController() }
           setCapture(session.current)
@@ -532,7 +549,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
           state: { browserScript: { scriptId: saved.id, scriptVersion: saved.version, nodeId } },
         })
       } else {
-        navigate(locationFor(saved.id, saved.version), { replace: true })
+        navigate(locationFor(saved.id, saved.version), { replace: true, state: { builtin } })
       }
     } catch (cause) {
       setError(message(cause))
@@ -627,14 +644,20 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
           {builtin ? (
             <ActionButton
               size="sm"
-              variant={withChat ? 'secondary' : 'ghost'}
-              label="DSH 会话录制"
-              aria-pressed={withChat}
-              tooltip="开启后，开始录制时同步创建 DSH 会话，在左侧对话和标注网页"
-              onClick={() => (capture?.desktop ? capture.desktop.openChat() : setWithChat(!withChat))}
+              variant="ghost"
+              label={capture ? '打开录制会话' : 'DSH 会话录制'}
+              disabled={!!busy || !!plan || !supported}
+              loading={busy === 'start-chat'}
+              tooltip={capture ? '返回录制页并展开 DSH 会话' : '同时打开录制页和 DSH 会话'}
+              onClick={() => {
+                if (capture?.desktop) return capture.desktop.openChat()
+                if (!steps.length) return void start(undefined, true)
+                setWithChat(true)
+                setModal('new')
+              }}
             >
               <Sparkles />
-              <span className="graph-word">{withChat ? '会话录制已开启' : '会话录制'}</span>
+              <span className="graph-word">{capture ? '打开会话' : '会话录制'}</span>
             </ActionButton>
           ) : (
             <ActionButton
@@ -819,7 +842,11 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
             }
             disabled={locked || !canRecord}
             loading={busy === 'start'}
-            onClick={() => (steps.length ? setModal('new') : void start())}
+            onClick={() => {
+              if (!steps.length) return void start()
+              setWithChat(false)
+              setModal('new')
+            }}
           >
             <Circle className="rec-dot" aria-hidden />
             开始录制
@@ -1221,7 +1248,7 @@ function Recorder({ params, script }: { params: URLSearchParams; script: Browser
                 <Button
                   variant="destructive"
                   onClick={() => {
-                    if (modal === 'new') void start()
+                    if (modal === 'new') void start(undefined, withChat)
                     else {
                       setDraft({ ...blank(draft.url, draft.name), dirty: true })
                       select('')

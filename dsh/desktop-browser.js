@@ -1,3 +1,6 @@
+import { browserProblem } from '@dsh-workflow/shared'
+import { maskedBrowserError } from './browser-error.js'
+import { recordingTools } from './recording-tool.js'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { maskBrowserSecrets } from '@dsh-workflow/core'
@@ -11,10 +14,12 @@ function disconnected() {
 
 // A private, short-lived socket per manual launch. Only the initiating
 // renderer gets its ticket. Browser commands never go on the event bus.
-export function createDesktopBrowser() {
+export function createDesktopBrowser(ctx) {
   const server = new WebSocketServer({ noServer: true, maxPayload: 12 * 1024 * 1024 })
   const tickets = new Map()
   const runs = new Map()
+  const sessions = new Map()
+  let unregister
   function upgrade(request, socket, head) {
     const remote = request.socket.remoteAddress?.replace(/^::ffff:/, '')
     if (
@@ -29,29 +34,62 @@ export function createDesktopBrowser() {
   function attach(socket) {
     const ticket = randomUUID()
     const pending = new Map()
-    const connection = { socket, pending, secrets: new Set() }
-    const expiry = setTimeout(() => socket.close(), 60_000)
+    const connection = { socket, pending, secrets: new Set(), close }
+    // Invalidate the lease synchronously, before the closing handshake.
+    function close(code) {
+      disconnect()
+      socket.close(code)
+    }
+    const expiry = setTimeout(close, 60_000)
     expiry.unref()
     function disconnect() {
       clearTimeout(expiry)
       tickets.delete(ticket)
+      if (connection.sessionId && sessions.get(connection.sessionId)?.runId === connection.root) {
+        sessions.delete(connection.sessionId)
+        runs.delete(connection.root)
+      }
       for (const { reject } of pending.values()) reject(disconnected())
       connection.secrets.clear()
     }
     socket.on('error', disconnect)
     socket.on('close', disconnect)
     socket.on('message', (bytes) => {
+      if (socket.readyState !== WebSocket.OPEN) return
       let response
       try {
         response = JSON.parse(bytes.toString())
       } catch {
-        socket.close(1003)
+        close(1003)
+        return
+      }
+      if (response?.recordingSession && tickets.has(ticket)) {
+        const sessionId = response.recordingSession
+        if (typeof sessionId !== 'string' || sessionId.length > 200 || sessions.has(sessionId)) return close(1008)
+        try {
+          const tools = ctx?.get?.('tools', false)
+          if (!tools?.include) return close(1011)
+          unregister ??= tools.include(recordingTools(sessions, execute))
+          const runId = randomUUID()
+          bind(ticket, runId)
+          connection.sessionId = sessionId
+          sessions.set(sessionId, { runId })
+          socket.send(JSON.stringify({ recordingReady: true }))
+        } catch {
+          close(1011)
+        }
         return
       }
       const action = pending.get(response?.id)
       if (!action) return
-      if (response.error) action.reject(new Error(String(response.error).slice(0, 300)))
-      else if (response.result && typeof response.result === 'object') action.resolve(response.result)
+      if (response.error) {
+        const safe = browserProblem(response.code)
+        action.reject(
+          safe
+            ? Object.assign(new Error(safe), { code: response.code })
+            : new Error(String(response.error).slice(0, 300)),
+        )
+      } else if (response.result && typeof response.result === 'object') action.resolve(response.result)
       else action.reject(disconnected())
     })
     tickets.set(ticket, (runId) => {
@@ -76,6 +114,7 @@ export function createDesktopBrowser() {
       connection.socket.send(JSON.stringify({ release: runId }))
   }
   async function execute({ runId, signal, input }, timeoutMs) {
+    signal?.throwIfAborted()
     const connection = runs.get(runId)
     if (!connection || connection.socket.readyState !== WebSocket.OPEN) throw disconnected()
     const { socket, pending, secrets } = connection
@@ -85,8 +124,10 @@ export function createDesktopBrowser() {
       const response = await new Promise((resolve, reject) => {
         const abort = () => {
           // Never let an uncertain action complete after a retry has begun.
-          socket.close()
-          reject(signal?.reason instanceof Error ? signal.reason : new Error('内置浏览器操作已取消或超时。'))
+          const reason =
+            signal?.reason instanceof Error ? signal.reason : new Error('内置浏览器操作已取消或超时。')
+          pending.get(id)?.reject(maskedBrowserError(reason, secrets))
+          connection.close()
         }
         const timer = setTimeout(abort, timeoutMs + 1000)
         const finish = (callback) => (value) => {
@@ -105,8 +146,7 @@ export function createDesktopBrowser() {
       })
       return response
     } catch (error) {
-      error.message = maskBrowserSecrets(error.message, secrets)
-      throw error
+      throw maskedBrowserError(error, secrets)
     }
   }
   return {
@@ -123,6 +163,8 @@ export function createDesktopBrowser() {
     },
     close() {
       for (const socket of server.clients) socket.terminate()
+      unregister?.()
+      sessions.clear()
       server.close()
       tickets.clear()
       runs.clear()

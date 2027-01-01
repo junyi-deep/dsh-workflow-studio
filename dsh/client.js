@@ -204,6 +204,39 @@ window.__ModuleLoader__.load({
       return source.subscribe(() => read(false))
     }
 
+    // Only track tool names for this turn. Chat text stays in DSH.
+    function watchRecording(source, { noAction, begin, finish }) {
+      if (!source?.subscribe || !source.getSnapshot || !noAction) return
+      let last = -1
+      let waiting = false
+      let used = false
+      function read(initial) {
+        for (const entry of source.getSnapshot().entries) {
+          if (entry.type !== 'event' || entry.event.seq <= last) continue
+          const event = entry.event
+          last = event.seq
+          if (initial) continue
+          if (event.type === 'user/message') {
+            waiting = true
+            used = false
+            begin?.()
+          }
+          if (!waiting || event.type !== 'assistant/message' || event.data.interrupted) continue
+          const content = event.data.message?.content
+          if (!Array.isArray(content)) continue
+          const calls = content.filter((part) => part.type === 'tool-call')
+          if (calls.some((call) => call.name === 'recording_browser')) used = true
+          else if (!calls.length) {
+            waiting = false
+            if (used) finish?.()
+            else noAction()
+          }
+        }
+      }
+      read(true)
+      return source.subscribe(() => read(false))
+    }
+
     function StudioPanel({ usePanelInfo, close, connectChat, SessionProvider, renderSlot }) {
       const active = usePanelInfo((state) => state.activePanelId === id)
       const [expanded, setExpanded] = useState(false)
@@ -249,7 +282,10 @@ window.__ModuleLoader__.load({
           async function mountSession(retry) {
             try {
               const handle = await connectChat(signal, designer ? event.detail.sessionId : undefined)
-              if (!handle) return
+              if (!handle) {
+                if (!disposed) fail()
+                return
+              }
               if (disposed) {
                 handle.reference.release()
                 return
@@ -258,8 +294,9 @@ window.__ModuleLoader__.load({
               await reference.ready
               if (disposed) return
               if (designer) unsubscribe = watchProposals(reference.binding.eventSource, event.detail)
+              else unsubscribe = watchRecording(reference.binding.eventSource, event.detail)
               setChat({ mount, reference })
-              ready(handle.quote)
+              ready(handle.quote, handle.sessionId)
             } catch {
               if (disposed) return
               if (retry && !unsubscribe) {
@@ -411,6 +448,7 @@ window.__ModuleLoader__.load({
           })
           return {
             reference,
+            sessionId,
             quote: (text, summary) => conversation.input.for(reference.binding.ctx).insertQuote(text, summary),
           }
         }

@@ -1,6 +1,24 @@
+import { recordedField, recordedText } from '@dsh-workflow/shared'
+
+// Serialize data separately from the fixed functions that operate in the guest.
+export function guestActionSource(command) {
+  const data = JSON.stringify(JSON.stringify(command))
+  return (
+    '(' +
+    guestAction.toString() +
+    ')(JSON.parse(' +
+    data +
+    '),undefined,' +
+    recordedField.toString() +
+    ',' +
+    recordedText.toString() +
+    ')'
+  )
+}
+
 // This function is serialized into the isolated DSH guest. Its only inputs
 // are the requested DOM action and its arguments, never desktop services.
-export function guestAction({ operation, locator, value, options = {} }) {
+export function guestAction({ operation, locator, value, options = {} }, bound, resolveField, readText) {
   const normalize = (text) =>
     String(text ?? '')
       .trim()
@@ -45,7 +63,7 @@ export function guestAction({ operation, locator, value, options = {} }) {
       BUTTON: 'button',
       A: 'link',
       TEXTAREA: 'textbox',
-      SELECT: el.multiple ? 'listbox' : 'combobox',
+      SELECT: el.multiple || el.size > 1 ? 'listbox' : 'combobox',
       OPTION: 'option',
       IMG: 'img',
     }[el.tagName]
@@ -69,11 +87,7 @@ export function guestAction({ operation, locator, value, options = {} }) {
       case 'getByRole':
         return query('[role],a,input,select,option,button,textarea,img').filter((el) => {
           if (role(el) !== locator.value || (!opts.includeHidden && !visible(el))) return false
-          if (
-            opts.name !== undefined &&
-            !matches(label(el) || el.innerText || el.alt || el.value, opts.name) &&
-            !matches(el.innerText, opts.name)
-          )
+          if (opts.name !== undefined && !matches(label(el) || el.innerText || el.alt || el.value, opts.name))
             return false
           return ['checked', 'disabled', 'selected', 'pressed', 'expanded'].every(
             (key) =>
@@ -91,7 +105,23 @@ export function guestAction({ operation, locator, value, options = {} }) {
         return []
     }
   }
-  const targets = locate()
+  let targets
+  if (bound) targets = [bound]
+  else if (
+    operation === 'fill' &&
+    locator?.kind === 'getByLabel' &&
+    opts.exact === true &&
+    typeof opts.recordedPlaceholder === 'string' &&
+    opts.recordedPlaceholder &&
+    opts.recordedPlaceholder.length <= 120 &&
+    !options.replaySensitive
+  ) {
+    try {
+      targets = [resolveField({ label: locator.value, placeholder: opts.recordedPlaceholder })].filter(Boolean)
+    } catch {
+      return { ambiguous: true, error: '无法唯一确定录制的输入框。' }
+    }
+  } else targets = locate()
   const el = targets[0]
   if (operation === 'extract-elements' && targets.length) {
     const attrs = options.attributes ?? []
@@ -106,7 +136,7 @@ export function guestAction({ operation, locator, value, options = {} }) {
       })),
     }
   }
-  if (targets.length > 1) return { error: '定位器匹配了多个元素，请缩小范围。' }
+  if (targets.length > 1) return { ambiguous: true, error: '定位器匹配了多个元素，请缩小范围。' }
   if (operation === 'wait') {
     const state = options.state ?? 'visible'
     const match = { visible: !!el && visible(el), hidden: !el || !visible(el), attached: !!el, detached: !el }[
@@ -115,7 +145,10 @@ export function guestAction({ operation, locator, value, options = {} }) {
     return match ? { state } : { pending: true }
   }
   if (!el || (operation !== 'extract-text' && (!visible(el) || el.disabled))) return { pending: true }
-  if (operation === 'extract-text') return { text: el.innerText ?? el.textContent ?? '' }
+  if (operation === 'extract-text') {
+    const text = options.recorderStepId ? readText(el) : (el.innerText ?? el.textContent ?? '')
+    return text === null ? { pending: true, processing: true } : { text }
+  }
   if (operation === 'scroll') {
     const coords = value && typeof value === 'object' ? value : options
     const x = Number(coords.x ?? 0),
@@ -142,10 +175,14 @@ export function guestAction({ operation, locator, value, options = {} }) {
   const fire = (type) => el.dispatchEvent(new Event(type, { bubbles: true }))
   if (operation === 'select' && el instanceof HTMLSelectElement) {
     const values = Array.isArray(value) ? value : [value]
+    if (opts.byLabel && values.some((item) => Array.from(el.options).filter((o) => o.label === item).length > 1))
+      return { ambiguous: true, error: '多个选项同名。' }
     const selected = values.map((item) =>
       Array.from(el.options).find((option) =>
         typeof item === 'string'
-          ? option.value === item || option.label === item
+          ? opts.byLabel
+            ? option.label === item && !option.matches(':disabled') && !option.hidden
+            : option.value === item || option.label === item
           : item && (item.value === option.value || item.label === option.label || item.index === option.index),
       ),
     )
@@ -153,7 +190,9 @@ export function guestAction({ operation, locator, value, options = {} }) {
     for (const option of el.options) option.selected = selected.includes(option)
     fire('input')
     fire('change')
-    return { selected: selected.map((o) => o.value) }
+    return selected.every((o) => o.selected)
+      ? { selected: selected.map((o) => o.value) }
+      : { error: '无法选择目标选项。' }
   }
   if ((operation === 'fill' || operation === 'type') && typeof value === 'string') {
     el.focus()
@@ -173,6 +212,7 @@ export function guestAction({ operation, locator, value, options = {} }) {
         }
       else set.call(el, value)
     } else return { error: '目标不是可写输入框。' }
+    if (bound && !append && !el.isContentEditable && el.value !== value) return { error: '页面未接受输入值。' }
     if (!append || el.isContentEditable) fire('input')
     fire('change')
     return {}

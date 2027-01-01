@@ -1,6 +1,8 @@
 import type { BrowserCommand, BrowserLocator } from './adapters.js'
 import { normalizeRecordingUrl, recordingInputPaths, recordingParts, recordingText } from '@dsh-workflow/shared'
 import { redactSensitive } from './credentials.js'
+import { recordedField, recordedText } from '@dsh-workflow/shared'
+import { fillRecorded, extractRecorded } from './recorded-playwright.js'
 import { WorkflowError } from './errors.js'
 
 export interface BrowserRecorderStep {
@@ -11,6 +13,7 @@ export interface BrowserRecorderStep {
   locator?: BrowserLocator
   value?: unknown
   sensitive?: boolean
+  afterAction?: boolean
   network?: { method: string; url: string; status?: number; resourceType?: string }
 }
 
@@ -25,7 +28,10 @@ export interface BrowserRecording {
 
 function locatorExpression(locator: BrowserLocator): string {
   const value = JSON.stringify(locator.value)
-  const options = locator.options ? `, ${JSON.stringify(locator.options)}` : ''
+  const clean = { ...locator.options }
+  delete clean.recordedPlaceholder
+  delete clean.byLabel
+  const options = Object.keys(clean).length ? `, ${JSON.stringify(clean)}` : ''
   switch (locator.kind) {
     case 'locator':
       return `page.locator(${value}${options})`
@@ -92,6 +98,30 @@ export function resolveRecordingCommand(command: BrowserCommand, input: unknown)
   return { ...command, value: Array.isArray(command.value) ? command.value.map(render) : render(command.value) }
 }
 
+function recordedHint(step: BrowserRecorderStep) {
+  const typed = step.locator?.options
+  if (
+    step.operation === 'fill' &&
+    step.locator?.kind === 'getByLabel' &&
+    typed?.exact === true &&
+    typeof typed.recordedPlaceholder === 'string' &&
+    typed.recordedPlaceholder.length <= 120 &&
+    !requiresValue(step)
+  )
+    return typed.recordedPlaceholder
+}
+
+// A recorded route change is a consequence of the preceding interaction.
+// If a user removes that interaction, keep the URL usable as a normal entry.
+function followsAction(steps: BrowserRecorderStep[], index: number) {
+  return (
+    steps[index].operation === 'navigate' &&
+    steps[index].afterAction === true &&
+    index > 0 &&
+    ['click', 'double-click', 'fill', 'check', 'select', 'type'].includes(steps[index - 1].operation)
+  )
+}
+
 export function generatePlaywrightScript(recording: BrowserRecording): string {
   const lines = ["import { chromium } from 'playwright'", '']
   const parameters = recordingInputPaths([
@@ -121,6 +151,18 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
       "  if (!process.env[name]) throw new Error('Missing value for ' + name)",
       '  return process.env[name]',
       '}',
+      '',
+    )
+  if (recording.steps.some(recordedHint))
+    lines.push(
+      'const resolveField = ' + recordedField.toString(),
+      'const fillRecorded = ' + fillRecorded.toString(),
+      '',
+    )
+  if (recording.steps.some((step) => step.operation === 'extract-text'))
+    lines.push(
+      'const readText = ' + recordedText.toString(),
+      'const extractRecorded = ' + extractRecorded.toString(),
       '',
     )
   lines.push('const browser = await chromium.launch({ headless: false })')
@@ -153,9 +195,15 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
         }
         break
       }
-      case 'navigate':
-        lines.push(`await page.goto(${parameterExpression(safeUrl(step.url ?? String(value ?? '')), true)})`)
+      case 'navigate': {
+        const address = parameterExpression(safeUrl(step.url ?? String(value ?? '')), true)
+        lines.push(
+          followsAction(recording.steps, index)
+            ? `await page.waitForURL(url => url.href === ${address}, { waitUntil: 'domcontentloaded' })`
+            : `await page.goto(${address})`,
+        )
         break
+      }
       case 'click':
         lines.push(`await ${target}.click()`)
         break
@@ -165,11 +213,21 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
       case 'type':
         lines.push(`await ${target}.pressSequentially(${text})`)
         break
-      case 'fill':
-        lines.push(`await ${target}.fill(${text})`)
+      case 'fill': {
+        const hint = recordedHint(step)
+        lines.push(
+          hint
+            ? `await fillRecorded(page, resolveField, ${JSON.stringify(step.locator!.value)}, ${JSON.stringify(hint)}, ${text})`
+            : `await ${target}.fill(${text})`,
+        )
         break
+      }
       case 'select':
-        lines.push(`await ${target}.selectOption(${optionExpression(value)})`)
+        lines.push(
+          step.locator?.options?.byLabel === true && typeof value === 'string'
+            ? `await ${target}.selectOption({ label: ${optionExpression(value)} })`
+            : `await ${target}.selectOption(${optionExpression(value)})`,
+        )
         break
       case 'check':
         lines.push(`await ${target}.${value === false ? 'uncheck' : 'check'}()`)
@@ -186,7 +244,7 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
         break
       case 'extract-text':
         lines.push(
-          `const extracted_${index + 1} = await ${step.locator ? target : "page.locator('body')"}.innerText()`,
+          `const extracted_${index + 1} = await extractRecorded(${step.locator ? target : "page.locator('body')"}, readText)`,
         )
         break
       case 'extract-elements':
@@ -216,7 +274,7 @@ export function generatePlaywrightScript(recording: BrowserRecording): string {
 export function recordingToBrowserCommands(recording: BrowserRecording): BrowserCommand[] {
   if (recording.version !== '1.0') throw new WorkflowError('Unsupported recorder version', 'INVALID_RECORDING')
   return recording.steps.map(
-    (step) =>
+    (step, index) =>
       redactSensitive({
         operation: step.operation,
         ...(step.url ? { url: safeUrl(step.url) } : {}),
@@ -226,7 +284,11 @@ export function recordingToBrowserCommands(recording: BrowserRecording): Browser
           : step.value !== undefined && !step.sensitive
             ? { value: step.value }
             : {}),
-        options: { recorderStepId: step.id, ...(requiresValue(step) ? { replaySensitive: true } : {}) },
+        options: {
+          recorderStepId: step.id,
+          ...(followsAction(recording.steps, index) ? { afterAction: true } : {}),
+          ...(requiresValue(step) ? { replaySensitive: true } : {}),
+        },
       }) as BrowserCommand,
   )
 }

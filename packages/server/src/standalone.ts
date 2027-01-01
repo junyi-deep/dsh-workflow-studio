@@ -15,7 +15,6 @@ import {
   Storage,
   WorkflowEngine,
   WorkflowError,
-  createDockerSandbox,
   createNativeExecutor,
   createWasmSandbox,
   createDefaultRegistry,
@@ -168,8 +167,6 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
     switch (mode) {
       case 'native':
         return createNativeExecutor()
-      case 'docker':
-        return createDockerSandbox()
       case 'wasm':
         return createWasmSandbox()
       case 'off':
@@ -394,7 +391,7 @@ export function createStandaloneServices(options: StandaloneServicesOptions = {}
       browser: Boolean(adapters.browser),
       recorder: Boolean(options.browser),
       persistence: 'sqlite',
-      sandbox: codeSettings.mode === 'wasm' || codeSettings.mode === 'docker',
+      sandbox: codeSettings.mode === 'wasm',
       codeSettings,
       credentials: Boolean(options.masterKey),
     }),

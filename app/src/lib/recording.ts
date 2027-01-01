@@ -10,6 +10,7 @@ export type RecorderStep = {
   locator?: Locator
   value?: unknown
   sensitive?: boolean
+  afterAction?: boolean
   network?: { method: string; url: string; status?: number; resourceType?: string }
 }
 export type Recording = {
@@ -25,7 +26,7 @@ export type Command = {
   url?: string
   value?: unknown
   locator?: Locator
-  options?: { recorderStepId?: string; replaySensitive?: boolean }
+  options?: { recorderStepId?: string; replaySensitive?: boolean; afterAction?: boolean }
 }
 export type Generated = { recording: Recording; steps: RecorderStep[]; commands: Command[]; script: string }
 
@@ -57,6 +58,7 @@ export const actions = {
 } as const
 export type Operation = keyof typeof actions
 export function operationTitle(step: RecorderStep) {
+  if (step.operation === 'navigate' && step.afterAction) return '等待页面跳转'
   return actions[step.operation as Operation] ?? step.operation
 }
 export function makeStep(operation: Operation, old?: RecorderStep): RecorderStep {

@@ -94,7 +94,9 @@ await verifyUi(
       await page.getByRole('menuitem', { name: title, exact: true }).click()
     }
     try {
-      await page.goto(origin + '/recorder')
+      // A cold Vite build is part of test setup. Keep the tighter per-action
+      // timeout for controls once the app has loaded.
+      await page.goto(origin + '/recorder', { timeout: 30000 })
       await button('开始录制').waitFor()
       await expect(page.getByLabel('起始 URL')).toHaveValue('')
       await expect(nodes).toHaveCount(2)
@@ -111,18 +113,29 @@ await verifyUi(
       await button('上移步骤 2').click()
       // Keep the stop response pending for longer than one polling interval.
       // The backend has released this session, so another GET would be a 404.
-      await page.route('**/browser/recorder/stop', async (route) => {
-        const response = await route.fetch()
-        await page.waitForTimeout(1100)
-        await route.fulfill({ response })
-      }, { times: 1 })
+      await page.route(
+        '**/browser/recorder/stop',
+        async (route) => {
+          const response = await route.fetch()
+          await page.waitForTimeout(1100)
+          await route.fulfill({ response })
+        },
+        { times: 1 },
+      )
       await button('停止录制').click()
       await page.getByText('可继续编辑', { exact: true }).waitFor({ timeout: 30000 })
       await expect.poll(sessions).toBe(baseline)
       await steps.nth(1).click()
       await button('重录步骤 2').click()
       await page.getByRole('dialog').getByRole('radio').first().check({ timeout: 30000 })
-      await button('替换此步骤').click()
+      // The final snapshot arrives after Chromium has exited. Check this
+      // separately so a slow process shutdown does not hide a stuck dialog.
+      const [stopped] = await Promise.all([
+        page.waitForResponse('**/browser/recorder/stop', { timeout: 30000 }),
+        button('替换此步骤').click(),
+      ])
+      assert.equal(stopped.status(), 200)
+      assert.equal((await stopped.json()).stopped, true)
       await expect(page.getByRole('dialog')).toHaveCount(0)
       await expect.poll(sessions).toBe(baseline)
       await expect(steps).toHaveCount(2)

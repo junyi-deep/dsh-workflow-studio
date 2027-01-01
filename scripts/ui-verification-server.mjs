@@ -23,7 +23,10 @@ export async function verifyUi(test, { origin, browser = false, authToken, dsh, 
     const target = 'http://127.0.0.1:' + service.app.server.address().port
     vite = await createServer({
       configFile: fileURLToPath(new URL('../app/vite.config.ts', import.meta.url)),
-      cacheDir: join(temp, 'vite'), logLevel: 'error',
+      // The UI suite starts a separate Vite process per scenario. Share only
+      // its dependency cache, separate from the dev server and test profiles.
+      cacheDir: fileURLToPath(new URL('../node_modules/.vite/studio-ui-tests', import.meta.url)),
+      logLevel: 'error',
       server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, proxy: { '/api': { target, ws: true, changeOrigin: true } } },
     })
     await vite.listen()

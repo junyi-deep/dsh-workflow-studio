@@ -164,8 +164,21 @@ const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
     name: 'code-execution-mode',
     sql: `CREATE TABLE workflow_code_settings (
       singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-      mode TEXT NOT NULL CHECK(mode IN ('wasm','docker','native','off'))
+      mode TEXT NOT NULL CHECK(mode IN ('wasm','native','off'))
     )`,
+  },
+  {
+    version: 8,
+    name: 'local-code-modes',
+    sql: `ALTER TABLE workflow_code_settings RENAME TO previous_code_settings;
+      CREATE TABLE workflow_code_settings (
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+        mode TEXT NOT NULL CHECK(mode IN ('wasm','native','off'))
+      );
+      INSERT INTO workflow_code_settings(singleton, mode)
+        SELECT singleton, CASE WHEN mode IN ('wasm','native') THEN mode ELSE 'off' END
+        FROM previous_code_settings;
+      DROP TABLE previous_code_settings;`,
   },
 ]
 

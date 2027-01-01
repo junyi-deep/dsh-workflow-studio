@@ -6,19 +6,26 @@ export const name = 'workflow-local-fixture'
 export const inject = ['llm', 'agents', 'skills']
 class FixtureModel extends LlmAdapter {
   async listModels(provider) {
-    return [{ provider, id: 'studio-local', name: 'Isolated test model', inputModalities: ['text'] }]
+    return [
+      { provider, id: 'studio-record', name: 'Recording test model', inputModalities: ['text'] },
+      { provider, id: 'studio-local', name: 'Isolated test model', inputModalities: ['text'] },
+    ]
   }
   async *stream(options) {
     options.signal?.throwIfAborted()
     const messages = JSON.stringify(options.messages)
     const tool = messages.includes('load the exact skill') && messages.includes('workflow-demo-skill')
     const loaded = messages.includes('STUDIO_FIXTURE_BODY_123')
-    if (tool && !loaded && !messages.includes('tool-call')) {
-      const id = 'fixture-skill-call'
-      const args = JSON.stringify({ name: 'workflow-demo-skill' })
+    const recording = messages.includes('Top10 仓库') && options.tools?.some((t) => t.name === 'recording_browser')
+    if ((recording || tool) && !loaded && !messages.includes('tool-call')) {
+      const id = recording ? 'fixture-record-call' : 'fixture-skill-call'
+      const name = recording ? 'recording_browser' : 'skill'
+      const args = JSON.stringify(
+        recording ? { url: 'https://github.com/trending?since=weekly' } : { name: 'workflow-demo-skill' },
+      )
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-      yield { type: 'tool-call-delta', index: 0, id, name: 'skill', argumentsDelta: args }
-      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'skill', arguments: args } }
+      yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
@@ -65,8 +72,9 @@ class FixtureModel extends LlmAdapter {
         { tool: 'validate_workflow' },
       ]
     }
-    const text =
-      messages.includes('生成每日汇总') || messages.includes('增加一次延时')
+    const text = messages.includes('STUDIO_WEEKLY_TOP_TEN')
+      ? 'RECORDER_READ_CONFIRMED'
+      : messages.includes('生成每日汇总') || messages.includes('增加一次延时')
         ? JSON.stringify(proposal)
         : design
           ? JSON.stringify(proposed)

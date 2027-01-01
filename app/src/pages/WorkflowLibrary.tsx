@@ -60,16 +60,16 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
     kind === 'stop' ? apiAll('/runs?active=true&workflowId=' + w.id) : Promise.resolve([]),
   )
   const label = w.definition.name
+  const triggerId = 'workflow-menu-' + w.id
   if (kind === 'manage')
     return (
       <ManagedSkillsDialog
         initial={[{ kind: 'workflow', id: w.id, version: w.version }]}
-        triggerId={'workflow-menu-' + w.id}
+        triggerId={triggerId}
         close={close}
       />
     )
-  if (kind === 'skill')
-    return <SkillExportDialog source={{ workflow: w }} triggerId={'workflow-menu-' + w.id} close={close} />
+  if (kind === 'skill') return <SkillExportDialog source={{ workflow: w }} triggerId={triggerId} close={close} />
   if (kind === 'run')
     return (
       <Suspense fallback={<PageLoading rows={1} />}>
@@ -88,6 +88,7 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
   if (kind === 'toggle')
     return (
       <Confirmation
+        triggerId={triggerId}
         title={w.enabled ? '停用自动触发？' : '启用自动触发？'}
         description={label}
         confirm={w.enabled ? '停用' : '确认启用'}
@@ -111,6 +112,7 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
   if (kind === 'stop')
     return (
       <Confirmation
+        triggerId={triggerId}
         title="停止全部进行中的执行？"
         description={label}
         danger
@@ -141,6 +143,7 @@ function Action({ modal, close, refresh }: { modal: Modal; close: () => void; re
   const info = impact.data
   return (
     <Confirmation
+      triggerId={triggerId}
       title="删除工作流？"
       description={label}
       confirm="永久删除"
@@ -496,7 +499,9 @@ export default function WorkflowLibrary() {
                         <Play />
                         运行
                       </Button>
-                      <DropdownMenu>
+                      {/* Only the confirmation dialog should lock the page. Its
+                          dismissal can happen before the menu finishes exiting. */}
+                      <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild>
                           <Button
                             id={'workflow-menu-' + w.id}

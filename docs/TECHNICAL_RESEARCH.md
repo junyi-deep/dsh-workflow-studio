@@ -677,13 +677,13 @@ ctx.sandboxPolicy.registerWritableRoot(
 
 模式为 `read-only | workspace-write | danger-full-access`，仅管控文件系统效果；后端 enforcement 可为 `full | partial`。强边界场景必须拒绝 `partial`。
 
-**JS／TS／Python Code Node 不得在主 DSH 进程执行任意代码。**仍需独立进程或容器，以及：
+**JS／TS／Python Code Node 不得在主 DSH 进程执行任意代码。**仍需独立进程，以及：
 
 - CPU、内存、进程数和墙钟超时；
 - 网络默认拒绝或白名单；
 - 环境变量和 secret 最小注入；
 - 文件系统只读根、限定可写目录和产物配额；
-- 非特权用户、系统调用／容器安全策略；
+- 非特权用户、系统调用安全策略；
 - stdout／stderr 限制、脱敏和取消后清理。
 
 DSH `confine()` 可作为文件策略的一层，但不能替代上述完整执行隔离。
@@ -712,7 +712,7 @@ DSH Host Plugin（Node）
 ├─ Security Adapter
 │  ├─ DSH credential refs＋加密凭据后端
 │  ├─ 持久 Human Approval
-│  └─ 独立代码进程／容器沙箱
+│  └─ 独立代码进程与 WebAssembly 沙箱
 └─ SQLite Workflow Store（独立于 Session 权威状态）
 
 DSH Client Plugin（React，lazy-CJS bundle）
@@ -769,8 +769,8 @@ DSH Client Plugin（React，lazy-CJS bundle）
 | Browser Screenshot | 适配层／未验证 | Artifact Store＋脱敏 |
 | Browser Recorder | 自建／未验证 | 独立 spike，无 DSH 原生录制 API |
 | HTTP Node | 适配层 | 自有客户端、SSRF 防护、超时、重试和脱敏 |
-| JS／TS Code Node | 自建隔离 | 独立进程／容器，不在 DSH 主进程执行 |
-| Python Code Node | 自建隔离 | 明确 Python 运行时和依赖镜像，资源与网络限制 |
+| JS／TS Code Node | 自建隔离 | 独立进程，不在 DSH 主进程执行 |
+| Python Code Node | 自建隔离 | 明确 Python 运行时和依赖，资源与网络限制 |
 | 安全表达式 | 适配层 | 使用受限 AST／表达式解释器，禁止 `eval` |
 | IF | 适配层 | 确定性条件求值与类型检查 |
 | Loop | 适配层 | 最大次数、累计预算、取消与持久游标 |
@@ -847,7 +847,7 @@ DSH Client Plugin（React，lazy-CJS bundle）
 
 ### 14.2 验收索引
 
-真实宿主安装、侧栏、离线测试提供方、浏览器回放及 Docker 隔离的验收入口见 [测试计划](TEST_PLAN.md)。当前运行条件见 [安装指南](INSTALLATION.md)。
+真实宿主安装、侧栏、离线测试提供方、浏览器回放及 WebAssembly 隔离的验收入口见 [测试计划](TEST_PLAN.md)。当前运行条件见 [安装指南](INSTALLATION.md)。
 
 ### 14.3 版本升级风险
 

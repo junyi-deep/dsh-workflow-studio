@@ -8,8 +8,8 @@ import { launchCdpFixture } from './fixtures/cdp-browser.mjs'
 import { createPlaywrightBrowserServices } from '../dsh/browser.js'
 import { chromium } from 'playwright'
 import { installGuestRecorder, recorderInitScript, SENSITIVE_FIELD, visibleUrl } from '../dsh/recorder-script.js'
-import { guestAction } from '../dsh/guest-action.js'
-import { describeSelection } from '../app/src/lib/recording-chat.ts'
+import { guestAction, guestActionSource } from '../dsh/guest-action.js'
+import { describeSelection, pageControls, readPage } from '../app/src/lib/recording-page.ts'
 
 test(
   'desktop actions address recorded controls and annotations omit form data',
@@ -18,7 +18,7 @@ test(
     timeout: 30_000,
   },
   async () => {
-    const browser = await chromium.launch({ channel: process.env.DSH_TEST_CDP_CHANNEL || 'chromium' })
+    const browser = await chromium.launch({ channel: process.env.DSH_TEST_CDP_CHANNEL })
     try {
       const page = await browser.newPage()
       await page.setContent(`<label>Order <input></label><input type="password" placeholder="private hint">
@@ -43,10 +43,50 @@ test(
 )
 
 test(
+  'recorded inputs survive changing IDs and lost labels, never ambiguous or sensitive targets',
+  {
+    skip: process.env.DSH_TEST_LIVE_BROWSER !== '1',
+    timeout: 30_000,
+  },
+  async () => {
+    const browser = await chromium.launch({ channel: process.env.DSH_TEST_CDP_CHANNEL })
+    try {
+      const page = await browser.newPage()
+      await page.setContent(
+        '<main><label>商品编号<input id="v1" placeholder="编号" value="PRIVATE"></label><input type="password" placeholder="PRIVATE"><input autocomplete="one-time-code" placeholder="PRIVATE"><button>确认付款</button><span hidden>PRIVATE</span></main>',
+      )
+      const controls = await page.evaluate(pageControls, page.url())
+      assert.equal(controls.length, 2)
+      assert.equal(controls[1].confirm, true)
+      assert.doesNotMatch(JSON.stringify([controls, await page.evaluate(readPage, page.url())]), /PRIVATE/)
+      const action = { operation: 'fill', locator: controls[0].locator, value: 'sku' }
+      await page.setContent('<input id="v2" placeholder="编号">')
+      await page.evaluate(guestActionSource(action))
+      assert.equal(await page.locator('input').inputValue(), 'sku')
+      await page.setContent('<input placeholder="编号"><input placeholder="编号">')
+      assert.ok((await page.evaluate(guestActionSource(action))).error)
+      await page.setContent('<input type=password placeholder="编号">')
+      assert.ok((await page.evaluate(guestActionSource(action))).pending)
+      await page.setContent('<main><output>查询中</output></main>')
+      const extract = {
+        operation: 'extract-text',
+        locator: { kind: 'locator', value: 'main' },
+        options: { recorderStepId: 'test' },
+      }
+      assert.ok((await page.evaluate(guestActionSource(extract))).pending)
+      await page.locator('output').evaluate((el) => (el.textContent = '87'))
+      assert.equal((await page.evaluate(guestActionSource(extract))).text, '87')
+    } finally {
+      await browser.close()
+    }
+  },
+)
+
+test(
   'desktop guest returns interactions without logging input and flushes pending masked fields',
   { skip: process.env.DSH_TEST_LIVE_BROWSER !== '1', timeout: 30_000 },
   async () => {
-    const browser = await chromium.launch({ channel: process.env.DSH_TEST_CDP_CHANNEL || 'chromium' })
+    const browser = await chromium.launch({ channel: process.env.DSH_TEST_CDP_CHANNEL })
     try {
       const page = await browser.newPage()
       const logs = []
@@ -72,6 +112,7 @@ test(
       assert.equal(batch.find((event) => event.operation === 'fill').value, 'test-reference')
       assert.equal(batch.at(-2).operation, 'click')
       assert.equal(batch.at(-1).url, 'https://studio.test/next')
+      assert.equal(batch.at(-1).afterAction, true)
       await page.locator('[type=password]').fill('dummy-test-value')
       const waiting = page.evaluate('window.__guest_read(false)')
       const last = await page.evaluate('window.__guest_read(true)')
@@ -156,7 +197,9 @@ test(
 
 test(
   'CDP records only the selected local tab and detaches without closing the browser',
-  { skip: process.env.DSH_TEST_LIVE_BROWSER !== '1', timeout: 30_000 },
+  // Includes full Chromium startup, two CDP connections and profile shutdown.
+  // Each operation still has its own five-second deadline.
+  { skip: process.env.DSH_TEST_LIVE_BROWSER !== '1', timeout: 90_000 },
   async () => {
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -208,6 +251,11 @@ test(
       )
       const generated = await recorder.services.generate({ recording })
       assert.doesNotMatch(generated.script, /browser\.close|page\.close/)
+      assert.match(generated.script, /page\.waitForURL/)
+      assert.equal(
+        generated.commands.find((c) => c.url === url + 'review' && c.operation === 'navigate').options.afterAction,
+        true,
+      )
       assert.equal(
         generated.commands.some((command) => command.operation === 'close-page'),
         false,
