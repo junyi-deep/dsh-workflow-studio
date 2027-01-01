@@ -43,13 +43,33 @@ await verifyUi(async ({ origin }) => {
       })),
       edges: edges.map(([source, target, sourceHandle], i) => ({ id: 'e' + i, source, target, sourceHandle })),
     }
-    await page
-      .getByLabel('导入工作流 JSON')
-      .setInputFiles({ name: 'test.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(def)) })
+    await button('更多工作流操作').click()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('导入工作流').click()])
+    await chooser.setFiles({
+      name: 'test.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(def)),
+    })
     await expect(page.getByLabel('工作流名称', { exact: true })).toHaveValue(name)
     await count(nodes.length, edges.length)
     await button('适应画布').click()
     await page.waitForTimeout(520)
+  }
+  const saveNewGraph = async (name) => {
+    // The outgoing editor can already say "已保存" while the saved route is still loading.
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === 'GET' && /\/api\/workflows\/[0-9a-f-]{36}$/.test(new URL(res.url()).pathname),
+      ),
+      button('手动保存').click(),
+    ])
+    assert.equal(response.status(), 200)
+    const record = await response.json()
+    assert.equal(record.definition.name, name)
+    await page.waitForURL((url) => url.pathname === '/designer/' + record.id)
+    await expect(page.locator('.graph-save-state')).toHaveText('已保存')
+    await expect(page.getByLabel('工作流名称', { exact: true })).toHaveValue(name)
   }
   const drag = async (from, to, side = 0.5) => {
     const a = await from.boundingBox()
@@ -111,9 +131,7 @@ await verifyUi(async ({ origin }) => {
     await drag(link('e4').locator('.react-flow__edgeupdater-target'), node('notice').locator('.target'), 0.16)
     assert.equal((await read()).edges.find((e) => e.id === 'e4').target, 'notice')
     await count(5, 4)
-    await button('手动保存').click()
-    await page.waitForURL((url) => !url.pathname.endsWith('/new'))
-    await expect(page.locator('.graph-save-state')).toHaveText('已保存')
+    await saveNewGraph('旧版多下游')
     console.log(
       'Preserved malformed import, blocked duplicate and fan-out, repaired one connection, reconnected and saved.',
     )
@@ -150,9 +168,7 @@ await verifyUi(async ({ origin }) => {
       await expect(warning).toHaveCount(0)
       assert.equal((await read()).edges.find((e) => e.target === 'notice').sourceHandle, second)
       if (type !== 'parallel') await expect(button('添加连线')).toHaveCount(0)
-      await button('手动保存').click()
-      await page.waitForURL((url) => !url.pathname.endsWith('/new'))
-      await expect(page.locator('.graph-save-state')).toHaveText('已保存')
+      await saveNewGraph(name)
       if (type === 'switch') await shot('custom-switch')
       console.log(name, 'passed')
     }
